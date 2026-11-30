@@ -124,6 +124,11 @@
   els.menuBtn.addEventListener('click', openSidebar);
   els.drawerCloseBtn.addEventListener('click', closeSidebar);
   els.sidebarOverlay.addEventListener('click', closeSidebar);
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && els.sidebarDrawer.classList.contains('open')) {
+      closeSidebar();
+    }
+  });
 
   // New Workstream Modal Event Handlers
   if (els.newWsModal) {
@@ -266,13 +271,22 @@
   });
 
   function openSidebar() {
+    els.sidebarDrawer.inert = false;
+    els.sidebarDrawer.setAttribute('aria-hidden', 'false');
+    els.menuBtn.setAttribute('aria-expanded', 'true');
     els.sidebarDrawer.classList.add('open');
     els.sidebarOverlay.classList.add('open');
+    els.drawerCloseBtn.focus();
   }
 
   function closeSidebar() {
+    const wasOpen = els.sidebarDrawer.classList.contains('open');
     els.sidebarDrawer.classList.remove('open');
     els.sidebarOverlay.classList.remove('open');
+    els.sidebarDrawer.inert = true;
+    els.sidebarDrawer.setAttribute('aria-hidden', 'true');
+    els.menuBtn.setAttribute('aria-expanded', 'false');
+    if (wasOpen) els.menuBtn.focus();
   }
 
   function scrollToBottom() {
