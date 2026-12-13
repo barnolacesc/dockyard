@@ -197,6 +197,7 @@ Every workstream terminal has access to:
 |---|---|
 | `Cmd+[` / `]` | Cycle workstreams (current project) |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Cycle workstreams (globally) |
+| `Cmd+Shift+A` | Jump to next workstream needing attention |
 | `Cmd+Up` / `Down` | Cycle projects |
 | `Cmd+0` | Back to project |
 

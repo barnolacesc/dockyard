@@ -6,6 +6,7 @@ import SwiftUI
 struct SidebarRailStatus: Equatable {
     var agentState: AgentState? = nil
     var dirtyCount: Int = 0
+    var hasUnreadCompletion: Bool = false
 }
 
 func sidebarRailProjectLabel(at index: Int) -> String {
@@ -41,24 +42,28 @@ func sidebarRailSortedWorkstreams(_ workstreams: [Workstream]) -> [Workstream] {
 func sidebarRailProjectStatus(
     for project: Project,
     agentStatesByWorkstreamID: [UUID: AgentState],
-    dirtyCountsByWorkstreamID: [UUID: Int]
+    dirtyCountsByWorkstreamID: [UUID: Int],
+    unreadWorkstreamIDs: Set<UUID> = []
 ) -> SidebarRailStatus {
     SidebarRailStatus(
         agentState: sidebarRailAggregateAgentState(
             project.workstreams.compactMap { agentStatesByWorkstreamID[$0.id] }
         ),
-        dirtyCount: project.workstreams.reduce(0) { $0 + max(0, dirtyCountsByWorkstreamID[$1.id] ?? 0) }
+        dirtyCount: project.workstreams.reduce(0) { $0 + max(0, dirtyCountsByWorkstreamID[$1.id] ?? 0) },
+        hasUnreadCompletion: project.workstreams.contains { unreadWorkstreamIDs.contains($0.id) }
     )
 }
 
 func sidebarRailWorkstreamStatus(
     for workstream: Workstream,
     agentStatesByWorkstreamID: [UUID: AgentState],
-    dirtyCountsByWorkstreamID: [UUID: Int]
+    dirtyCountsByWorkstreamID: [UUID: Int],
+    unreadWorkstreamIDs: Set<UUID> = []
 ) -> SidebarRailStatus {
     SidebarRailStatus(
         agentState: agentStatesByWorkstreamID[workstream.id],
-        dirtyCount: max(0, dirtyCountsByWorkstreamID[workstream.id] ?? 0)
+        dirtyCount: max(0, dirtyCountsByWorkstreamID[workstream.id] ?? 0),
+        hasUnreadCompletion: unreadWorkstreamIDs.contains(workstream.id)
     )
 }
 
@@ -90,6 +95,7 @@ struct SidebarRail: View {
     @EnvironmentObject private var usageStore: ClaudeUsageStore
     @EnvironmentObject private var codexUsageStore: CodexUsageStore
     @EnvironmentObject private var agyUsageStore: AgyUsageStore
+    @ObservedObject private var attentionNotifier = AgentAttentionNotifier.shared
     @AppStorage(CaffeinateMode.storageKey) private var caffeinateMode: String = CaffeinateMode.off.rawValue
     @State private var projectForIconPicker: Project?
 
@@ -116,10 +122,20 @@ struct SidebarRail: View {
         selection?.workstreamID
     }
 
-    private var currentAttentionCount: Int {
+    private var waitingAttentionCount: Int {
         projects
             .flatMap(\.workstreams)
             .filter { agentStateStore.agentState(for: $0.id) == .waiting }
+            .count
+    }
+
+    private var currentAttentionCount: Int {
+        projects
+            .flatMap(\.workstreams)
+            .filter {
+                agentStateStore.agentState(for: $0.id) == .waiting
+                    || attentionNotifier.unreadCompletedWorkstreamIDs.contains($0.id)
+            }
             .count
     }
 
@@ -209,8 +225,12 @@ struct SidebarRail: View {
                             .font(.system(size: 15, weight: .medium))
                             .frame(minWidth: 40, minHeight: 40)
                         if currentAttentionCount > 0 {
-                            UnreadCountBadge(count: currentAttentionCount, compact: true)
-                                .offset(x: 4, y: -2)
+                            UnreadCountBadge(
+                                count: currentAttentionCount,
+                                compact: true,
+                                tint: waitingAttentionCount > 0 ? DesignColor.statusWarning : DesignColor.statusSuccess
+                            )
+                            .offset(x: 4, y: -2)
                         }
                     }
                     .foregroundStyle(selection == .attention ? Color.accentColor : Color.secondary)
@@ -374,7 +394,8 @@ struct SidebarRail: View {
         sidebarRailProjectStatus(
             for: project,
             agentStatesByWorkstreamID: agentStatesByWorkstreamID(in: project.workstreams),
-            dirtyCountsByWorkstreamID: dirtyCountsByWorkstreamID(in: project.workstreams)
+            dirtyCountsByWorkstreamID: dirtyCountsByWorkstreamID(in: project.workstreams),
+            unreadWorkstreamIDs: attentionNotifier.unreadCompletedWorkstreamIDs
         )
     }
 
@@ -382,7 +403,8 @@ struct SidebarRail: View {
         sidebarRailWorkstreamStatus(
             for: workstream,
             agentStatesByWorkstreamID: agentStatesByWorkstreamID(in: [workstream]),
-            dirtyCountsByWorkstreamID: [workstream.id: dirtyCount(for: workstream)]
+            dirtyCountsByWorkstreamID: [workstream.id: dirtyCount(for: workstream)],
+            unreadWorkstreamIDs: attentionNotifier.unreadCompletedWorkstreamIDs
         )
     }
 
@@ -585,8 +607,15 @@ private struct RailTile: View {
                     }
                 }
 
-                ActivityIndicator(state: status.agentState, isPathValid: true)
-                    .offset(x: 5, y: -4)
+                if status.hasUnreadCompletion && status.agentState != .waiting && status.agentState != .working {
+                    Circle()
+                        .fill(DesignColor.statusSuccess)
+                        .frame(width: 7, height: 7)
+                        .offset(x: 3, y: -2)
+                } else {
+                    ActivityIndicator(state: status.agentState, isPathValid: true)
+                        .offset(x: 5, y: -4)
+                }
 
                 if status.dirtyCount > 0 {
                     Text("\(status.dirtyCount)")

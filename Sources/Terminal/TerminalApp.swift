@@ -3,18 +3,8 @@
 
 import Cocoa
 import os
-import UserNotifications
 
 private let logger = Logger(subsystem: "dockyard", category: "terminal-app")
-
-protocol NotificationRequestAdding {
-    func add(
-        _ request: UNNotificationRequest,
-        withCompletionHandler completionHandler: (@Sendable (Error?) -> Void)?
-    )
-}
-
-extension UNUserNotificationCenter: NotificationRequestAdding {}
 
 private func handleTerminalWakeup(_ userdata: UnsafeMutableRawPointer?) {
     guard let userdata else { return }
@@ -71,28 +61,23 @@ private func handleTerminalAction(
         return true
     case GHOSTTY_ACTION_DESKTOP_NOTIFICATION:
         let notification = action.action.desktop_notification
-        let title = notification.title.map { String(cString: $0) } ?? AppConstants.appName
+        let title = notification.title.map { String(cString: $0) } ?? ""
         let body = notification.body.map { String(cString: $0) } ?? ""
-        sendDesktopNotification(title: title, body: body, suppressWhenActive: false)
+        let wsID = TerminalView.view(for: target.target.surface)?.workstreamID
+        Task { @MainActor in
+            AgentAttentionNotifier.shared.notifyTerminalNotification(
+                workstreamID: wsID,
+                title: title,
+                body: body
+            )
+        }
         return true
     case GHOSTTY_ACTION_RING_BELL:
         guard let view = TerminalView.view(for: target.target.surface),
               let wsID = view.workstreamID else { return false }
-
-        var projectName: String?
-        var workstreamName: String?
-        let projects = ProjectStore.load()
-        for project in projects {
-            if let workstream = project.workstreams.first(where: { $0.id == wsID }) {
-                projectName = project.name
-                workstreamName = workstream.name
-                break
-            }
+        Task { @MainActor in
+            AgentAttentionNotifier.shared.notifyTerminalBell(workstreamID: wsID)
         }
-
-        let title = projectName ?? AppConstants.appName
-        let body = workstreamName != nil ? "Agent needs attention in \(workstreamName!)" : "Terminal bell"
-        sendDesktopNotification(title: title, body: body, suppressWhenActive: true)
         return true
     case GHOSTTY_ACTION_SHOW_CHILD_EXITED:
         let exitCode = action.action.child_exited.exit_code
@@ -198,40 +183,6 @@ private func writeClipboardText(_ plainText: String) {
     let pasteboard = NSPasteboard.general
     pasteboard.clearContents()
     pasteboard.setString(plainText, forType: .string)
-}
-
-private func sendDesktopNotification(title: String, body: String, suppressWhenActive: Bool) {
-    DispatchQueue.main.async {
-        if suppressWhenActive, NSApp.isActive { return }
-        let center = UNUserNotificationCenter.current()
-        let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = body
-        content.sound = UNNotificationSound(named: UNNotificationSoundName("notification.wav"))
-        let request = UNNotificationRequest(
-            identifier: UUID().uuidString,
-            content: content,
-            trigger: nil
-        )
-        addDesktopNotification(request, using: center)
-    }
-}
-
-private func addDesktopNotification(
-    _ request: UNNotificationRequest,
-    using center: NotificationRequestAdding
-) {
-    center.add(request) { error in
-        guard let error else { return }
-        if Thread.isMainThread {
-            logger.warning("Failed to deliver notification: \(error.localizedDescription, privacy: .public)")
-            return
-        }
-
-        Task { @MainActor in
-            logger.warning("Failed to deliver notification: \(error.localizedDescription, privacy: .public)")
-        }
-    }
 }
 
 @MainActor

@@ -8,17 +8,37 @@ struct SidebarStatusStrip: View {
     let workstreamCount: Int
     let openPRCount: Int
     var waitingCount: Int = 0
+    var unreadCompletedCount: Int = 0
+    var projects: [Project] = []
+    var onSelectWorkstream: (UUID) -> Void = { _ in }
+    var onJumpToAttention: (() -> Void)? = nil
     var selectedUsageProvider: UsageMeterProvider = .claude
     var availableUsageProviders: [UsageMeterProvider] = [.claude]
     var onPreviousUsageProvider: () -> Void = {}
     var onNextUsageProvider: () -> Void = {}
 
     @AppStorage(CaffeinateMode.storageKey) private var caffeinateMode: String = CaffeinateMode.off.rawValue
+    @AppStorage(DesktopNotificationPreferences.modeKey) private var notificationModeRaw: String = DesktopNotificationMode.all.rawValue
+    @AppStorage(DesktopNotificationPreferences.deliveryKey) private var notificationDeliveryRaw: String = DesktopNotificationDelivery.automatic.rawValue
     @ObservedObject private var companionServer = CompanionServer.shared
+    @ObservedObject private var attentionNotifier = AgentAttentionNotifier.shared
     @State private var showingCompanionPairing: Bool = false
+    @State private var showingNotificationsPopover: Bool = false
 
     private var currentCaffeinateMode: CaffeinateMode {
         CaffeinateMode(rawValue: caffeinateMode) ?? .off
+    }
+
+    private var currentNotificationMode: DesktopNotificationMode {
+        DesktopNotificationMode(rawValue: notificationModeRaw) ?? .all
+    }
+
+    private var currentNotificationDelivery: DesktopNotificationDelivery {
+        DesktopNotificationDelivery(rawValue: notificationDeliveryRaw) ?? .automatic
+    }
+
+    private var totalActionableCount: Int {
+        waitingCount + unreadCompletedCount
     }
 
     var body: some View {
@@ -47,17 +67,106 @@ struct SidebarStatusStrip: View {
             if openPRCount > 0 {
                 countItem(systemImage: "arrow.triangle.pull", count: openPRCount)
             }
-            if waitingCount > 0 {
-                countItem(systemImage: "bell.fill", count: waitingCount)
-                    .foregroundStyle(DesignColor.statusWarning)
-                    .help(NSLocalizedString("Agents waiting on you", comment: ""))
+            if totalActionableCount > 0 {
+                Button {
+                    onJumpToAttention?()
+                } label: {
+                    countItem(systemImage: waitingCount > 0 ? "bell.fill" : "checkmark.circle.fill", count: totalActionableCount)
+                        .foregroundStyle(waitingCount > 0 ? DesignColor.statusWarning : DesignColor.statusSuccess)
+                }
+                .buttonStyle(.plain)
+                .pressable()
+                .help(
+                    waitingCount > 0
+                        ? NSLocalizedString("Agents waiting on you (⌘⇧A to jump)", comment: "Status strip waiting count tooltip")
+                        : NSLocalizedString("Workstreams finished while you were away (⌘⇧A to jump)", comment: "Status strip finished count tooltip")
+                )
             }
             Spacer(minLength: 4)
+            notificationsToggle
             companionToggle
             caffeinateToggle
         }
         .font(.system(size: 12))
         .foregroundStyle(.tertiary)
+    }
+
+    private var notificationsToggle: some View {
+        Button {
+            showingNotificationsPopover.toggle()
+        } label: {
+            Image(systemName: notificationIconName)
+                .font(.system(size: 12))
+        }
+        .pressable()
+        .foregroundStyle(notificationForeground)
+        .help(notificationTooltip)
+        .accessibilityLabel(Text("Desktop notifications"))
+        .popover(isPresented: $showingNotificationsPopover, arrowEdge: .trailing) {
+            DesktopNotificationPopoverView(
+                projects: projects,
+                onSelectWorkstream: onSelectWorkstream,
+                onOpenSettings: {
+                    NotificationCenter.default.post(name: .openSettings, object: nil)
+                },
+                onDismiss: {
+                    showingNotificationsPopover = false
+                }
+            )
+        }
+        .contextMenu {
+            ForEach(DesktopNotificationMode.allCases) { mode in
+                Button {
+                    notificationModeRaw = mode.rawValue
+                } label: {
+                    HStack {
+                        Text(mode.displayName)
+                        if currentNotificationMode == mode {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+            }
+            Divider()
+            Button("Send Test Notification") {
+                attentionNotifier.sendTestNotification()
+            }
+            .disabled(currentNotificationMode == .off)
+            Button("Notification Settings…") {
+                NotificationCenter.default.post(name: .openSettings, object: nil)
+            }
+        }
+    }
+
+    private var notificationIconName: String {
+        switch currentNotificationMode {
+        case .off:
+            "bell.slash"
+        case .waitingOnly:
+            "bell"
+        case .all:
+            totalActionableCount > 0 ? "bell.badge.fill" : "bell.fill"
+        }
+    }
+
+    private var notificationForeground: Color {
+        if currentNotificationMode == .off {
+            return .secondary
+        }
+        if currentNotificationDelivery == .systemOnly && attentionNotifier.authorizationState.isSystemBlocked {
+            return DesignColor.statusWarning
+        }
+        if totalActionableCount > 0 {
+            return waitingCount > 0 ? DesignColor.statusWarning : DesignColor.statusSuccess
+        }
+        return Color.accentColor
+    }
+
+    private var notificationTooltip: String {
+        String(
+            format: NSLocalizedString("Desktop notifications: %@ (click to manage)", comment: "Notifications toggle tooltip; %@ is mode name"),
+            currentNotificationMode.displayName
+        )
     }
 
     private var companionToggle: some View {

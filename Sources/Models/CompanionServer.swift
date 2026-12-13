@@ -406,6 +406,26 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
             await server.appendRoute("GET /icon.svg") { _ in
                 serveStaticFile(named: "icon", extension: "svg", contentType: "image/svg+xml")
             }
+            await server.appendRoute("GET /icon-192.png") { _ in
+                serveStaticFile(named: "icon-192", extension: "png", contentType: "image/png")
+            }
+            await server.appendRoute("GET /apple-touch-icon.png") { _ in
+                serveStaticFile(named: "icon-192", extension: "png", contentType: "image/png")
+            }
+            await server.appendRoute("GET /sw.js") { _ in
+                guard let data = loadStaticFileData(named: "sw", extension: "js") else {
+                    return HTTPResponse(statusCode: .notFound)
+                }
+                return HTTPResponse(
+                    statusCode: .ok,
+                    headers: [
+                        .contentType: "application/javascript; charset=utf-8",
+                        .cacheControl: "no-cache",
+                        HTTPHeader("Service-Worker-Allowed"): "/",
+                    ],
+                    body: data
+                )
+            }
 
             // REST API
             await server.appendRoute("GET /api/status") { request in
@@ -605,6 +625,47 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
                 return HTTPResponse(statusCode: .ok, headers: [.contentType: "application/json; charset=utf-8"], body: Data("{\"ok\":true}".utf8))
             }
 
+            await server.appendRoute("GET /api/quick-prompts") { request in
+                guard isAuthorized(request) else {
+                    return HTTPResponse(statusCode: .unauthorized, headers: [.contentType: "application/json"], body: Data("{\"error\":\"unauthorized\"}".utf8))
+                }
+                let payload: [String: Any] = ["prompts": CompanionQuickPromptStore.serializedList()]
+                let data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{\"prompts\":[]}".utf8)
+                return HTTPResponse(statusCode: .ok, headers: [.contentType: "application/json; charset=utf-8"], body: data)
+            }
+
+            await server.appendRoute("PUT /api/quick-prompts") { request in
+                await handleSaveQuickPrompts(request: request)
+            }
+
+            await server.appendRoute("POST /api/quick-prompts/reset") { request in
+                guard isAuthorized(request) else {
+                    return HTTPResponse(statusCode: .unauthorized, headers: [.contentType: "application/json"], body: Data("{\"error\":\"unauthorized\"}".utf8))
+                }
+                let restored = CompanionQuickPromptStore.resetToDefaults()
+                CompanionServer.shared.broadcastCurrentSnapshot()
+                let payload: [String: Any] = [
+                    "ok": true,
+                    "prompts": restored.map { $0.toDictionary() },
+                ]
+                let data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{\"ok\":true,\"prompts\":[]}".utf8)
+                return HTTPResponse(statusCode: .ok, headers: [.contentType: "application/json; charset=utf-8"], body: data)
+            }
+
+            // Web Push Notifications API
+            await server.appendRoute("GET /api/push/config") { request in
+                handlePushConfig(request: request)
+            }
+            await server.appendRoute("POST /api/push/subscribe") { request in
+                await handlePushSubscribe(request: request)
+            }
+            await server.appendRoute("POST /api/push/unsubscribe") { request in
+                await handlePushUnsubscribe(request: request)
+            }
+            await server.appendRoute("POST /api/push/test") { request in
+                await handlePushTest(request: request)
+            }
+
             // WebSocket
             let wsHTTPHandler = WebSocketHTTPHandler(handler: MessageFrameWSHandler(handler: CompanionWSMessageHandler()))
             await server.appendRoute("GET /ws") { request in
@@ -617,6 +678,198 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
     }
 
     // MARK: - Handlers
+
+    static func handleSaveQuickPrompts(request: HTTPRequest, defaults: UserDefaults = .standard) async -> HTTPResponse {
+        guard isAuthorized(request) else {
+            return HTTPResponse(
+                statusCode: .unauthorized,
+                headers: [.contentType: "application/json"],
+                body: Data("{\"error\":\"unauthorized\"}".utf8)
+            )
+        }
+
+        struct IncomingPrompt: Codable {
+            let id: String?
+            let title: String
+            let prompt: String
+            let icon: String?
+        }
+
+        struct IncomingPayload: Codable {
+            let prompts: [IncomingPrompt]
+        }
+
+        guard let body = try? await request.bodyData,
+              let decoded = try? JSONDecoder().decode(IncomingPayload.self, from: body)
+        else {
+            return HTTPResponse(
+                statusCode: .badRequest,
+                headers: [.contentType: "application/json"],
+                body: Data("{\"error\":\"invalid quick prompts payload\"}".utf8)
+            )
+        }
+
+        let mapped = decoded.prompts.map { item in
+            CompanionQuickPrompt(
+                id: item.id.flatMap(UUID.init(uuidString:)) ?? UUID(),
+                title: item.title,
+                prompt: item.prompt,
+                icon: item.icon ?? CompanionQuickPromptIcon.message.rawValue
+            )
+        }
+        let saved = CompanionQuickPromptStore.save(mapped, defaults: defaults)
+        CompanionServer.shared.broadcastCurrentSnapshot()
+
+        let responsePayload: [String: Any] = [
+            "ok": true,
+            "prompts": saved.map { $0.toDictionary() },
+        ]
+        let data = (try? JSONSerialization.data(withJSONObject: responsePayload)) ?? Data("{\"ok\":true,\"prompts\":[]}".utf8)
+        return HTTPResponse(
+            statusCode: .ok,
+            headers: [.contentType: "application/json; charset=utf-8"],
+            body: data
+        )
+    }
+
+    static func handlePushConfig(request: HTTPRequest, defaults: UserDefaults = .standard) -> HTTPResponse {
+        guard isAuthorized(request) else {
+            return HTTPResponse(
+                statusCode: .unauthorized,
+                headers: [.contentType: "application/json"],
+                body: Data("{\"error\":\"unauthorized\"}".utf8)
+            )
+        }
+        let subs = CompanionWebPushStore.subscriptions(defaults: defaults)
+        let queryEndpoint = request.query["endpoint"]
+        let subscribed = queryEndpoint.map { ep in subs.contains(where: { $0.endpoint == ep }) } ?? !subs.isEmpty
+        let payload: [String: Any] = [
+            "vapidPublicKey": CompanionWebPushStore.vapidPublicKeyBase64URL(defaults: defaults),
+            "subscriptionCount": subs.count,
+            "enabled": CompanionWebPushStore.isEnabled(defaults: defaults),
+            "subscribed": subscribed,
+        ]
+        let data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{}".utf8)
+        return HTTPResponse(statusCode: .ok, headers: [.contentType: "application/json; charset=utf-8"], body: data)
+    }
+
+    static func handlePushSubscribe(request: HTTPRequest, defaults: UserDefaults = .standard) async -> HTTPResponse {
+        guard isAuthorized(request) else {
+            return HTTPResponse(
+                statusCode: .unauthorized,
+                headers: [.contentType: "application/json"],
+                body: Data("{\"error\":\"unauthorized\"}".utf8)
+            )
+        }
+
+        struct SubscribeKeys: Codable {
+            let p256dh: String
+            let auth: String
+        }
+        struct SubscribePayload: Codable {
+            let endpoint: String
+            let keys: SubscribeKeys
+            let deviceLabel: String?
+        }
+
+        guard let body = try? await request.bodyData,
+              let decoded = try? JSONDecoder().decode(SubscribePayload.self, from: body)
+        else {
+            return HTTPResponse(
+                statusCode: .badRequest,
+                headers: [.contentType: "application/json"],
+                body: Data("{\"error\":\"invalid subscription payload\"}".utf8)
+            )
+        }
+
+        let sub = WebPushSubscription(
+            endpoint: decoded.endpoint.trimmingCharacters(in: .whitespacesAndNewlines),
+            p256dh: decoded.keys.p256dh.trimmingCharacters(in: .whitespacesAndNewlines),
+            auth: decoded.keys.auth.trimmingCharacters(in: .whitespacesAndNewlines),
+            deviceLabel: decoded.deviceLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+        guard let updated = CompanionWebPushStore.upsert(sub, defaults: defaults) else {
+            return HTTPResponse(
+                statusCode: .badRequest,
+                headers: [.contentType: "application/json"],
+                body: Data("{\"error\":\"subscription endpoint or keys are invalid\"}".utf8)
+            )
+        }
+
+        let responsePayload: [String: Any] = [
+            "ok": true,
+            "subscriptionCount": updated.count,
+            "enabled": CompanionWebPushStore.isEnabled(defaults: defaults),
+        ]
+        let data = (try? JSONSerialization.data(withJSONObject: responsePayload)) ?? Data("{\"ok\":true}".utf8)
+        return HTTPResponse(statusCode: .ok, headers: [.contentType: "application/json; charset=utf-8"], body: data)
+    }
+
+    static func handlePushUnsubscribe(request: HTTPRequest, defaults: UserDefaults = .standard) async -> HTTPResponse {
+        guard isAuthorized(request) else {
+            return HTTPResponse(
+                statusCode: .unauthorized,
+                headers: [.contentType: "application/json"],
+                body: Data("{\"error\":\"unauthorized\"}".utf8)
+            )
+        }
+
+        struct UnsubscribePayload: Codable {
+            let endpoint: String
+        }
+        guard let body = try? await request.bodyData,
+              let decoded = try? JSONDecoder().decode(UnsubscribePayload.self, from: body),
+              !decoded.endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else {
+            return HTTPResponse(
+                statusCode: .badRequest,
+                headers: [.contentType: "application/json"],
+                body: Data("{\"error\":\"invalid unsubscribe payload\"}".utf8)
+            )
+        }
+
+        let updated = CompanionWebPushStore.remove(
+            endpoint: decoded.endpoint.trimmingCharacters(in: .whitespacesAndNewlines),
+            defaults: defaults
+        )
+        let responsePayload: [String: Any] = [
+            "ok": true,
+            "subscriptionCount": updated.count,
+        ]
+        let data = (try? JSONSerialization.data(withJSONObject: responsePayload)) ?? Data("{\"ok\":true}".utf8)
+        return HTTPResponse(statusCode: .ok, headers: [.contentType: "application/json; charset=utf-8"], body: data)
+    }
+
+    static func handlePushTest(request: HTTPRequest) async -> HTTPResponse {
+        guard isAuthorized(request) else {
+            return HTTPResponse(
+                statusCode: .unauthorized,
+                headers: [.contentType: "application/json"],
+                body: Data("{\"error\":\"unauthorized\"}".utf8)
+            )
+        }
+
+        struct TestPayload: Codable {
+            let endpoint: String?
+        }
+        let body = try? await request.bodyData
+        let decoded = body.flatMap { try? JSONDecoder().decode(TestPayload.self, from: $0) }
+        let summary = await MainActor.run {
+            CompanionWebPushService.shared
+        }.sendTestPush(targetEndpoint: decoded?.endpoint)
+
+        var responsePayload: [String: Any] = [
+            "ok": summary.delivered > 0,
+            "delivered": summary.delivered,
+            "failed": summary.failed,
+            "removedExpired": summary.removedExpired,
+        ]
+        if let err = summary.lastError {
+            responsePayload["error"] = err
+        }
+        let data = (try? JSONSerialization.data(withJSONObject: responsePayload)) ?? Data("{\"ok\":false}".utf8)
+        return HTTPResponse(statusCode: .ok, headers: [.contentType: "application/json; charset=utf-8"], body: data)
+    }
 
     private static let uuidRegex: NSRegularExpression = try! NSRegularExpression(pattern: "^[0-9A-Fa-f\\-]{36}$")
 
@@ -1903,12 +2156,20 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
             "tmuxEnabled": tmuxEnabled,
         ]
 
+        let pushDict: [String: Any] = [
+            "vapidPublicKey": CompanionWebPushStore.vapidPublicKeyBase64URL(),
+            "subscriptionCount": CompanionWebPushStore.subscriptions().count,
+            "enabled": CompanionWebPushStore.isEnabled(),
+        ]
+
         let fullPayload: [String: Any] = [
             "type": "snapshot",
             "generatedAt": isoFormatter.string(from: now),
             "host": hostDict,
             "projects": projectDicts,
             "modelUsage": modelUsage,
+            "quickPrompts": CompanionQuickPromptStore.serializedList(),
+            "push": pushDict,
         ]
 
         return (try? JSONSerialization.data(withJSONObject: fullPayload)) ?? Data("{}".utf8)
@@ -2010,6 +2271,20 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
             .store(in: &cancellables)
 
         ClaudeUsageStore.shared.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.broadcastCurrentSnapshot()
+            }
+            .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: .companionQuickPromptsChanged)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.broadcastCurrentSnapshot()
+            }
+            .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: .companionPushStateChanged)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.broadcastCurrentSnapshot()

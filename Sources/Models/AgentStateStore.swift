@@ -1,7 +1,15 @@
 // ABOUTME: Observable singleton that watches agent-state directories
 // ABOUTME: with kqueue. Mirrors the pattern used by PortDetector for run-state files.
 
+import Combine
 import Foundation
+
+struct AgentStateUpdate: Equatable {
+    let states: [UUID: AgentState]
+    let snapshots: [UUID: AgentStateSnapshot]
+    let decayedWorkstreamIDs: Set<UUID>
+    let isInitialScan: Bool
+}
 
 final class AgentStateStore: ObservableObject, @unchecked Sendable {
     static let shared = AgentStateStore()
@@ -12,6 +20,11 @@ final class AgentStateStore: ObservableObject, @unchecked Sendable {
     @Published private(set) var chromeActiveWorkstreamIDs = Set<UUID>()
     @Published private(set) var activeSubagentCounts: [UUID: Int] = [:]
     @Published private(set) var activeSubagentsByWorkstreamID: [UUID: [AgentSubagentSnapshot]] = [:]
+    private(set) var snapshots: [UUID: AgentStateSnapshot] = [:]
+    private(set) var decayedWorkstreamIDs = Set<UUID>()
+    private(set) var hasCompletedInitialScan = false
+
+    let stateUpdates = PassthroughSubject<AgentStateUpdate, Never>()
 
     private let queue = DispatchQueue(label: "dockyard.agent-state-store")
     private var directorySource: DispatchSourceFileSystemObject?
@@ -149,6 +162,13 @@ final class AgentStateStore: ObservableObject, @unchecked Sendable {
         let next = Self.scanDirectory(at: dirURL, now: Date())
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
+            let isInitialScan = !self.hasCompletedInitialScan
+            self.hasCompletedInitialScan = true
+            let didChangeStates = self.states != next.states
+                || self.snapshots != next.snapshots
+                || self.decayedWorkstreamIDs != next.decayedWorkstreamIDs
+            self.snapshots = next.snapshots
+            self.decayedWorkstreamIDs = next.decayedWorkstreamIDs
             if self.states != next.states {
                 self.states = next.states
             }
@@ -164,11 +184,21 @@ final class AgentStateStore: ObservableObject, @unchecked Sendable {
             if self.activeSubagentsByWorkstreamID != next.activeSubagentsByWorkstreamID {
                 self.activeSubagentsByWorkstreamID = next.activeSubagentsByWorkstreamID
             }
+            if isInitialScan || didChangeStates {
+                self.stateUpdates.send(AgentStateUpdate(
+                    states: next.states,
+                    snapshots: next.snapshots,
+                    decayedWorkstreamIDs: next.decayedWorkstreamIDs,
+                    isInitialScan: isInitialScan
+                ))
+            }
         }
     }
 
     private struct ScannedState {
         var states: [UUID: AgentState] = [:]
+        var snapshots: [UUID: AgentStateSnapshot] = [:]
+        var decayedWorkstreamIDs = Set<UUID>()
         var stateUpdatedAt: [UUID: Date] = [:]
         var chromeActiveWorkstreamIDs = Set<UUID>()
         var activeSubagentCounts: [UUID: Int] = [:]
@@ -194,8 +224,13 @@ final class AgentStateStore: ObservableObject, @unchecked Sendable {
             let basename = url.deletingPathExtension().lastPathComponent
             guard let id = UUID(uuidString: basename) else { continue }
             guard let snapshot = Self.loadValidated(from: url) else { continue }
-            result.states[id] = Self.decayedState(snapshot, now: now)
+            let effectiveState = Self.decayedState(snapshot, now: now)
+            result.states[id] = effectiveState
+            result.snapshots[id] = snapshot
             result.stateUpdatedAt[id] = snapshot.updatedAt
+            if effectiveState != snapshot.state {
+                result.decayedWorkstreamIDs.insert(id)
+            }
             if snapshot.chromeActive {
                 result.chromeActiveWorkstreamIDs.insert(id)
             }
@@ -203,6 +238,7 @@ final class AgentStateStore: ObservableObject, @unchecked Sendable {
         for (workstreamID, count) in result.activeSubagentCounts where count > 0 {
             if result.states[workstreamID] != .waiting {
                 result.states[workstreamID] = .working
+                result.decayedWorkstreamIDs.remove(workstreamID)
             }
             if let newestSubagent = result.activeSubagentsByWorkstreamID[workstreamID]?.map(\.updatedAt).max() {
                 if let existing = result.stateUpdatedAt[workstreamID] {

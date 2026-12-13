@@ -37,6 +37,7 @@ extension Notification.Name {
     static let prevProject = Notification.Name("dockyard.prevProject")
     static let archiveWorkstream = Notification.Name("dockyard.archiveWorkstream")
     static let openAgentAttention = Notification.Name("dockyard.openAgentAttention")
+    static let jumpToNextAttention = Notification.Name("dockyard.jumpToNextAttention")
     static let toggleGlobalTerminal = Notification.Name("dockyard.toggleGlobalTerminal")
     static let openMobileCompanion = Notification.Name("dockyard.openMobileCompanion")
 }
@@ -59,8 +60,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
         let center = UNUserNotificationCenter.current()
         center.delegate = self
-        Self.requestNotificationAuthorization(using: center)
         AgentAttentionNotifier.shared.start()
+        Self.requestNotificationAuthorization(using: center, onResult: { granted, error in
+            AgentAttentionNotifier.shared.handleAuthorizationResult(granted: granted, error: error)
+        })
 
         // Contextual shortcuts via key monitor (avoids cluttering the menu bar)
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
@@ -88,13 +91,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             case .warning:
                 logger.warning("\(message, privacy: .public)")
             }
-        }
+        },
+        onResult: (@MainActor @Sendable (Bool, (any Error)?) -> Void)? = nil
     ) {
         if Thread.isMainThread {
             if let error {
                 log("Notification permission error: \(error.localizedDescription)", .warning)
             } else if !granted {
                 log("Notification permission denied by user", .info)
+            }
+            if let onResult {
+                MainActor.assumeIsolated {
+                    onResult(granted, error)
+                }
             }
             return
         }
@@ -105,6 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             } else if !granted {
                 log("Notification permission denied by user", .info)
             }
+            onResult?(granted, error)
         }
     }
 
@@ -117,10 +127,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             case .warning:
                 logger.warning("\(message, privacy: .public)")
             }
-        }
+        },
+        onResult: (@MainActor @Sendable (Bool, (any Error)?) -> Void)? = nil
     ) {
-        center.requestAuthorization(options: [.alert, .sound]) { granted, error in
-            handleNotificationAuthorizationResult(granted: granted, error: error, log: log)
+        center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
+            handleNotificationAuthorizationResult(granted: granted, error: error, log: log, onResult: onResult)
         }
     }
 
@@ -129,7 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         willPresent _: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        completionHandler([.banner, .sound])
+        completionHandler([.banner, .list, .sound])
     }
 
     nonisolated func userNotificationCenter(
@@ -138,17 +149,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
         defer { completionHandler() }
-        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-              let payload = AgentAttentionPayload(
-                  notificationUserInfo: response.notification.request.content.userInfo
-              )
-        else { return }
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
+
+        let userInfo = response.notification.request.content.userInfo
+        let payload = AgentAttentionPayload(notificationUserInfo: userInfo)
+        let isTestNotification = response.notification.request.identifier.hasPrefix("dockyard-test.")
+
+        guard payload != nil || isTestNotification else { return }
 
         Task { @MainActor in
-            NSApp.activate(ignoringOtherApps: true)
-            let window = NSApp.mainWindow ?? NSApp.windows.first(where: { $0.canBecomeKey })
-            window?.makeKeyAndOrderFront(nil)
-            NotificationCenter.default.post(name: .openAgentAttention, object: payload)
+            if let payload {
+                AgentAttentionNotifier.shared.clearWorkstreamNotifications(for: payload.workstreamID)
+                DockyardWindowActivator.openWorkstream(payload.workstreamID, eventID: payload.eventID)
+            } else {
+                DockyardWindowActivator.activateMainWindow()
+            }
         }
     }
 
@@ -457,6 +472,11 @@ struct DockyardApp: App {
                     NotificationCenter.default.post(name: .prevGlobalWorkstream, object: nil)
                 }
                 .keyboardShortcut(.tab, modifiers: [.control, .shift])
+
+                Button("Next Needing Attention") {
+                    NotificationCenter.default.post(name: .jumpToNextAttention, object: nil)
+                }
+                .keyboardShortcut("a", modifiers: [.command, .shift])
 
                 Button("Next Project") {
                     NotificationCenter.default.post(name: .nextProject, object: nil)

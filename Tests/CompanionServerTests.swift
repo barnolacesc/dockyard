@@ -774,6 +774,128 @@ final class CompanionServerTests: XCTestCase {
         XCTAssertEqual(max(0, min(100, 100 - claudeWindow.percentUsed)), 85)
     }
 
+    // MARK: - Quick Prompts Tests
+
+    func testQuickPromptStoreDefaultsSanitizationAndPersistence() {
+        let suiteName = "dockyard.tests.quick-prompts.\(UUID().uuidString)"
+        let testDefaults = UserDefaults(suiteName: suiteName)!
+        defer { testDefaults.removePersistentDomain(forName: suiteName) }
+
+        let defaultsList = CompanionQuickPromptStore.load(defaults: testDefaults)
+        let titles = defaultsList.map(\.title)
+        XCTAssertTrue(titles.contains("Continue"))
+        XCTAssertTrue(titles.contains("TL;DR"))
+        XCTAssertTrue(titles.contains("Recap"))
+        XCTAssertTrue(titles.contains("ELI5"))
+
+        let duplicateID = UUID()
+        let saved = CompanionQuickPromptStore.save([
+            CompanionQuickPrompt(id: duplicateID, title: "  My\nPrompt  ", prompt: "  Do the thing  ", icon: "unknown-icon"),
+            CompanionQuickPrompt(id: duplicateID, title: "Second", prompt: "Check status", icon: "zap"),
+            CompanionQuickPrompt(title: "   ", prompt: "Should be dropped"),
+            CompanionQuickPrompt(title: "No body", prompt: "   "),
+        ], defaults: testDefaults)
+
+        XCTAssertEqual(saved.count, 2)
+        XCTAssertEqual(saved[0].title, "My Prompt")
+        XCTAssertEqual(saved[0].prompt, "Do the thing")
+        XCTAssertEqual(saved[0].icon, CompanionQuickPromptIcon.message.rawValue)
+        XCTAssertEqual(saved[1].title, "Second")
+        XCTAssertEqual(saved[1].icon, CompanionQuickPromptIcon.zap.rawValue)
+        XCTAssertNotEqual(saved[0].id, saved[1].id)
+
+        let reloaded = CompanionQuickPromptStore.load(defaults: testDefaults)
+        XCTAssertEqual(reloaded, saved)
+
+        let restored = CompanionQuickPromptStore.resetToDefaults(defaults: testDefaults)
+        XCTAssertEqual(restored, CompanionQuickPromptStore.defaultPrompts)
+        XCTAssertEqual(CompanionQuickPromptStore.load(defaults: testDefaults), CompanionQuickPromptStore.defaultPrompts)
+    }
+
+    @MainActor
+    func testBuildStatusJSONIncludesQuickPrompts() throws {
+        let data = CompanionServer.buildStatusJSON()
+        let json = try JSONSerialization.jsonObject(with: data, options: []) as? [String: Any]
+        let quickPrompts = try XCTUnwrap(json?["quickPrompts"] as? [[String: Any]])
+        XCTAssertFalse(quickPrompts.isEmpty)
+        XCTAssertNotNil(quickPrompts.first?["title"])
+        XCTAssertNotNil(quickPrompts.first?["prompt"])
+        XCTAssertNotNil(quickPrompts.first?["icon"])
+    }
+
+    func testQuickPromptsEndpointsAuthValidationAndRoundTrip() async throws {
+        let originalData = UserDefaults.standard.data(forKey: CompanionQuickPromptStore.storageKey)
+        defer {
+            if let originalData {
+                UserDefaults.standard.set(originalData, forKey: CompanionQuickPromptStore.storageKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: CompanionQuickPromptStore.storageKey)
+            }
+        }
+
+        try await withTestServer { baseURL, token in
+            let endpoint = baseURL.appendingPathComponent("api/quick-prompts")
+            let resetEndpoint = baseURL.appendingPathComponent("api/quick-prompts/reset")
+
+            // 1. Unauthorized GET & PUT
+            let (_, resUnauthGet) = try await URLSession.shared.data(from: endpoint)
+            XCTAssertEqual((resUnauthGet as? HTTPURLResponse)?.statusCode, 401)
+
+            var unauthPut = URLRequest(url: endpoint)
+            unauthPut.httpMethod = "PUT"
+            unauthPut.httpBody = Data("{\"prompts\":[]}".utf8)
+            let (_, resUnauthPut) = try await URLSession.shared.data(for: unauthPut)
+            XCTAssertEqual((resUnauthPut as? HTTPURLResponse)?.statusCode, 401)
+
+            // 2. Invalid JSON body returns 400
+            var badPut = URLRequest(url: endpoint)
+            badPut.httpMethod = "PUT"
+            badPut.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            badPut.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            badPut.httpBody = Data("not-json".utf8)
+            let (_, resBadPut) = try await URLSession.shared.data(for: badPut)
+            XCTAssertEqual((resBadPut as? HTTPURLResponse)?.statusCode, 400)
+
+            // 3. Valid PUT saves and GET returns updated prompts
+            var validPut = URLRequest(url: endpoint)
+            validPut.httpMethod = "PUT"
+            validPut.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            validPut.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            validPut.httpBody = try JSONSerialization.data(withJSONObject: [
+                "prompts": [
+                    ["title": "Continua", "prompt": "Continua on ho havies deixat.", "icon": "play"],
+                    ["title": "ELI5", "prompt": "Explica-m'ho com si tingués 5 anys.", "icon": "sparkles"],
+                ],
+            ])
+            let (putData, putRes) = try await URLSession.shared.data(for: validPut)
+            XCTAssertEqual((putRes as? HTTPURLResponse)?.statusCode, 200)
+            let putJSON = try JSONSerialization.jsonObject(with: putData, options: []) as? [String: Any]
+            XCTAssertEqual(putJSON?["ok"] as? Bool, true)
+            let savedPrompts = try XCTUnwrap(putJSON?["prompts"] as? [[String: Any]])
+            XCTAssertEqual(savedPrompts.count, 2)
+            XCTAssertEqual(savedPrompts[0]["title"] as? String, "Continua")
+            XCTAssertEqual(savedPrompts[1]["title"] as? String, "ELI5")
+
+            var authGet = URLRequest(url: endpoint)
+            authGet.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            let (getData, getRes) = try await URLSession.shared.data(for: authGet)
+            XCTAssertEqual((getRes as? HTTPURLResponse)?.statusCode, 200)
+            let getJSON = try JSONSerialization.jsonObject(with: getData, options: []) as? [String: Any]
+            let fetchedPrompts = try XCTUnwrap(getJSON?["prompts"] as? [[String: Any]])
+            XCTAssertEqual(fetchedPrompts.count, 2)
+
+            // 4. POST reset restores defaults
+            var resetReq = URLRequest(url: resetEndpoint)
+            resetReq.httpMethod = "POST"
+            resetReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            let (resetData, resetRes) = try await URLSession.shared.data(for: resetReq)
+            XCTAssertEqual((resetRes as? HTTPURLResponse)?.statusCode, 200)
+            let resetJSON = try JSONSerialization.jsonObject(with: resetData, options: []) as? [String: Any]
+            let restoredPrompts = try XCTUnwrap(resetJSON?["prompts"] as? [[String: Any]])
+            XCTAssertEqual(restoredPrompts.count, CompanionQuickPromptStore.defaultPrompts.count)
+        }
+    }
+
     // MARK: - Task-First Companion Status, Excerpt & Idempotent Delivery Tests
 
     func testTmuxSendKeysAndInterruptReturnFalseOnFailure() {

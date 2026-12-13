@@ -239,6 +239,8 @@ other = "Arxiva la via de treball"
 other = "Canvia de via de treball (projecte actual)"
 [sc_cycle_ws_global]
 other = "Canvia de via de treball (globalment)"
+[sc_next_attention]
+other = "Següent workstream que necessita atenció"
 [sc_cycle_project]
 other = "Cicla projectes"
 [sc_editor]

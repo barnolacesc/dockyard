@@ -618,6 +618,48 @@
     safeStorageSet(localStorage, 'dockyard_token', authToken);
   }
 
+  const QUICK_PROMPTS_STORAGE_KEY = 'dockyard_quick_prompts';
+  const DEFAULT_QUICK_PROMPTS = [
+    { id: '9e6a4e10-2a3b-4b7c-8d11-000000000001', title: 'Continue', prompt: 'Continue.', icon: 'play' },
+    { id: '9e6a4e10-2a3b-4b7c-8d11-000000000002', title: 'TL;DR', prompt: 'Give me a concise TL;DR of what you just did and the current status in 3-5 bullet points.', icon: 'zap' },
+    { id: '9e6a4e10-2a3b-4b7c-8d11-000000000003', title: 'Recap', prompt: 'What are we working on? Give me a quick recap of what is done and what is next.', icon: 'list' },
+    { id: '9e6a4e10-2a3b-4b7c-8d11-000000000004', title: 'ELI5', prompt: 'Explain what you just changed or proposed like I\'m five, avoiding jargon.', icon: 'sparkles' },
+    { id: '9e6a4e10-2a3b-4b7c-8d11-000000000005', title: 'Run tests', prompt: 'Run the relevant tests and summarize the results.', icon: 'flask' },
+    { id: '9e6a4e10-2a3b-4b7c-8d11-000000000006', title: 'Review diff', prompt: 'Summarize the git diff so far and highlight any risks or edge cases.', icon: 'diff' },
+    { id: '9e6a4e10-2a3b-4b7c-8d11-000000000007', title: 'Fix errors', prompt: 'Investigate the latest error or failure and fix it.', icon: 'wrench' },
+    { id: '9e6a4e10-2a3b-4b7c-8d11-000000000008', title: 'Commit', prompt: 'Stage and commit our current changes with a clear Conventional Commit message.', icon: 'git' }
+  ];
+  const QUICK_PROMPT_ICON_KEYS = ['play', 'zap', 'list', 'sparkles', 'flask', 'diff', 'wrench', 'git', 'message'];
+  const QUICK_PROMPT_ICONS = {
+    play: '<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>',
+    zap: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>',
+    list: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><circle cx="3.5" cy="6" r="1" fill="currentColor"></circle><circle cx="3.5" cy="12" r="1" fill="currentColor"></circle><circle cx="3.5" cy="18" r="1" fill="currentColor"></circle></svg>',
+    sparkles: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"></path><path d="M19 3v3M20.5 4.5h-3"></path></svg>',
+    flask: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6"></path><path d="M10 3v6.2L4.6 18.6A2 2 0 0 0 6.3 21h11.4a2 2 0 0 0 1.7-2.4L14 9.2V3"></path><line x1="7.5" y1="15" x2="16.5" y2="15"></line></svg>',
+    diff: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="9" y1="14" x2="15" y2="14"></line><line x1="12" y1="11" x2="12" y2="17"></line></svg>',
+    wrench: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"></path></svg>',
+    git: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"></circle><circle cx="6" cy="18" r="2.5"></circle><circle cx="18" cy="12" r="2.5"></circle><line x1="6" y1="8.5" x2="6" y2="15.5"></line><path d="M15.5 12H10a4 4 0 0 1-4-4"></path></svg>',
+    message: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>'
+  };
+
+  function loadCachedQuickPrompts() {
+    const loaded = loadJsonStorage(localStorage, QUICK_PROMPTS_STORAGE_KEY, null);
+    return Array.isArray(loaded) ? loaded : DEFAULT_QUICK_PROMPTS.slice();
+  }
+
+  function loadOutboxMap() {
+    const rawObj = loadJsonStorage(sessionStorage, OUTBOX_STORAGE_KEY, {});
+    const map = new Map();
+    if (rawObj && typeof rawObj === 'object') {
+      for (const [wsId, entries] of Object.entries(rawObj)) {
+        if (UUID_REGEX.test(wsId) && Array.isArray(entries) && entries.length > 0) {
+          map.set(wsId, entries.slice(-8));
+        }
+      }
+    }
+    return map;
+  }
+
   const replyIdTracker = createReplyIdTracker();
   const actionIdTracker = createReplyIdTracker();
 
@@ -636,6 +678,18 @@
     selectedWorkstreamId: null,
     host: null,
     modelUsage: [],
+    quickPrompts: loadCachedQuickPrompts(),
+    isPromptsSheetOpen: false,
+    editingPromptId: null,
+    editingPromptIcon: 'message',
+    isEditingPrompt: false,
+    isSavingPrompts: false,
+    pushVapidPublicKey: null,
+    pushSubscription: null,
+    pushSubscriptionCount: 0,
+    pushEnabledOnServer: true,
+    pushBusy: false,
+    swRegistration: null,
     seenAttention: loadJsonStorage(localStorage, SEEN_STORAGE_KEY, {}),
     outboxByWorkstream: loadOutboxMap(),
     activityByWorkstream: new Map(), // id -> { lines, summaryLine, hasApprovalPrompt, capturedAt, tmuxActive, fetchedAt }
@@ -715,19 +769,6 @@
 
   function saveSeenAttention() {
     safeStorageSet(localStorage, SEEN_STORAGE_KEY, JSON.stringify(state.seenAttention));
-  }
-
-  function loadOutboxMap() {
-    const rawObj = loadJsonStorage(sessionStorage, OUTBOX_STORAGE_KEY, {});
-    const map = new Map();
-    if (rawObj && typeof rawObj === 'object') {
-      for (const [wsId, entries] of Object.entries(rawObj)) {
-        if (UUID_REGEX.test(wsId) && Array.isArray(entries) && entries.length > 0) {
-          map.set(wsId, entries.slice(-8));
-        }
-      }
-    }
-    return map;
   }
 
   function saveOutbox() {
@@ -906,6 +947,44 @@
     connectionCloseBtn: document.getElementById('connection-close-btn'),
     connectionTokenBtn: document.getElementById('connection-token-btn'),
     connectionRefreshBtn: document.getElementById('connection-refresh-btn'),
+
+    // Quick Prompts bar & bottom sheet
+    promptsSheetBtn: document.getElementById('prompts-sheet-btn'),
+    quickPromptsStrip: document.getElementById('quick-prompts-strip'),
+    promptsOverlay: document.getElementById('prompts-overlay'),
+    promptsSheet: document.getElementById('prompts-sheet'),
+    promptsCountBadge: document.getElementById('prompts-count-badge'),
+    promptsAddBtn: document.getElementById('prompts-add-btn'),
+    promptsCloseBtn: document.getElementById('prompts-close-btn'),
+    promptsListView: document.getElementById('prompts-list-view'),
+    promptsList: document.getElementById('prompts-list'),
+    promptsResetBtn: document.getElementById('prompts-reset-btn'),
+    promptsEditorView: document.getElementById('prompts-editor-view'),
+    promptEditorBackBtn: document.getElementById('prompt-editor-back-btn'),
+    promptEditorHeading: document.getElementById('prompt-editor-heading'),
+    promptReorderControls: document.getElementById('prompt-reorder-controls'),
+    promptMoveUpBtn: document.getElementById('prompt-move-up-btn'),
+    promptMoveDownBtn: document.getElementById('prompt-move-down-btn'),
+    promptEditTitle: document.getElementById('prompt-edit-title'),
+    promptEditText: document.getElementById('prompt-edit-text'),
+    promptIconPicker: document.getElementById('prompt-icon-picker'),
+    promptDeleteBtn: document.getElementById('prompt-delete-btn'),
+    promptCancelBtn: document.getElementById('prompt-cancel-btn'),
+    promptSaveBtn: document.getElementById('prompt-save-btn'),
+
+    // Mobile Push modal
+    pushBtn: document.getElementById('push-btn'),
+    pushBtnDot: document.getElementById('push-btn-dot'),
+    pushModal: document.getElementById('push-modal'),
+    pushCloseBtn: document.getElementById('push-close-btn'),
+    pushStatusCard: document.getElementById('push-status-card'),
+    pushStatusTitle: document.getElementById('push-status-title'),
+    pushStatusSubtitle: document.getElementById('push-status-subtitle'),
+    pushIosGuide: document.getElementById('push-ios-guide'),
+    pushFeedback: document.getElementById('push-feedback'),
+    pushDisableBtn: document.getElementById('push-disable-btn'),
+    pushTestBtn: document.getElementById('push-test-btn'),
+    pushEnableBtn: document.getElementById('push-enable-btn'),
 
     liveAnnouncer: document.getElementById('live-announcer')
   };
@@ -2409,12 +2488,20 @@
     return { text: combinedText, label: displayLabel };
   }
 
-  async function sendPrompt() {
+  async function sendPrompt(overridePayload = null) {
     const wsId = state.selectedWorkstreamId;
-    if (!wsId || state.isSendingReply) return;
+    if (!wsId || state.isSendingReply) return false;
 
-    const payload = composeReplyPayload();
-    if (!payload) return;
+    const explicitQuick = Boolean(overridePayload && typeof overridePayload.text === 'string');
+    const retryQuick = !explicitQuick && !composeReplyPayload()
+      && state.failedSendInfo
+      && state.failedSendInfo.workstreamId === wsId
+      && state.failedSendInfo.retryQuickPayload;
+    const isQuickPrompt = explicitQuick || Boolean(retryQuick);
+    const payload = explicitQuick
+      ? overridePayload
+      : (retryQuick ? state.failedSendInfo.retryQuickPayload : composeReplyPayload());
+    if (!payload || !payload.text) return false;
 
     const found = findWorkstream(wsId);
     if (found && found.workstream.tmuxActive === false) {
@@ -2422,10 +2509,11 @@
         workstreamId: wsId,
         type: 'error',
         message: 'Agent session is offline on your Mac. Your draft is saved — reconnect the session on Mac, then tap Retry.',
-        canRetry: true
+        canRetry: true,
+        retryQuickPayload: isQuickPrompt ? payload : null
       };
       renderComposerState();
-      return;
+      return false;
     }
 
     const clientMessageId = replyIdTracker.getOrCreateId(wsId, payload.text);
@@ -2433,7 +2521,7 @@
     state.failedSendInfo = {
       workstreamId: wsId,
       type: 'info',
-      message: 'Sending reply to your Mac…',
+      message: isQuickPrompt ? `Sending "${payload.label}"…` : 'Sending reply to your Mac…',
       canRetry: false
     };
     renderComposerState();
@@ -2446,6 +2534,7 @@
       retryPayload: { type: 'input', text: payload.text }
     });
 
+    let deliveredOk = false;
     try {
       const safeId = validateWorkstreamId(wsId);
       const res = await apiFetch(`/api/workstreams/${safeId}/input`, {
@@ -2463,9 +2552,10 @@
 
       const json = await res.json().catch(() => ({}));
       if (res.ok && json.delivered) {
+        deliveredOk = true;
         replyIdTracker.clear(wsId);
-        // Clear draft & attachment ONLY after confirmed delivery
-        if (state.selectedWorkstreamId === wsId) {
+        // Clear draft & attachment ONLY for normal composer replies (preserve any draft when sending a quick prompt)
+        if (!isQuickPrompt && state.selectedWorkstreamId === wsId) {
           els.promptInput.value = '';
           saveDraftForWorkstream(wsId, '');
           autoResizeTextarea();
@@ -2482,9 +2572,14 @@
         state.failedSendInfo = {
           workstreamId: wsId,
           type: 'success',
-          message: json.duplicate ? 'Already delivered to session.' : 'Delivered to agent session.',
+          message: isQuickPrompt
+            ? `Sent "${payload.label}" to agent session.`
+            : (json.duplicate ? 'Already delivered to session.' : 'Delivered to agent session.'),
           canRetry: false
         };
+        if (isQuickPrompt) {
+          showToast(`Sent: ${payload.label}`);
+        }
         announce('Reply delivered to agent session');
         schedulePostActionRefresh(wsId);
         setTimeout(() => {
@@ -2506,7 +2601,8 @@
           workstreamId: wsId,
           type: 'error',
           message: errMsg,
-          canRetry: res.status !== 404
+          canRetry: res.status !== 404,
+          retryQuickPayload: isQuickPrompt ? payload : null
         };
         announce(errMsg);
       }
@@ -2526,13 +2622,451 @@
           workstreamId: wsId,
           type: 'error',
           message: errMsg,
-          canRetry: true
+          canRetry: true,
+          retryQuickPayload: isQuickPrompt ? payload : null
         };
         announce(errMsg);
       }
     } finally {
       state.isSendingReply = false;
       renderComposerState();
+    }
+    return deliveredOk;
+  }
+
+  async function sendQuickPromptItem(item) {
+    if (!item || !item.prompt) return false;
+    const cleanText = String(item.prompt).replace(/\r\n/g, '\n').replace(/\s*\n+\s*/g, ' ').trim();
+    if (!cleanText) return false;
+    return await sendPrompt({
+      text: cleanText,
+      label: item.title || cleanText
+    });
+  }
+
+  function draftQuickPrompt(text, label) {
+    if (!els.promptInput) return;
+    const cleanText = String(text || '').trim();
+    if (!cleanText) return;
+    els.promptInput.value = cleanText;
+    if (state.selectedWorkstreamId) {
+      saveDraftForWorkstream(state.selectedWorkstreamId, cleanText);
+    }
+    autoResizeTextarea();
+    renderComposerState();
+    els.promptInput.focus();
+    const len = els.promptInput.value.length;
+    try {
+      els.promptInput.setSelectionRange(len, len);
+    } catch (_) {
+      // Ignore selection range errors
+    }
+    if (label) {
+      showToast(`Loaded "${label}" — edit & send`);
+    }
+  }
+
+  // =========================================================================
+  // Quick Prompts Bar & Slide-Up Manager Sheet
+  // =========================================================================
+
+  function quickPromptIconSvg(iconKey) {
+    return QUICK_PROMPT_ICONS[iconKey] || QUICK_PROMPT_ICONS.message;
+  }
+
+  function syncQuickPromptsFromServer(prompts) {
+    if (!Array.isArray(prompts)) return;
+    if (JSON.stringify(state.quickPrompts) === JSON.stringify(prompts)) return;
+    state.quickPrompts = prompts;
+    saveJsonStorage(localStorage, QUICK_PROMPTS_STORAGE_KEY, prompts);
+    renderQuickPromptsStrip();
+    if (state.isPromptsSheetOpen && !state.isEditingPrompt) {
+      renderPromptsSheetList();
+    }
+  }
+
+  function renderQuickPromptsStrip() {
+    if (!els.quickPromptsStrip) return;
+    els.quickPromptsStrip.replaceChildren();
+
+    const prompts = state.quickPrompts || [];
+    for (const item of prompts) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'prompt-chip';
+      chip.setAttribute('role', 'listitem');
+      chip.title = `${item.prompt}\n(Hold to draft in input)`;
+
+      const iconEl = document.createElement('span');
+      iconEl.className = 'prompt-chip-icon';
+      iconEl.setAttribute('aria-hidden', 'true');
+      iconEl.innerHTML = quickPromptIconSvg(item.icon);
+      chip.appendChild(iconEl);
+
+      const labelEl = document.createElement('span');
+      labelEl.textContent = item.title;
+      chip.appendChild(labelEl);
+
+      let holdTimer = null;
+      let didLongPress = false;
+      let startX = 0;
+      let startY = 0;
+      let lastSentAt = 0;
+
+      const cancelHold = () => {
+        if (holdTimer) {
+          clearTimeout(holdTimer);
+          holdTimer = null;
+        }
+      };
+
+      chip.addEventListener('pointerdown', (e) => {
+        if (e.button && e.button !== 0) return;
+        didLongPress = false;
+        startX = e.clientX;
+        startY = e.clientY;
+        cancelHold();
+        holdTimer = setTimeout(() => {
+          holdTimer = null;
+          didLongPress = true;
+          draftQuickPrompt(item.prompt, item.title);
+        }, 450);
+      });
+
+      chip.addEventListener('pointermove', (e) => {
+        if (!holdTimer) return;
+        if (Math.hypot(e.clientX - startX, e.clientY - startY) > 10) {
+          cancelHold();
+        }
+      });
+
+      chip.addEventListener('pointerup', cancelHold);
+      chip.addEventListener('pointercancel', cancelHold);
+      chip.addEventListener('contextmenu', (e) => e.preventDefault());
+
+      chip.addEventListener('click', async () => {
+        cancelHold();
+        if (didLongPress) {
+          didLongPress = false;
+          return;
+        }
+        const now = Date.now();
+        if (now - lastSentAt < 600) return;
+        lastSentAt = now;
+        const ok = await sendQuickPromptItem(item);
+        if (ok) {
+          chip.classList.add('sent');
+          setTimeout(() => chip.classList.remove('sent'), 750);
+        }
+      });
+
+      els.quickPromptsStrip.appendChild(chip);
+    }
+
+    const addChip = document.createElement('button');
+    addChip.type = 'button';
+    addChip.className = 'prompt-chip add-chip';
+    addChip.setAttribute('aria-label', 'Add quick prompt');
+    addChip.textContent = '+ New';
+    addChip.addEventListener('click', () => openPromptsSheet(true));
+    els.quickPromptsStrip.appendChild(addChip);
+  }
+
+  function openPromptsSheet(startInCreateMode = false) {
+    state.isPromptsSheetOpen = true;
+    if (els.promptsOverlay) {
+      els.promptsOverlay.classList.add('open');
+      els.promptsOverlay.setAttribute('aria-hidden', 'false');
+    }
+    if (els.promptsSheet) {
+      els.promptsSheet.classList.add('open');
+      els.promptsSheet.setAttribute('aria-hidden', 'false');
+      els.promptsSheet.removeAttribute('inert');
+    }
+    if (startInCreateMode) {
+      openPromptEditor(null);
+    } else {
+      showPromptsListView();
+    }
+  }
+
+  function closePromptsSheet() {
+    state.isPromptsSheetOpen = false;
+    state.isEditingPrompt = false;
+    state.editingPromptId = null;
+    if (els.promptsOverlay) {
+      els.promptsOverlay.classList.remove('open');
+      els.promptsOverlay.setAttribute('aria-hidden', 'true');
+    }
+    if (els.promptsSheet) {
+      els.promptsSheet.classList.remove('open');
+      els.promptsSheet.setAttribute('aria-hidden', 'true');
+      els.promptsSheet.setAttribute('inert', '');
+    }
+  }
+
+  function showPromptsListView() {
+    state.isEditingPrompt = false;
+    state.editingPromptId = null;
+    if (els.promptsListView) els.promptsListView.style.display = 'flex';
+    if (els.promptsEditorView) els.promptsEditorView.style.display = 'none';
+    if (els.promptsAddBtn) els.promptsAddBtn.style.display = '';
+    renderPromptsSheetList();
+  }
+
+  function renderPromptsSheetList() {
+    if (!els.promptsList) return;
+    els.promptsList.replaceChildren();
+
+    const prompts = state.quickPrompts || [];
+    if (els.promptsCountBadge) {
+      els.promptsCountBadge.textContent = String(prompts.length);
+    }
+
+    if (prompts.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'prompts-empty-state';
+      empty.textContent = 'No quick prompts yet. Tap "+ New" to create one or reset defaults.';
+      els.promptsList.appendChild(empty);
+      return;
+    }
+
+    for (const item of prompts) {
+      const card = document.createElement('div');
+      card.className = 'prompt-card';
+
+      const mainBtn = document.createElement('button');
+      mainBtn.type = 'button';
+      mainBtn.className = 'prompt-card-main';
+      mainBtn.setAttribute('aria-label', `Send ${item.title}`);
+
+      const iconWrap = document.createElement('span');
+      iconWrap.className = 'prompt-card-icon';
+      iconWrap.setAttribute('aria-hidden', 'true');
+      iconWrap.innerHTML = quickPromptIconSvg(item.icon);
+      mainBtn.appendChild(iconWrap);
+
+      const copy = document.createElement('div');
+      copy.className = 'prompt-card-copy';
+
+      const titleEl = document.createElement('div');
+      titleEl.className = 'prompt-card-title';
+      titleEl.textContent = item.title;
+      copy.appendChild(titleEl);
+
+      const textEl = document.createElement('div');
+      textEl.className = 'prompt-card-text';
+      textEl.textContent = item.prompt;
+      copy.appendChild(textEl);
+
+      mainBtn.appendChild(copy);
+      mainBtn.addEventListener('click', async () => {
+        closePromptsSheet();
+        await sendQuickPromptItem(item);
+      });
+
+      const actions = document.createElement('div');
+      actions.className = 'prompt-card-actions';
+
+      const draftBtn = document.createElement('button');
+      draftBtn.type = 'button';
+      draftBtn.className = 'prompt-card-action';
+      draftBtn.title = 'Draft in input';
+      draftBtn.setAttribute('aria-label', `Draft ${item.title} in input`);
+      draftBtn.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>';
+      draftBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        closePromptsSheet();
+        draftQuickPrompt(item.prompt, item.title);
+      });
+
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'prompt-card-action';
+      editBtn.title = 'Edit preset';
+      editBtn.setAttribute('aria-label', `Edit ${item.title}`);
+      editBtn.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>';
+      editBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openPromptEditor(item);
+      });
+
+      actions.appendChild(draftBtn);
+      actions.appendChild(editBtn);
+
+      card.appendChild(mainBtn);
+      card.appendChild(actions);
+      els.promptsList.appendChild(card);
+    }
+  }
+
+  function renderIconPicker() {
+    if (!els.promptIconPicker) return;
+    els.promptIconPicker.replaceChildren();
+    for (const key of QUICK_PROMPT_ICON_KEYS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `icon-pick-btn${state.editingPromptIcon === key ? ' selected' : ''}`;
+      btn.setAttribute('aria-label', `Icon ${key}`);
+      btn.innerHTML = quickPromptIconSvg(key);
+      btn.addEventListener('click', () => {
+        state.editingPromptIcon = key;
+        renderIconPicker();
+      });
+      els.promptIconPicker.appendChild(btn);
+    }
+  }
+
+  function updateReorderButtonsState() {
+    if (!els.promptReorderControls || !state.editingPromptId) return;
+    const idx = (state.quickPrompts || []).findIndex(p => p.id === state.editingPromptId);
+    if (idx === -1) {
+      els.promptReorderControls.style.display = 'none';
+      return;
+    }
+    els.promptReorderControls.style.display = 'flex';
+    if (els.promptMoveUpBtn) els.promptMoveUpBtn.disabled = idx <= 0 || state.isSavingPrompts;
+    if (els.promptMoveDownBtn) els.promptMoveDownBtn.disabled = idx >= state.quickPrompts.length - 1 || state.isSavingPrompts;
+  }
+
+  function openPromptEditor(promptItem) {
+    state.isEditingPrompt = true;
+    state.editingPromptId = promptItem ? promptItem.id : null;
+    state.editingPromptIcon = promptItem ? (promptItem.icon || 'message') : 'zap';
+
+    if (els.promptsListView) els.promptsListView.style.display = 'none';
+    if (els.promptsEditorView) els.promptsEditorView.style.display = 'flex';
+    if (els.promptsAddBtn) els.promptsAddBtn.style.display = 'none';
+
+    if (els.promptEditorHeading) {
+      els.promptEditorHeading.textContent = promptItem ? 'Edit Prompt' : 'New Prompt';
+    }
+    if (els.promptEditTitle) {
+      els.promptEditTitle.value = promptItem ? promptItem.title : '';
+    }
+    if (els.promptEditText) {
+      els.promptEditText.value = promptItem ? promptItem.prompt : '';
+    }
+    if (els.promptDeleteBtn) {
+      els.promptDeleteBtn.style.display = promptItem ? 'inline-flex' : 'none';
+    }
+    if (els.promptReorderControls) {
+      els.promptReorderControls.style.display = promptItem ? 'flex' : 'none';
+    }
+    updateReorderButtonsState();
+    renderIconPicker();
+
+    setTimeout(() => {
+      if (els.promptEditTitle) els.promptEditTitle.focus();
+    }, 80);
+  }
+
+  async function persistQuickPrompts(updatedPrompts) {
+    state.isSavingPrompts = true;
+    if (els.promptSaveBtn) {
+      els.promptSaveBtn.disabled = true;
+      els.promptSaveBtn.textContent = 'Saving…';
+    }
+    try {
+      const res = await apiFetch('/api/quick-prompts', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompts: updatedPrompts })
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (Array.isArray(data.prompts)) {
+        state.quickPrompts = data.prompts;
+        saveJsonStorage(localStorage, QUICK_PROMPTS_STORAGE_KEY, data.prompts);
+        renderQuickPromptsStrip();
+      }
+      return true;
+    } catch (err) {
+      console.error('Failed to save quick prompts:', err);
+      showToast('Failed to save quick prompts');
+      return false;
+    } finally {
+      state.isSavingPrompts = false;
+      if (els.promptSaveBtn) {
+        els.promptSaveBtn.disabled = false;
+        els.promptSaveBtn.textContent = 'Save';
+      }
+      updateReorderButtonsState();
+    }
+  }
+
+  async function handlePromptFormSubmit(e) {
+    if (e) e.preventDefault();
+    if (state.isSavingPrompts) return;
+
+    const title = (els.promptEditTitle ? els.promptEditTitle.value : '').trim();
+    const prompt = (els.promptEditText ? els.promptEditText.value : '').trim();
+    if (!title || !prompt) {
+      showToast('Enter both a label and prompt text');
+      return;
+    }
+
+    const wasEditing = Boolean(state.editingPromptId);
+    const updated = (state.quickPrompts || []).map(item => ({ ...item }));
+    if (state.editingPromptId) {
+      const idx = updated.findIndex(item => item.id === state.editingPromptId);
+      if (idx !== -1) {
+        updated[idx] = { id: state.editingPromptId, title, prompt, icon: state.editingPromptIcon };
+      }
+    } else {
+      updated.push({ title, prompt, icon: state.editingPromptIcon });
+    }
+
+    const ok = await persistQuickPrompts(updated);
+    if (ok) {
+      showPromptsListView();
+      showToast(wasEditing ? 'Prompt updated' : 'Prompt added');
+    }
+  }
+
+  async function handleDeletePrompt() {
+    if (!state.editingPromptId || state.isSavingPrompts) return;
+    const updated = (state.quickPrompts || []).filter(item => item.id !== state.editingPromptId);
+    const ok = await persistQuickPrompts(updated);
+    if (ok) {
+      showPromptsListView();
+      showToast('Prompt removed');
+    }
+  }
+
+  async function handleMovePrompt(delta) {
+    if (!state.editingPromptId || state.isSavingPrompts) return;
+    const updated = (state.quickPrompts || []).map(item => ({ ...item }));
+    const idx = updated.findIndex(item => item.id === state.editingPromptId);
+    const nextIdx = idx + delta;
+    if (idx === -1 || nextIdx < 0 || nextIdx >= updated.length) return;
+    const [moved] = updated.splice(idx, 1);
+    updated.splice(nextIdx, 0, moved);
+    const ok = await persistQuickPrompts(updated);
+    if (ok) {
+      updateReorderButtonsState();
+    }
+  }
+
+  async function handleResetQuickPrompts() {
+    if (state.isSavingPrompts) return;
+    state.isSavingPrompts = true;
+    try {
+      const res = await apiFetch('/api/quick-prompts/reset', { method: 'POST' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (Array.isArray(data.prompts)) {
+        state.quickPrompts = data.prompts;
+        saveJsonStorage(localStorage, QUICK_PROMPTS_STORAGE_KEY, data.prompts);
+        renderQuickPromptsStrip();
+        renderPromptsSheetList();
+        showToast('Default prompts restored');
+      }
+    } catch (err) {
+      console.error('Failed to reset quick prompts:', err);
+      showToast('Failed to reset prompts');
+    } finally {
+      state.isSavingPrompts = false;
     }
   }
 
@@ -2875,6 +3409,14 @@
     state.projects = Array.isArray(data.projects) ? data.projects : [];
     if (data.host) state.host = data.host;
     if (Array.isArray(data.modelUsage)) state.modelUsage = data.modelUsage;
+    if (Array.isArray(data.quickPrompts)) syncQuickPromptsFromServer(data.quickPrompts);
+    if (data.push && typeof data.push === 'object') {
+      if (data.push.vapidPublicKey) state.pushVapidPublicKey = data.push.vapidPublicKey;
+      if (typeof data.push.subscriptionCount === 'number') state.pushSubscriptionCount = data.push.subscriptionCount;
+      if (typeof data.push.enabled === 'boolean') state.pushEnabledOnServer = data.push.enabled;
+      renderPushHeaderIndicator();
+      if (els.pushModal && !els.pushModal.hidden) renderPushModal();
+    }
     if (data.generatedAt) state.serverGeneratedAt = data.generatedAt;
     state.lastConfirmedAt = Date.now();
     state.connected = true;
@@ -3316,7 +3858,319 @@
     if (!els.confirmModal.hidden) { closeArchiveModal(); return true; }
     if (!els.tokenModal.hidden) { closeTokenModal(); return true; }
     if (!els.connectionModal.hidden) { closeConnectionModal(); return true; }
+    if (els.pushModal && !els.pushModal.hidden) { closePushModal(); return true; }
     return false;
+  }
+
+  // =========================================================================
+  // W3C Web Push Notifications (iOS 16.4+ Standalone PWA & Browsers)
+  // =========================================================================
+
+  function urlBase64ToUint8Array(base64String) {
+    const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    const rawData = window.atob(base64);
+    const outputArray = new Uint8Array(rawData.length);
+    for (let i = 0; i < rawData.length; i += 1) {
+      outputArray[i] = rawData.charCodeAt(i);
+    }
+    return outputArray;
+  }
+
+  function detectPushEnvironment() {
+    const ua = navigator.userAgent || '';
+    const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const isStandalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)
+      || window.navigator.standalone === true;
+
+    if (!window.isSecureContext) {
+      return { status: 'insecure', isIOS, isStandalone };
+    }
+    if (isIOS && !isStandalone) {
+      return { status: 'ios_needs_install', isIOS, isStandalone };
+    }
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || typeof Notification === 'undefined') {
+      return { status: 'unsupported', isIOS, isStandalone };
+    }
+    if (Notification.permission === 'denied') {
+      return { status: 'denied', isIOS, isStandalone };
+    }
+    return { status: 'ready', isIOS, isStandalone };
+  }
+
+  function inferDeviceLabel() {
+    const ua = navigator.userAgent || '';
+    if (/iPhone/.test(ua)) return 'iPhone PWA';
+    if (/iPad/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) return 'iPad PWA';
+    if (/Android/.test(ua)) return 'Android Browser';
+    return 'Web Browser';
+  }
+
+  function renderPushHeaderIndicator() {
+    if (!els.pushBtn) return;
+    const isActive = Boolean(state.pushSubscription) && state.pushEnabledOnServer;
+    els.pushBtn.classList.toggle('subscribed', isActive);
+    if (els.pushBtnDot) {
+      els.pushBtnDot.hidden = !isActive;
+    }
+    els.pushBtn.setAttribute(
+      'aria-label',
+      isActive ? 'Mobile push notifications active' : 'Enable mobile push notifications'
+    );
+  }
+
+  function setPushFeedback(message, tone = '') {
+    if (!els.pushFeedback) return;
+    if (!message) {
+      els.pushFeedback.hidden = true;
+      els.pushFeedback.textContent = '';
+      els.pushFeedback.className = 'push-feedback';
+      return;
+    }
+    els.pushFeedback.textContent = message;
+    els.pushFeedback.className = tone ? `push-feedback ${tone}` : 'push-feedback';
+    els.pushFeedback.hidden = false;
+  }
+
+  function renderPushModal() {
+    if (!els.pushModal || !els.pushStatusCard) return;
+    const env = detectPushEnvironment();
+    const isSubscribed = Boolean(state.pushSubscription);
+
+    els.pushStatusCard.className = 'push-status-card';
+    if (els.pushIosGuide) els.pushIosGuide.hidden = true;
+    if (els.pushEnableBtn) { els.pushEnableBtn.hidden = true; els.pushEnableBtn.disabled = state.pushBusy; }
+    if (els.pushTestBtn) { els.pushTestBtn.hidden = true; els.pushTestBtn.disabled = state.pushBusy; }
+    if (els.pushDisableBtn) { els.pushDisableBtn.hidden = true; els.pushDisableBtn.disabled = state.pushBusy; }
+
+    if (env.status === 'insecure') {
+      els.pushStatusCard.classList.add('warning');
+      els.pushStatusTitle.textContent = 'HTTPS required for Push';
+      els.pushStatusSubtitle.textContent = 'Apple and browsers only allow Web Push over HTTPS. Open your custom HTTPS domain (instead of a local http:// IP) to enable notifications.';
+    } else if (env.status === 'ios_needs_install') {
+      els.pushStatusCard.classList.add('warning');
+      els.pushStatusTitle.textContent = 'Add to Home Screen first';
+      els.pushStatusSubtitle.textContent = 'On iPhone and iPad, Apple only delivers Web Push notifications to web apps opened from the Home Screen.';
+      if (els.pushIosGuide) els.pushIosGuide.hidden = false;
+    } else if (env.status === 'unsupported') {
+      els.pushStatusCard.classList.add('error');
+      els.pushStatusTitle.textContent = 'Not supported in this browser';
+      els.pushStatusSubtitle.textContent = 'Update to iOS 16.4+ or open Dockyard in a browser with Service Worker and Push API support.';
+    } else if (env.status === 'denied') {
+      els.pushStatusCard.classList.add('error');
+      els.pushStatusTitle.textContent = 'Notifications blocked on this device';
+      els.pushStatusSubtitle.textContent = 'Re-enable notifications for Dockyard in your device Settings → Notifications, then return here.';
+    } else if (isSubscribed) {
+      if (state.pushEnabledOnServer) {
+        els.pushStatusCard.classList.add('active');
+        els.pushStatusTitle.textContent = 'Push active on this device';
+        els.pushStatusSubtitle.textContent = 'Your Mac will push alerts here when a workstream needs input, finishes a turn, or stops with an error.';
+      } else {
+        els.pushStatusCard.classList.add('warning');
+        els.pushStatusTitle.textContent = 'Paused in Dockyard Mac Settings';
+        els.pushStatusSubtitle.textContent = 'This device is subscribed, but mobile push is toggled off in Dockyard Mac → Settings → Mobile Companion.';
+      }
+      if (els.pushTestBtn) els.pushTestBtn.hidden = false;
+      if (els.pushDisableBtn) els.pushDisableBtn.hidden = false;
+    } else {
+      els.pushStatusTitle.textContent = 'Ready to enable';
+      els.pushStatusSubtitle.textContent = 'Get native lock-screen notifications straight from your Mac when agents wait for approval or finish — zero cloud required.';
+      if (els.pushEnableBtn) {
+        els.pushEnableBtn.hidden = false;
+        els.pushEnableBtn.textContent = state.pushBusy ? 'Enabling…' : 'Enable Push';
+      }
+    }
+  }
+
+  function openPushModal() {
+    if (!els.pushModal) return;
+    setPushFeedback('');
+    renderPushModal();
+    openModal(els.pushModal, els.pushBtn);
+    refreshLocalPushSubscription(true);
+  }
+
+  function closePushModal() {
+    if (!els.pushModal) return;
+    closeModal(els.pushModal);
+  }
+
+  async function registerPushServiceWorker() {
+    if (!window.isSecureContext || !('serviceWorker' in navigator)) return null;
+    try {
+      const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+      state.swRegistration = reg;
+      await refreshLocalPushSubscription(false);
+      return reg;
+    } catch (err) {
+      console.error('Service worker registration failed:', err);
+      return null;
+    }
+  }
+
+  async function refreshLocalPushSubscription(reSyncWithServer) {
+    try {
+      const reg = state.swRegistration || (window.isSecureContext && 'serviceWorker' in navigator
+        ? await navigator.serviceWorker.getRegistration('/')
+        : null);
+      if (!reg || !reg.pushManager) {
+        state.pushSubscription = null;
+        renderPushHeaderIndicator();
+        if (els.pushModal && !els.pushModal.hidden) renderPushModal();
+        return;
+      }
+      state.swRegistration = reg;
+      const existing = await reg.pushManager.getSubscription();
+      state.pushSubscription = existing || null;
+      renderPushHeaderIndicator();
+
+      if (existing && reSyncWithServer) {
+        const subJSON = existing.toJSON();
+        if (subJSON && subJSON.endpoint && subJSON.keys && subJSON.keys.p256dh && subJSON.keys.auth) {
+          await apiFetch('/api/push/subscribe', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              endpoint: subJSON.endpoint,
+              keys: subJSON.keys,
+              deviceLabel: inferDeviceLabel()
+            })
+          }).catch(() => {});
+        }
+      }
+      if (els.pushModal && !els.pushModal.hidden) renderPushModal();
+    } catch (_) {
+      // Ignore probe failures
+    }
+  }
+
+  async function enableMobilePush() {
+    if (state.pushBusy) return;
+    state.pushBusy = true;
+    setPushFeedback('');
+    renderPushModal();
+
+    try {
+      let vapidKey = state.pushVapidPublicKey;
+      if (!vapidKey) {
+        const cfgRes = await apiFetch('/api/push/config');
+        if (!cfgRes.ok) throw new Error(`Server error (HTTP ${cfgRes.status})`);
+        const cfg = await cfgRes.json();
+        vapidKey = cfg.vapidPublicKey;
+        state.pushVapidPublicKey = vapidKey;
+      }
+      if (!vapidKey) {
+        throw new Error('Could not fetch VAPID public key from your Mac.');
+      }
+
+      const permission = await Notification.requestPermission();
+      if (permission !== 'granted') {
+        setPushFeedback('Notification permission was not granted.', 'error');
+        return;
+      }
+
+      const reg = state.swRegistration || await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+      state.swRegistration = reg;
+      await navigator.serviceWorker.ready;
+
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(vapidKey)
+        });
+      }
+
+      const subJSON = sub.toJSON();
+      if (!subJSON || !subJSON.endpoint || !subJSON.keys || !subJSON.keys.p256dh || !subJSON.keys.auth) {
+        throw new Error('Browser did not return encryption keys for push subscription.');
+      }
+
+      const res = await apiFetch('/api/push/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          endpoint: subJSON.endpoint,
+          keys: subJSON.keys,
+          deviceLabel: inferDeviceLabel()
+        })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.ok) {
+        throw new Error(json.error || `Failed to save subscription (HTTP ${res.status})`);
+      }
+
+      state.pushSubscription = sub;
+      if (typeof json.subscriptionCount === 'number') state.pushSubscriptionCount = json.subscriptionCount;
+      renderPushHeaderIndicator();
+      setPushFeedback('Push notifications enabled! Tap "Send Test" to verify lock-screen delivery.', 'success');
+      showToast('Push notifications enabled');
+    } catch (err) {
+      console.error('Enable push failed:', err);
+      setPushFeedback((err && err.message) || 'Could not enable push notifications.', 'error');
+    } finally {
+      state.pushBusy = false;
+      renderPushModal();
+    }
+  }
+
+  async function disableMobilePush() {
+    if (state.pushBusy) return;
+    state.pushBusy = true;
+    setPushFeedback('');
+    renderPushModal();
+
+    try {
+      const sub = state.pushSubscription;
+      const endpoint = sub ? sub.endpoint : null;
+      if (sub) {
+        await sub.unsubscribe().catch(() => {});
+      }
+      if (endpoint) {
+        await apiFetch('/api/push/unsubscribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ endpoint })
+        }).catch(() => {});
+      }
+      state.pushSubscription = null;
+      renderPushHeaderIndicator();
+      setPushFeedback('Push notifications disabled on this device.', '');
+      showToast('Push disabled');
+    } finally {
+      state.pushBusy = false;
+      renderPushModal();
+    }
+  }
+
+  async function sendTestMobilePush() {
+    if (state.pushBusy || !state.pushSubscription) return;
+    state.pushBusy = true;
+    setPushFeedback('Sending test push through Apple / browser push service…');
+    renderPushModal();
+
+    try {
+      const res = await apiFetch('/api/push/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ endpoint: state.pushSubscription.endpoint })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.ok) {
+        setPushFeedback('Test push delivered! Check your notification center.', 'success');
+      } else {
+        setPushFeedback(json.error || 'Could not deliver test push.', 'error');
+        if (json.removedExpired > 0) {
+          state.pushSubscription = null;
+          renderPushHeaderIndicator();
+        }
+      }
+    } catch (err) {
+      setPushFeedback((err && err.message) || 'Network error sending test push.', 'error');
+    } finally {
+      state.pushBusy = false;
+      renderPushModal();
+    }
   }
 
   // =========================================================================
@@ -3613,9 +4467,51 @@
     setupWebSocket();
   });
 
-  // Global keyboard shortcuts (Escape closes modal or drawer)
+  // Mobile Push modal & Service Worker listeners
+  if (els.pushBtn) els.pushBtn.addEventListener('click', openPushModal);
+  if (els.pushModal) els.pushModal.addEventListener('click', (e) => { if (e.target === els.pushModal) closePushModal(); });
+  if (els.pushCloseBtn) els.pushCloseBtn.addEventListener('click', closePushModal);
+  if (els.pushEnableBtn) els.pushEnableBtn.addEventListener('click', enableMobilePush);
+  if (els.pushDisableBtn) els.pushDisableBtn.addEventListener('click', disableMobilePush);
+  if (els.pushTestBtn) els.pushTestBtn.addEventListener('click', sendTestMobilePush);
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message', (event) => {
+      const msg = event && event.data;
+      if (msg && msg.type === 'dockyard_open_workstream' && typeof msg.workstreamId === 'string') {
+        if (findWorkstream(msg.workstreamId)) {
+          openTask(msg.workstreamId, { tab: 'overview', updateHash: true });
+        } else {
+          fetchInitialStatus().then(() => {
+            if (findWorkstream(msg.workstreamId)) {
+              openTask(msg.workstreamId, { tab: 'overview', updateHash: true });
+            }
+          });
+        }
+      }
+    });
+  }
+
+  // Quick Prompts event listeners
+  if (els.promptsSheetBtn) els.promptsSheetBtn.addEventListener('click', () => openPromptsSheet(false));
+  if (els.promptsOverlay) els.promptsOverlay.addEventListener('click', closePromptsSheet);
+  if (els.promptsCloseBtn) els.promptsCloseBtn.addEventListener('click', closePromptsSheet);
+  if (els.promptsAddBtn) els.promptsAddBtn.addEventListener('click', () => openPromptEditor(null));
+  if (els.promptEditorBackBtn) els.promptEditorBackBtn.addEventListener('click', showPromptsListView);
+  if (els.promptCancelBtn) els.promptCancelBtn.addEventListener('click', showPromptsListView);
+  if (els.promptsEditorView) els.promptsEditorView.addEventListener('submit', handlePromptFormSubmit);
+  if (els.promptDeleteBtn) els.promptDeleteBtn.addEventListener('click', handleDeletePrompt);
+  if (els.promptMoveUpBtn) els.promptMoveUpBtn.addEventListener('click', () => handleMovePrompt(-1));
+  if (els.promptMoveDownBtn) els.promptMoveDownBtn.addEventListener('click', () => handleMovePrompt(1));
+  if (els.promptsResetBtn) els.promptsResetBtn.addEventListener('click', handleResetQuickPrompts);
+
+  // Global keyboard shortcuts (Escape closes modal, quick prompts sheet, or drawer)
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
+      if (state.isPromptsSheetOpen) {
+        closePromptsSheet();
+        return;
+      }
       if (closeAnyOpenModal()) return;
       if (els.sidebarDrawer.classList.contains('open')) {
         closeSidebar();
@@ -3702,6 +4598,9 @@
 
   // Boot
   updateTerminalViewMode();
+  renderQuickPromptsStrip();
+  renderPushHeaderIndicator();
+  registerPushServiceWorker();
   fetchInitialStatus().then(() => {
     setupWebSocket();
   });

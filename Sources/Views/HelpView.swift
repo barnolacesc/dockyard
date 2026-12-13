@@ -127,6 +127,7 @@ struct HelpView: View {
                         ShortcutRow(keys: "]", description: "Next workstream (current project)")
                         ShortcutRow(keys: "⇥", ctrl: true, shift: true, cmd: false, description: "Previous workstream (globally)")
                         ShortcutRow(keys: "⇥", ctrl: true, cmd: false, description: "Next workstream (globally)")
+                        ShortcutRow(keys: "A", shift: true, description: "Next workstream needing attention")
                         ShortcutRow(keys: "↑", description: "Previous project")
                         ShortcutRow(keys: "↓", description: "Next project")
                         ShortcutRow(keys: "0", description: "Back to project")

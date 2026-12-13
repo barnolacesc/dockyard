@@ -39,19 +39,28 @@ struct AgentActivityEvent: Identifiable, Codable, Equatable {
     let kind: AgentActivityKind
     let occurredAt: Date
     var readAt: Date?
+    let previousState: AgentState?
+    let reason: String?
+    let isDecayed: Bool
 
     init(
         id: UUID = UUID(),
         workstreamID: UUID,
         kind: AgentActivityKind,
         occurredAt: Date,
-        readAt: Date? = nil
+        readAt: Date? = nil,
+        previousState: AgentState? = nil,
+        reason: String? = nil,
+        isDecayed: Bool = false
     ) {
         self.id = id
         self.workstreamID = workstreamID
         self.kind = kind
         self.occurredAt = occurredAt
         self.readAt = readAt
+        self.previousState = previousState
+        self.reason = reason
+        self.isDecayed = isDecayed
     }
 
     var isUnread: Bool {
@@ -64,6 +73,7 @@ final class AgentActivityStore {
     static let shared = AgentActivityStore(agentStateStore: .shared)
     private static let legacyDefaultsKey = "dockyard.agentActivity"
     private var lastObservedStates: [UUID: AgentState]
+    private var hasHydrated: Bool
     private var stateCancellable: AnyCancellable?
 
     init(agentStateStore: AgentStateStore) {
@@ -71,16 +81,42 @@ final class AgentActivityStore {
         // the UI is driven exclusively by live agent state.
         UserDefaults.standard.removeObject(forKey: Self.legacyDefaultsKey)
         lastObservedStates = agentStateStore.states
+        hasHydrated = agentStateStore.hasCompletedInitialScan
 
-        stateCancellable = agentStateStore.$states
+        stateCancellable = agentStateStore.stateUpdates
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] states in
-                self?.ingest(states: states)
+            .sink { [weak self] update in
+                self?.ingest(update: update)
             }
     }
 
-    func ingest(states: [UUID: AgentState], at date: Date = Date()) {
-        let newEvents = Self.transitions(from: lastObservedStates, to: states, at: date)
+    func ingest(update: AgentStateUpdate, at date: Date = Date()) {
+        if !hasHydrated || update.isInitialScan {
+            hasHydrated = true
+            lastObservedStates = update.states
+            return
+        }
+        ingest(
+            states: update.states,
+            snapshots: update.snapshots,
+            decayedWorkstreamIDs: update.decayedWorkstreamIDs,
+            at: date
+        )
+    }
+
+    func ingest(
+        states: [UUID: AgentState],
+        snapshots: [UUID: AgentStateSnapshot] = [:],
+        decayedWorkstreamIDs: Set<UUID> = [],
+        at date: Date = Date()
+    ) {
+        let newEvents = Self.transitions(
+            from: lastObservedStates,
+            to: states,
+            snapshots: snapshots,
+            decayedWorkstreamIDs: decayedWorkstreamIDs,
+            at: date
+        )
         lastObservedStates = states
         guard !newEvents.isEmpty else { return }
 
@@ -90,6 +126,8 @@ final class AgentActivityStore {
     static func transitions(
         from previous: [UUID: AgentState],
         to current: [UUID: AgentState],
+        snapshots: [UUID: AgentStateSnapshot] = [:],
+        decayedWorkstreamIDs: Set<UUID> = [],
         at date: Date
     ) -> [AgentActivityEvent] {
         let ids = Set(previous.keys).union(current.keys).sorted { $0.uuidString < $1.uuidString }
@@ -98,6 +136,8 @@ final class AgentActivityStore {
             let newState = current[workstreamID]
             guard oldState != newState else { return nil }
 
+            let snapshot = snapshots[workstreamID]
+            let isDecayed = decayedWorkstreamIDs.contains(workstreamID)
             let kind: AgentActivityKind
             switch newState {
             case .working: kind = .started
@@ -107,7 +147,14 @@ final class AgentActivityStore {
                 guard oldState == .working || oldState == .waiting else { return nil }
                 kind = .inactive
             }
-            return AgentActivityEvent(workstreamID: workstreamID, kind: kind, occurredAt: date)
+            return AgentActivityEvent(
+                workstreamID: workstreamID,
+                kind: kind,
+                occurredAt: date,
+                previousState: oldState,
+                reason: snapshot?.reason,
+                isDecayed: isDecayed
+            )
         }
     }
 

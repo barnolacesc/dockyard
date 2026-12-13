@@ -14,6 +14,127 @@ enum AgentState: String, Codable, Equatable {
     case idle
 }
 
+/// Well-known lifecycle reasons attached to agent state snapshots.
+enum AgentStateReason {
+    static let userCanceled = "user_canceled"
+    static let error = "error"
+    static let permissionPrompt = "permission_prompt"
+    static let elicitationDialog = "elicitation_dialog"
+    static let idlePrompt = "idle_prompt"
+    static let authSuccess = "auth_success"
+}
+
+/// Bounded lifecycle metadata extracted from Coding Agent hook stdin payloads.
+struct AgentStateHookMetadata: Equatable {
+    let reason: String?
+    let effectiveState: AgentState?
+    let shouldRemoveSubagents: Bool
+    let shouldSkipStateUpdate: Bool
+
+    static func parse(data: Data?, requestedState: AgentState?) -> AgentStateHookMetadata {
+        let defaultRemoveSubagents = (requestedState == .idle)
+        guard let data,
+              !data.isEmpty,
+              data.count <= AgentSubagentHookInput.maximumInputBytes,
+              let jsonObject = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else {
+            return AgentStateHookMetadata(
+                reason: nil,
+                effectiveState: requestedState,
+                shouldRemoveSubagents: defaultRemoveSubagents,
+                shouldSkipStateUpdate: false
+            )
+        }
+
+        switch requestedState {
+        case .idle:
+            let fullyIdle = (jsonObject["fullyIdle"] as? Bool) ?? true
+            var reason: String?
+            if let terminationReason = (jsonObject["terminationReason"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .uppercased(),
+                !terminationReason.isEmpty
+            {
+                switch terminationReason {
+                case "USER_CANCELED":
+                    reason = AgentStateReason.userCanceled
+                case "ERROR":
+                    reason = AgentStateReason.error
+                default:
+                    reason = nil
+                }
+            }
+            if reason == nil,
+               let errorText = (jsonObject["error"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !errorText.isEmpty
+            {
+                reason = AgentStateReason.error
+            }
+            // When an agent pauses a turn while background tasks or subagents are still active
+            // (e.g., Antigravity CLI Stop hook with fullyIdle: false), keep the workstream in .working
+            // so it stays in "In progress" instead of dropping into "Ideas & ready".
+            let keepWorking = !fullyIdle && reason == nil
+            return AgentStateHookMetadata(
+                reason: reason,
+                effectiveState: keepWorking ? .working : .idle,
+                shouldRemoveSubagents: fullyIdle,
+                shouldSkipStateUpdate: false
+            )
+
+        case .waiting:
+            let rawType = ((jsonObject["notification_type"] as? String)
+                ?? (jsonObject["notificationType"] as? String))?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+            switch rawType {
+            case AgentStateReason.permissionPrompt:
+                return AgentStateHookMetadata(
+                    reason: AgentStateReason.permissionPrompt,
+                    effectiveState: .waiting,
+                    shouldRemoveSubagents: false,
+                    shouldSkipStateUpdate: false
+                )
+            case AgentStateReason.elicitationDialog:
+                return AgentStateHookMetadata(
+                    reason: AgentStateReason.elicitationDialog,
+                    effectiveState: .waiting,
+                    shouldRemoveSubagents: false,
+                    shouldSkipStateUpdate: false
+                )
+            case AgentStateReason.idlePrompt:
+                return AgentStateHookMetadata(
+                    reason: AgentStateReason.idlePrompt,
+                    effectiveState: .waiting,
+                    shouldRemoveSubagents: false,
+                    shouldSkipStateUpdate: false
+                )
+            case AgentStateReason.authSuccess:
+                return AgentStateHookMetadata(
+                    reason: AgentStateReason.authSuccess,
+                    effectiveState: .waiting,
+                    shouldRemoveSubagents: false,
+                    shouldSkipStateUpdate: true
+                )
+            default:
+                return AgentStateHookMetadata(
+                    reason: nil,
+                    effectiveState: .waiting,
+                    shouldRemoveSubagents: false,
+                    shouldSkipStateUpdate: false
+                )
+            }
+
+        case .working, nil:
+            return AgentStateHookMetadata(
+                reason: nil,
+                effectiveState: requestedState,
+                shouldRemoveSubagents: false,
+                shouldSkipStateUpdate: false
+            )
+        }
+    }
+}
+
 /// On-disk snapshot written by `dy-agent-state` and read by `AgentStateStore`.
 struct AgentStateSnapshot: Codable, Equatable {
     let state: AgentState
@@ -21,12 +142,21 @@ struct AgentStateSnapshot: Codable, Equatable {
     let pid: Int32
     /// True only while the agent has a Claude in Chrome MCP tool call in flight.
     let chromeActive: Bool
+    /// Optional normalized hook reason (e.g., "user_canceled", "error", "permission_prompt").
+    let reason: String?
 
-    init(state: AgentState, updatedAt: Date, pid: Int32, chromeActive: Bool = false) {
+    init(
+        state: AgentState,
+        updatedAt: Date,
+        pid: Int32,
+        chromeActive: Bool = false,
+        reason: String? = nil
+    ) {
         self.state = state
         self.updatedAt = updatedAt
         self.pid = pid
         self.chromeActive = chromeActive
+        self.reason = reason
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -34,6 +164,7 @@ struct AgentStateSnapshot: Codable, Equatable {
         case updatedAt
         case pid
         case chromeActive
+        case reason
     }
 
     init(from decoder: Decoder) throws {
@@ -43,6 +174,7 @@ struct AgentStateSnapshot: Codable, Equatable {
         pid = try container.decode(Int32.self, forKey: .pid)
         // State files written before Chrome activity tracking did not contain this key.
         chromeActive = try container.decodeIfPresent(Bool.self, forKey: .chromeActive) ?? false
+        reason = try container.decodeIfPresent(String.self, forKey: .reason)
     }
 }
 
@@ -91,9 +223,16 @@ struct AgentSubagentHookInput: Codable, Equatable {
            let args = toolCall["args"] as? [String: Any]
         {
             if name == "invoke_subagent" {
-                let subagentsList = (args["Subagents"] as? [[String: Any]])
+                var subagentsList = (args["Subagents"] as? [[String: Any]])
                     ?? (args["subagents"] as? [[String: Any]])
                     ?? []
+                if subagentsList.isEmpty {
+                    let singleKeys = ["TypeName", "typeName", "type_name", "Role", "role", "Prompt", "prompt"]
+                    if singleKeys.contains(where: { args[$0] != nil }) {
+                        subagentsList = [args]
+                    }
+                }
+                let toolCallID = (toolCall["id"] as? String).flatMap { isValidField($0) ? $0 : nil }
                 let returnedIDs = extractConversationIDs(from: jsonObject)
                 var results: [AgentSubagentHookInput] = []
                 for (index, subagent) in subagentsList.enumerated() {
@@ -111,7 +250,10 @@ struct AgentSubagentHookInput: Codable, Equatable {
                         ?? (subagent["agent_id"] as? String)
                     let convID = (subagent["conversationId"] as? String)
                         ?? (subagent["conversation_id"] as? String)
-                    let fallbackID = "\(typeName ?? "subagent")-\(index + 1)"
+                    let callFallbackID = toolCallID
+                        .map { subagentsList.count == 1 ? $0 : "\($0)-\(index + 1)" }
+                        .flatMap { isValidField($0) ? $0 : nil }
+                    let fallbackID = callFallbackID ?? "\(typeName ?? "subagent")-\(index + 1)"
                     let idField = explicitID ?? convID ?? returnedID ?? fallbackID
                     guard isValidField(idField) else { continue }
 

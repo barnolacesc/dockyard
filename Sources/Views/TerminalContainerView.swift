@@ -1136,7 +1136,7 @@ struct TerminalContainerView: View {
 
     private func updateAgentNotificationVisibility() {
         AgentAttentionNotifier.shared.setAgentVisible(
-            isActive && activeTab == .agent,
+            isActive && (activeTab == .agent || splitTab == .agent),
             for: workstreamID
         )
     }
@@ -1177,6 +1177,7 @@ struct TerminalContainerView: View {
         }
         .onChange(of: splitTab) { _, newValue in
             surfaceCache.splitTabs[workstreamID] = newValue
+            updateAgentNotificationVisibility()
         }
         .onDisappear {
             scriptApprovalNoticeTask?.cancel()

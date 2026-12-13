@@ -738,6 +738,7 @@ struct ContentView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: .openAgentAttention)) { notification in
                 guard let payload = notification.object as? AgentAttentionPayload else { return }
+                AgentAttentionNotifier.shared.clearWorkstreamNotifications(for: payload.workstreamID)
                 guard projects.contains(where: {
                     $0.workstreams.contains(where: { $0.id == payload.workstreamID })
                 }) else {
@@ -747,6 +748,21 @@ struct ContentView: View {
                 selection = .workstream(payload.workstreamID)
                 DispatchQueue.main.async {
                     NotificationCenter.default.post(name: .focusAgent, object: nil)
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .jumpToNextAttention)) { _ in
+                if let targetID = AgentAttentionNotifier.shared.nextActionableWorkstreamID(
+                    in: projects,
+                    currentWorkstreamID: selection?.workstreamID,
+                    agentStates: agentStateStore.states
+                ) {
+                    AgentAttentionNotifier.shared.clearWorkstreamNotifications(for: targetID)
+                    selection = .workstream(targetID)
+                    DispatchQueue.main.async {
+                        NotificationCenter.default.post(name: .focusAgent, object: nil)
+                    }
+                } else {
+                    selection = .attention
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: .openInAppBrowser)) { notification in

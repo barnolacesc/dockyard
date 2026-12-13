@@ -107,12 +107,20 @@ case "${1:-build}" in
     ensure_ghostty_resources
     ensure_appcommit
     xcodegen generate
+    LOCAL_SIGN_IDENTITY="${DY_LOCAL_SIGN_IDENTITY:-}"
+    if [ -z "$LOCAL_SIGN_IDENTITY" ]; then
+      if security find-identity -v -p codesigning 2>/dev/null | grep -q '"Dockyard Local"'; then
+        LOCAL_SIGN_IDENTITY="Dockyard Local"
+      else
+        LOCAL_SIGN_IDENTITY="-"
+      fi
+    fi
     xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Release \
       -derivedDataPath "$RELEASE_DIR" -clonedSourcePackagesDirPath "$SPM_CACHE" \
       -skipPackagePluginValidation \
       CURRENT_PROJECT_VERSION="$COMMIT_HASH" \
       MARKETING_VERSION="$COMMIT_HASH" \
-      CODE_SIGN_IDENTITY="-" \
+      CODE_SIGN_IDENTITY="$LOCAL_SIGN_IDENTITY" \
       CODE_SIGN_STYLE=Manual \
       ENABLE_HARDENED_RUNTIME=YES \
       CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO \
@@ -120,7 +128,7 @@ case "${1:-build}" in
       OTHER_CODE_SIGN_FLAGS="--options=runtime" \
       build
     APP_BUNDLE="$RELEASE_DIR/Build/Products/Release/Dockyard.app"
-    echo "==> Release build at: $APP_BUNDLE"
+    echo "==> Release build at: $APP_BUNDLE (signed with: $LOCAL_SIGN_IDENTITY)"
     if [ "${2:-}" = "--run" ]; then
       pkill -xf ".*/Contents/MacOS/Dockyard" 2>/dev/null || true
       sleep 0.5
@@ -144,8 +152,9 @@ case "${1:-build}" in
     rm -rf "$TARGET_DIR"
     cp -R "$APP_BUNDLE" "/Applications/"
     
-    # 4. Force Spotlight reindexing so Cmd+Space finds it instantly
+    # 4. Register with LaunchServices and force Spotlight reindexing
     touch "$TARGET_DIR"
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$TARGET_DIR" || true
     mdimport "$TARGET_DIR" || true
     
     echo "==> Installed successfully!"
@@ -165,8 +174,9 @@ case "${1:-build}" in
     rm -rf "$TARGET_DIR"
     cp -R "$APP_BUNDLE" "/Applications/"
     
-    # 3. Force Spotlight reindexing so Cmd+Space finds it instantly
+    # 3. Register with LaunchServices and force Spotlight reindexing
     touch "$TARGET_DIR"
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$TARGET_DIR" || true
     mdimport "$TARGET_DIR" || true
     
     echo "==> Installed successfully in background!"

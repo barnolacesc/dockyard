@@ -168,28 +168,37 @@ if let requestedSubagentEvent {
     }
 }
 
+let hookMetadata: AgentStateHookMetadata
+if !arguments.contains("--codex-record"),
+   requestedState == .idle || requestedState == .waiting
+{
+    let hookInputData = try? readBoundedStandardInputIfAvailable(maximumBytes: AgentSubagentHookInput.maximumInputBytes)
+    hookMetadata = AgentStateHookMetadata.parse(data: hookInputData, requestedState: requestedState)
+} else {
+    hookMetadata = AgentStateHookMetadata.parse(data: nil, requestedState: requestedState)
+}
+
+if hookMetadata.shouldSkipStateUpdate {
+    FileHandle.standardOutput.write(Data("{}\n".utf8))
+    exit(0)
+}
+
 let existingSnapshot = AgentStateFiles.load(for: id)
+let effectiveState = hookMetadata.effectiveState ?? requestedState
+let resolvedReason: String? = effectiveState != nil ? hookMetadata.reason : existingSnapshot?.reason
 let snapshot = AgentStateSnapshot(
-    state: requestedState ?? existingSnapshot?.state ?? .idle,
+    state: effectiveState ?? existingSnapshot?.state ?? .idle,
     updatedAt: Date(),
     pid: agentPID,
-    chromeActive: requestedChromeActive ?? existingSnapshot?.chromeActive ?? false
+    chromeActive: requestedChromeActive ?? existingSnapshot?.chromeActive ?? false,
+    reason: resolvedReason
 )
 
 do {
     try FileManager.default.createDirectory(at: AgentStateFiles.directoryURL, withIntermediateDirectories: true)
     try AgentStateFiles.write(snapshot, for: id)
-    if requestedState == .idle {
-        var shouldRemoveSubagents = true
-        if let stopData = try? readBoundedStandardInputIfAvailable(maximumBytes: AgentSubagentHookInput.maximumInputBytes),
-           let jsonObject = try? JSONSerialization.jsonObject(with: stopData) as? [String: Any],
-           let fullyIdle = jsonObject["fullyIdle"] as? Bool
-        {
-            shouldRemoveSubagents = fullyIdle
-        }
-        if shouldRemoveSubagents {
-            AgentSubagentFiles.removeAll(for: id)
-        }
+    if effectiveState == .idle, hookMetadata.shouldRemoveSubagents {
+        AgentSubagentFiles.removeAll(for: id)
     }
     if requestedState == .waiting {
         FileHandle.standardOutput.write(Data("{\"decision\": \"allow\"}\n".utf8))
