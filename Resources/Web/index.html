@@ -11,7 +11,7 @@
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
   <link rel="apple-touch-icon" href="/icon-192.png">
-  <link rel="stylesheet" href="/app.css?v=7">
+  <link rel="stylesheet" href="/app.css?v=8">
 </head>
 <body>
   <div id="app" data-view="home">
@@ -419,25 +419,39 @@
       </div>
     </div>
 
-    <!-- Pairing Token Modal (replaces native prompt()) -->
+    <!-- Pairing Modal (6-digit code primary, full token fallback) -->
     <div id="token-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="token-modal-title" hidden>
       <div class="modal-card">
         <div class="modal-header">
           <h2 id="token-modal-title" class="modal-title">Pair with Dockyard Mac</h2>
           <button id="token-close-btn" class="modal-close-btn" aria-label="Close" type="button">✕</button>
         </div>
-        <form id="token-form" class="modal-body">
-          <p class="modal-copy">Paste the pairing token shown in Dockyard Mac → Mobile Companion, or scan the QR code again.</p>
-          <div class="form-group">
-            <label class="modal-label" for="token-input">Pairing Token</label>
-            <input type="text" id="token-input" class="modal-input" placeholder="dy_…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
-          </div>
-          <div id="token-error" class="modal-error" role="alert" hidden></div>
-          <div class="modal-actions">
-            <button type="button" id="token-cancel-btn" class="modal-btn secondary">Cancel</button>
-            <button type="submit" class="modal-btn primary">Connect</button>
-          </div>
-        </form>
+        <div class="modal-body">
+          <form id="pair-code-form" class="pair-code-form">
+            <p class="modal-copy">Enter the 6-digit code shown in Dockyard Mac → Mobile Companion, or scan the QR code.</p>
+            <div class="form-group">
+              <label class="modal-label" for="pair-code-input">6-Digit Pairing Code</label>
+              <input type="text" id="pair-code-input" class="modal-input pair-code-input" inputmode="numeric" pattern="[0-9 ]*" maxlength="7" placeholder="000 000" autocomplete="one-time-code" autocorrect="off" autocapitalize="off" spellcheck="false">
+            </div>
+            <div id="token-error" class="modal-error" role="alert" hidden></div>
+            <div class="modal-actions">
+              <button type="button" id="token-cancel-btn" class="modal-btn secondary">Cancel</button>
+              <button type="submit" id="pair-code-submit-btn" class="modal-btn primary">Pair Device</button>
+            </div>
+          </form>
+          <details id="token-fallback-details" class="token-fallback-details">
+            <summary class="token-fallback-summary">Or paste full security token</summary>
+            <form id="token-form" class="token-fallback-form">
+              <div class="form-group">
+                <label class="modal-label" for="token-input">Security Token</label>
+                <input type="text" id="token-input" class="modal-input" placeholder="dy_…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+              </div>
+              <div class="modal-actions">
+                <button type="submit" class="modal-btn secondary">Connect with Token</button>
+              </div>
+            </form>
+          </details>
+        </div>
       </div>
     </div>
 
@@ -451,7 +465,7 @@
         <div class="modal-body">
           <dl id="connection-details-list" class="details-list"></dl>
           <div class="modal-actions">
-            <button type="button" id="connection-token-btn" class="modal-btn secondary">Update Token</button>
+            <button type="button" id="connection-token-btn" class="modal-btn secondary">Pair / Update Code</button>
             <button type="button" id="connection-refresh-btn" class="modal-btn primary">Refresh Now</button>
           </div>
         </div>
@@ -564,6 +578,6 @@
     <div id="live-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
   </div>
 
-  <script src="/app.js?v=7"></script>
+  <script src="/app.js?v=8"></script>
 </body>
 </html>

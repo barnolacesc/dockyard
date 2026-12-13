@@ -1040,3 +1040,9 @@
 "Mobile push notifications are working for your workstreams." = "Les notificacions push mòbils funcionen per als teus workstreams.";
 "Mobile Push Notifications (iOS PWA)" = "Notificacions push mòbils (PWA iOS)";
 "Receive native lock-screen push notifications on iPhone or browsers directly from your Mac using self-hosted Web Push (VAPID) with zero cloud dependencies." = "Rep notificacions push natives a la pantalla bloquejada de l'iPhone o del navegador directament des del teu Mac amb Web Push (VAPID) autoallotjat, sense núvol extern.";
+
+/* Codi de vinculació */
+"Pairing Code" = "Codi de vinculació";
+"Enter this 6-digit code on your phone if it asks to pair." = "Introdueix aquest codi de 6 dígits al telèfon si et demana vincular-se.";
+"Generate a new pairing code" = "Genera un nou codi de vinculació";
+"Copy pairing code" = "Copia el codi de vinculació";

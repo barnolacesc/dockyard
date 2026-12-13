@@ -1040,3 +1040,9 @@
 "Mobile push notifications are working for your workstreams." = "Mobile push notifications are working for your workstreams.";
 "Mobile Push Notifications (iOS PWA)" = "Mobile Push Notifications (iOS PWA)";
 "Receive native lock-screen push notifications on iPhone or browsers directly from your Mac using self-hosted Web Push (VAPID) with zero cloud dependencies." = "Receive native lock-screen push notifications on iPhone or browsers directly from your Mac using self-hosted Web Push (VAPID) with zero cloud dependencies.";
+
+/* Pairing Code */
+"Pairing Code" = "Pairing Code";
+"Enter this 6-digit code on your phone if it asks to pair." = "Enter this 6-digit code on your phone if it asks to pair.";
+"Generate a new pairing code" = "Generate a new pairing code";
+"Copy pairing code" = "Copy pairing code";

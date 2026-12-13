@@ -266,3 +266,17 @@ test('P0.3 provider truth note flags unavailable hooks without fabricating helpe
   );
   assert.match(opencodeNote, /does not report lifecycle or helper hooks/i);
 });
+
+test('6-digit pairing code input normalization, formatting, and modal markup', () => {
+  assert.equal(core.normalizePairingCodeInput('482 917'), '482917');
+  assert.equal(core.normalizePairingCodeInput('48a2-91799'), '482917');
+  assert.equal(core.formatPairingCodeInput('482'), '482');
+  assert.equal(core.formatPairingCodeInput('4829'), '482 9');
+  assert.equal(core.formatPairingCodeInput('482917'), '482 917');
+  assert.equal(core.formatPairingCodeInput('482-917999'), '482 917');
+
+  assert.match(htmlSource, /id="pair-code-input"[^>]*inputmode="numeric"/);
+  assert.match(htmlSource, /id="pair-code-input"[^>]*autocomplete="one-time-code"/);
+  assert.match(htmlSource, /id="token-fallback-details"/);
+  assert.match(htmlSource, /id="token-input"/);
+});

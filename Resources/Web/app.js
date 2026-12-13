@@ -38,6 +38,17 @@
     return typeof token === 'string' && TOKEN_REGEX.test(token.trim());
   }
 
+  function normalizePairingCodeInput(raw) {
+    if (typeof raw !== 'string') return '';
+    return raw.replace(/\D+/g, '').slice(0, 6);
+  }
+
+  function formatPairingCodeInput(raw) {
+    const digits = normalizePairingCodeInput(raw);
+    if (digits.length <= 3) return digits;
+    return `${digits.slice(0, 3)} ${digits.slice(3)}`;
+  }
+
   function generateClientMessageId() {
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
       return crypto.randomUUID();
@@ -567,6 +578,8 @@
     validateProjectId,
     validateAction,
     isValidToken,
+    normalizePairingCodeInput,
+    formatPairingCodeInput,
     generateClientMessageId,
     classifyWorkstream,
     workstreamDisplayTitle,
@@ -700,6 +713,7 @@
     speechRecognition: null,
     isSendingReply: false,
     isSendingAction: false,
+    isPairing: false,
     failedSendInfo: null, // { workstreamId, reason, message, canRetry }
     pendingAttachment: null, // { file, name, previewUrl, status: 'uploading'|'ready'|'error', path, error }
     interruptArmedUntil: 0,
@@ -933,8 +947,12 @@
     confirmCancelBtn: document.getElementById('confirm-cancel-btn'),
     confirmOkBtn: document.getElementById('confirm-ok-btn'),
 
-    // Token modal
+    // Pairing modal
     tokenModal: document.getElementById('token-modal'),
+    pairCodeForm: document.getElementById('pair-code-form'),
+    pairCodeInput: document.getElementById('pair-code-input'),
+    pairCodeSubmitBtn: document.getElementById('pair-code-submit-btn'),
+    tokenFallbackDetails: document.getElementById('token-fallback-details'),
     tokenForm: document.getElementById('token-form'),
     tokenInput: document.getElementById('token-input'),
     tokenError: document.getElementById('token-error'),
@@ -1140,8 +1158,8 @@
       els.connectionPill.classList.add('offline');
       els.connectionText.textContent = 'Pair';
       els.connectionBanner.classList.add('offline');
-      els.connectionBannerText.textContent = 'Pairing token required to connect to your Mac.';
-      els.btnReconnect.textContent = 'Enter Token';
+      els.connectionBannerText.textContent = 'Enter the 6-digit pairing code shown in Dockyard on your Mac.';
+      els.btnReconnect.textContent = 'Enter Code';
       els.connectionBanner.hidden = false;
       return;
     }
@@ -2465,6 +2483,9 @@
     if (reason === 'delivery_failed' || status === 502) {
       return 'Your Mac could not deliver input to the terminal pane. Tap Retry.';
     }
+    if (status === 200 && json && json.ok === true && json.delivered === undefined) {
+      return 'Dockyard on your Mac needs a restart to finish updating before mobile confirmations work.';
+    }
     return (json && json.error) || `Delivery failed (HTTP ${status}). Your draft is preserved.`;
   }
 
@@ -3470,6 +3491,7 @@
   let isFetchingStatus = false;
   async function fetchStatusSilently() {
     if (isFetchingStatus || document.visibilityState !== 'visible') return;
+    if (els.tokenModal && !els.tokenModal.hidden) return;
     isFetchingStatus = true;
     try {
       const res = await apiFetch('/api/status');
@@ -3808,17 +3830,82 @@
   function openTokenModal() {
     if (!els.tokenModal.hidden) return;
     state.lastModalTrigger = document.activeElement;
+    if (els.pairCodeInput) els.pairCodeInput.value = '';
+    if (els.tokenFallbackDetails) els.tokenFallbackDetails.open = false;
     els.tokenInput.value = authToken || '';
     els.tokenError.hidden = true;
     els.tokenModal.hidden = false;
-    setTimeout(() => els.tokenInput.focus(), 40);
+    setTimeout(() => {
+      if (els.pairCodeInput) {
+        els.pairCodeInput.focus();
+      } else {
+        els.tokenInput.focus();
+      }
+    }, 40);
   }
 
   function closeTokenModal() {
     els.tokenModal.hidden = true;
     els.tokenError.hidden = true;
+    state.isPairing = false;
+    if (els.pairCodeSubmitBtn) {
+      els.pairCodeSubmitBtn.disabled = false;
+      els.pairCodeSubmitBtn.textContent = 'Pair Device';
+    }
     if (state.lastModalTrigger && typeof state.lastModalTrigger.focus === 'function') {
       state.lastModalTrigger.focus();
+    }
+  }
+
+  async function submitPairingCode(rawValue) {
+    if (state.isPairing) return;
+    const digits = normalizePairingCodeInput(rawValue);
+    if (digits.length !== 6) {
+      els.tokenError.textContent = 'Enter all 6 digits shown in Dockyard on your Mac.';
+      els.tokenError.hidden = false;
+      return;
+    }
+
+    state.isPairing = true;
+    els.tokenError.hidden = true;
+    if (els.pairCodeSubmitBtn) {
+      els.pairCodeSubmitBtn.disabled = true;
+      els.pairCodeSubmitBtn.textContent = 'Pairing…';
+    }
+
+    try {
+      const res = await fetch('/api/pair', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ code: digits })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok && isValidToken(data.token)) {
+        authToken = data.token.trim();
+        safeStorageSet(localStorage, 'dockyard_token', authToken);
+        closeTokenModal();
+        state.wsState = 'connecting';
+        renderConnectionUI();
+        showToast('Paired with Dockyard Mac');
+        fetchInitialStatus().then(() => setupWebSocket());
+      } else {
+        els.tokenError.textContent = data.error || 'Code did not match or expired. Check Dockyard on your Mac.';
+        els.tokenError.hidden = false;
+        if (els.pairCodeInput) {
+          els.pairCodeInput.focus();
+          els.pairCodeInput.select();
+        }
+      }
+    } catch (_) {
+      els.tokenError.textContent = 'Could not reach your Mac. Check that both devices are on the same network.';
+      els.tokenError.hidden = false;
+    } finally {
+      state.isPairing = false;
+      if (els.pairCodeSubmitBtn) {
+        els.pairCodeSubmitBtn.disabled = false;
+        els.pairCodeSubmitBtn.textContent = 'Pair Device';
+      }
     }
   }
 
@@ -4440,6 +4527,28 @@
   els.tokenModal.addEventListener('click', (e) => { if (e.target === els.tokenModal) closeTokenModal(); });
   els.tokenCloseBtn.addEventListener('click', closeTokenModal);
   els.tokenCancelBtn.addEventListener('click', closeTokenModal);
+
+  if (els.pairCodeInput) {
+    els.pairCodeInput.addEventListener('input', () => {
+      const formatted = formatPairingCodeInput(els.pairCodeInput.value);
+      if (els.pairCodeInput.value !== formatted) {
+        els.pairCodeInput.value = formatted;
+      }
+      els.tokenError.hidden = true;
+      const digits = normalizePairingCodeInput(formatted);
+      if (digits.length === 6 && !state.isPairing) {
+        submitPairingCode(digits);
+      }
+    });
+  }
+
+  if (els.pairCodeForm) {
+    els.pairCodeForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      submitPairingCode(els.pairCodeInput ? els.pairCodeInput.value : '');
+    });
+  }
+
   els.tokenForm.addEventListener('submit', (e) => {
     e.preventDefault();
     const candidate = (els.tokenInput.value || '').trim();

@@ -2757,6 +2757,69 @@ select:focus-visible {
   box-shadow: inset 0 0 0 1.5px var(--color-blue);
 }
 
+.pair-code-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pair-code-input {
+  min-height: 56px;
+  text-align: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  font-variant-numeric: tabular-nums;
+  padding: 12px 14px 12px calc(14px + 0.22em);
+}
+
+.pair-code-input::placeholder {
+  color: rgba(255, 255, 255, 0.22);
+  font-weight: 500;
+}
+
+.token-fallback-details {
+  margin-top: 2px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.token-fallback-summary {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 36px;
+  user-select: none;
+}
+
+.token-fallback-summary::-webkit-details-marker {
+  display: none;
+}
+
+.token-fallback-summary::after {
+  content: '▾';
+  font-size: 14px;
+  opacity: 0.72;
+  transition: transform 150ms ease;
+}
+
+.token-fallback-details[open] .token-fallback-summary::after {
+  transform: rotate(180deg);
+}
+
+.token-fallback-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 10px;
+}
+
 .input-action-btn {
   background: rgba(255, 255, 255, 0.06);
   border: none;

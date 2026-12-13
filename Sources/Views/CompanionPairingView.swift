@@ -10,13 +10,16 @@ struct CompanionPairingView: View {
         case tailscale
         case local
 
-        var id: String { rawValue }
+        var id: String {
+            rawValue
+        }
     }
 
     @ObservedObject private var server = CompanionServer.shared
     @AppStorage("dockyard.tmuxMode") private var tmuxMode: Bool = true
     @State private var selectedSource: ConnectionSource = .local
     @State private var copied: Bool = false
+    @State private var copiedCode: Bool = false
     @State private var copiedToken: Bool = false
 
     private var activeURL: URL? {
@@ -79,6 +82,24 @@ struct CompanionPairingView: View {
             }
             if !tmuxMode {
                 tmuxMode = true
+            }
+            if server.isRunning {
+                server.ensureActivePairingCode()
+            }
+        }
+        .onChange(of: server.isRunning) { running in
+            if running {
+                server.ensureActivePairingCode()
+            }
+        }
+        .task(id: server.pairingCodeExpiresAt) {
+            guard server.isRunning, let expiresAt = server.pairingCodeExpiresAt else { return }
+            let remaining = expiresAt.timeIntervalSinceNow
+            if remaining > 0 {
+                try? await Task.sleep(nanoseconds: UInt64((remaining + 0.25) * 1_000_000_000))
+            }
+            if !Task.isCancelled, server.isRunning {
+                server.ensureActivePairingCode()
             }
         }
         .onChange(of: server.customURL != nil) { hasCustom in
@@ -173,6 +194,8 @@ struct CompanionPairingView: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
+
+            pairingCodeCard
 
             if !tmuxMode {
                 HStack(spacing: 8) {
@@ -273,6 +296,73 @@ struct CompanionPairingView: View {
         }
     }
 
+    // MARK: - Pairing Code Card
+
+    private var pairingCodeCard: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                Text("Pairing Code")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+
+                Spacer()
+
+                if let expiresAt = server.pairingCodeExpiresAt {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        let remaining = max(0, Int(ceil(expiresAt.timeIntervalSince(context.date))))
+                        Text(String(format: "%d:%02d", remaining / 60, remaining % 60))
+                            .font(.system(.caption2, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Button {
+                    server.rotatePairingCode()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.caption2)
+                }
+                .buttonStyle(.borderless)
+                .help(NSLocalizedString("Generate a new pairing code", comment: ""))
+            }
+
+            HStack(spacing: 8) {
+                Text(server.formattedPairingCode.isEmpty ? "——— ———" : server.formattedPairingCode)
+                    .font(.system(size: 24, weight: .bold, design: .monospaced))
+                    .monospacedDigit()
+                    .tracking(3)
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
+
+                Spacer()
+
+                Button {
+                    copyPairingCode()
+                } label: {
+                    Image(systemName: copiedCode ? "checkmark" : "doc.on.doc")
+                        .font(.caption)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help(NSLocalizedString("Copy pairing code", comment: ""))
+            }
+
+            Text("Enter this 6-digit code on your phone if it asks to pair.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(10)
+        .background(Color.primary.opacity(0.05))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+        )
+        .cornerRadius(10)
+    }
+
     // MARK: - Stopped Content
 
     private var stoppedContent: some View {
@@ -303,6 +393,16 @@ struct CompanionPairingView: View {
         copied = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
             copied = false
+        }
+    }
+
+    private func copyPairingCode() {
+        guard !server.pairingCode.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(server.pairingCode, forType: .string)
+        copiedCode = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            copiedCode = false
         }
     }
 
