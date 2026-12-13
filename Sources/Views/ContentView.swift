@@ -712,6 +712,7 @@ struct ContentView: View {
                 default: NSApp.appearance = nil
                 }
                 GlobalTerminalWindowController.shared.setup(state: globalTerminalState, surfaceCache: surfaceCache)
+                CompanionServer.shared.attachAppEnvironment(appEnvironment)
                 checkWhatsNewGate()
             }
             .onChange(of: sidebarModeRaw) { _, _ in

@@ -516,11 +516,44 @@ enum GitOperations {
     }
 
     /// Check if a remote exists for this repository.
+    struct RecentCommit: Equatable {
+        let shortHash: String
+        let subject: String
+        let authoredAt: Date?
+    }
+
     /// Get the count of commits ahead of the default branch.
     static func commitsAhead(at path: String, projectPath: String) -> Int {
         let base = defaultBranch(at: projectPath)
         guard let output = run(args: ["rev-list", "--count", "\(base)..HEAD"], in: path) else { return 0 }
         return Int(output.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+    }
+
+    /// Return up to `limit` (clamped 1...10) commits on HEAD ahead of `baseBranch`.
+    static func recentBranchCommits(at path: String, baseBranch: String, limit: Int = 5) -> [RecentCommit] {
+        let trimmedBase = baseBranch.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedBase.isEmpty, !trimmedBase.hasPrefix("-") else { return [] }
+        let bounded = max(1, min(limit, 10))
+        guard let output = run(
+            args: ["log", "-n", "\(bounded)", "--format=%h%x1f%s%x1f%ct", "\(trimmedBase)..HEAD"],
+            in: path
+        ) else {
+            return []
+        }
+
+        var commits: [RecentCommit] = []
+        for line in output.components(separatedBy: .newlines) {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let fields = trimmed.components(separatedBy: "\u{001F}")
+            guard fields.count >= 2 else { continue }
+            let hash = fields[0].trimmingCharacters(in: .whitespaces)
+            let subject = fields[1].trimmingCharacters(in: .whitespaces)
+            guard !hash.isEmpty, !subject.isEmpty else { continue }
+            let authoredAt: Date? = fields.count >= 3 ? TimeInterval(fields[2]).map(Date.init(timeIntervalSince1970:)) : nil
+            commits.append(RecentCommit(shortHash: hash, subject: subject, authoredAt: authoredAt))
+        }
+        return commits
     }
 
     /// Get the count of uncommitted (modified/untracked) files.

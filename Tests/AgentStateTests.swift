@@ -171,7 +171,7 @@ final class AgentStateTests: XCTestCase {
         ))
     }
 
-    func testSubagentHookInputDecodesAgyInvokeSubagentPayload() throws {
+    func testSubagentHookInputDecodesAgyInvokeSubagentPayload() {
         let payload = Data("""
         {
           "toolCall": {
@@ -204,7 +204,7 @@ final class AgentStateTests: XCTestCase {
         XCTAssertEqual(AgentSubagentHookInput.decodeValidated(from: payload), items[0])
     }
 
-    func testSubagentHookInputDecodesReturnedConversationIDsFromResult() throws {
+    func testSubagentHookInputDecodesReturnedConversationIDsFromResult() {
         let jsonResultPayload = Data("""
         {
           "toolCall": {
@@ -255,7 +255,7 @@ final class AgentStateTests: XCTestCase {
         XCTAssertEqual(textItems[0].agentType, "Explorer")
     }
 
-    func testSubagentHookInputReturnsEmptyOnError() throws {
+    func testSubagentHookInputReturnsEmptyOnError() {
         let errorPayload = Data("""
         {
           "toolCall": {
@@ -276,7 +276,7 @@ final class AgentStateTests: XCTestCase {
         XCTAssertTrue(items.isEmpty)
     }
 
-    func testSubagentHookInputDecodesAgyManageSubagentsPayload() throws {
+    func testSubagentHookInputDecodesAgyManageSubagentsPayload() {
         let killAllPayload = Data("""
         {
           "toolCall": {
@@ -734,5 +734,31 @@ final class AgentStateStoreTests: XCTestCase {
 
         XCTAssertEqual(store.activeSubagentCount(for: id), 0)
         XCTAssertTrue(store.activeSubagents(for: id).isEmpty)
+    }
+
+    func testStateUpdatedAtTracksLiveSnapshotAndIgnoresDeadProcess() throws {
+        let liveID = UUID()
+        let deadID = UUID()
+        let liveDate = Date().addingTimeInterval(-30)
+
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+
+        let liveSnapshot = AgentStateSnapshot(state: .waiting, updatedAt: liveDate, pid: Int32(getpid()))
+        try encoder.encode(liveSnapshot).write(to: tempDir.appendingPathComponent("\(liveID.uuidString.lowercased()).json"))
+
+        let deadSnapshot = AgentStateSnapshot(state: .working, updatedAt: liveDate, pid: 999_999)
+        try encoder.encode(deadSnapshot).write(to: tempDir.appendingPathComponent("\(deadID.uuidString.lowercased()).json"))
+
+        let store = AgentStateStore(directoryURL: tempDir)
+        store.refresh()
+
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        XCTAssertEqual(store.agentState(for: liveID), .waiting)
+        let recorded = try XCTUnwrap(store.stateUpdatedAt(for: liveID))
+        XCTAssertEqual(recorded.timeIntervalSince1970, liveDate.timeIntervalSince1970, accuracy: 1.0)
+        XCTAssertNil(store.stateUpdatedAt(for: deadID))
     }
 }
