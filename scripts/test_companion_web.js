@@ -199,12 +199,31 @@ test('index.html, app.js, and app.css honor accessibility and polish contracts',
   assert.match(cssSource, /prefers-reduced-motion:\s*reduce/);
 });
 
-test('P0.3 external URL validation rejects non-http(s) protocols', () => {
+test('P0.3 external URL validation rejects non-http(s) protocols and untrusted git hosts', () => {
   assert.equal(core.isSafeExternalUrl('https://github.com/barnolacesc/dockyard/pull/297'), true);
   assert.equal(core.isSafeExternalUrl('http://localhost:3000'), true);
   assert.equal(core.isSafeExternalUrl('javascript:alert(1)'), false);
   assert.equal(core.isSafeExternalUrl('data:text/html,<script>alert(1)</script>'), false);
   assert.equal(core.isSafeExternalUrl(''), false);
+
+  assert.equal(
+    core.sanitizeGitHostUrl('https://github.com/barnolacesc/dockyard/pull/297'),
+    'https://github.com/barnolacesc/dockyard/pull/297'
+  );
+  assert.equal(
+    core.sanitizeGitHostUrl('https://github.com/barnolacesc/dockyard/tree/feat/companion-activity-timeline'),
+    'https://github.com/barnolacesc/dockyard/tree/feat/companion-activity-timeline'
+  );
+  assert.equal(core.sanitizeGitHostUrl('http://github.com/barnolacesc/dockyard/pull/297'), null);
+  assert.equal(core.sanitizeGitHostUrl('https://evil.example/phish'), null);
+  assert.equal(core.sanitizeGitHostUrl('https://github.com.evil.example/pull/1'), null);
+  assert.equal(core.sanitizeGitHostUrl('https://user:pass@github.com/barnolacesc/dockyard'), null);
+  assert.equal(core.sanitizeGitHostUrl('javascript:alert(1)'), null);
+
+  // Prototype-pollution keys ignored by markAttentionSeen
+  const seen = core.markAttentionSeen({ id: '__proto__', agentState: 'waiting', agentStateUpdatedAt: '2026-12-13T10:00:00Z' }, {});
+  assert.equal(Object.prototype.polluted, undefined);
+  assert.equal(seen['__proto__'], undefined);
 });
 
 test('P0.3 PR checks badge and outcome evidence detection behave truthfully', () => {

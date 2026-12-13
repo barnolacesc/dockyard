@@ -83,9 +83,16 @@
   }
 
   function markAttentionSeen(ws, seenMap) {
-    const next = Object.assign({}, seenMap || {});
+    const next = Object.create(null);
+    if (seenMap && typeof seenMap === 'object') {
+      for (const [key, val] of Object.entries(seenMap)) {
+        if (key !== '__proto__' && key !== 'constructor' && key !== 'prototype') {
+          next[key] = val;
+        }
+      }
+    }
     const sig = attentionSignature(ws);
-    if (ws && ws.id && sig) {
+    if (ws && typeof ws.id === 'string' && ws.id && ws.id !== '__proto__' && ws.id !== 'constructor' && ws.id !== 'prototype' && sig) {
       next[ws.id] = sig;
     }
     return next;
@@ -445,6 +452,34 @@
     return html;
   }
 
+  function resolveAllowedGitOrigin(hostname) {
+    switch (hostname) {
+      case 'github.com': return 'https://github.com/';
+      case 'gitlab.com': return 'https://gitlab.com/';
+      case 'bitbucket.org': return 'https://bitbucket.org/';
+      case 'codeberg.org': return 'https://codeberg.org/';
+      default: return null;
+    }
+  }
+
+  function sanitizeGitHostUrl(url) {
+    if (typeof url !== 'string' || !url.trim()) return null;
+    try {
+      const parsed = new URL(url.trim());
+      if (parsed.protocol !== 'https:') return null;
+      if (parsed.username || parsed.password || parsed.port) return null;
+      const originPrefix = resolveAllowedGitOrigin(parsed.hostname.toLowerCase());
+      if (!originPrefix) return null;
+      const safeSegments = parsed.pathname
+        .split('/')
+        .filter(Boolean)
+        .map(seg => encodeURIComponent(decodeURIComponent(seg)));
+      return originPrefix + safeSegments.join('/');
+    } catch (_) {
+      return null;
+    }
+  }
+
   function isSafeExternalUrl(url) {
     if (typeof url !== 'string' || !url.trim()) return false;
     try {
@@ -493,7 +528,7 @@
       (Number(outcome.commitsAhead) || 0) > 0 ||
       (Number(outcome.uncommittedCount) || 0) > 0 ||
       Boolean(outcome.pr) ||
-      isSafeExternalUrl(outcome.githubBranchUrl) ||
+      Boolean(sanitizeGitHostUrl(outcome.githubBranchUrl)) ||
       (Array.isArray(outcome.listeningPorts) && outcome.listeningPorts.length > 0)
     );
   }
@@ -547,6 +582,7 @@
     escapeHtml,
     ansiToHtml,
     isSafeExternalUrl,
+    sanitizeGitHostUrl,
     formatChecksBadge,
     hasOutcomeEvidence,
     resolveProviderTruthNote,
@@ -601,8 +637,8 @@
     host: null,
     modelUsage: [],
     seenAttention: loadJsonStorage(localStorage, SEEN_STORAGE_KEY, {}),
-    outboxByWorkstream: loadJsonStorage(sessionStorage, OUTBOX_STORAGE_KEY, {}),
-    activityByWorkstream: {}, // id -> { lines, summaryLine, hasApprovalPrompt, capturedAt, tmuxActive, fetchedAt }
+    outboxByWorkstream: loadOutboxMap(),
+    activityByWorkstream: new Map(), // id -> { lines, summaryLine, hasApprovalPrompt, capturedAt, tmuxActive, fetchedAt }
     autoScroll: true,
     wrapMode: safeStorageGet(localStorage, 'dockyard_term_wrap') !== 'false',
     fontSize: parseFloat(safeStorageGet(localStorage, 'dockyard_term_fontsize')) || 11.5,
@@ -681,16 +717,32 @@
     safeStorageSet(localStorage, SEEN_STORAGE_KEY, JSON.stringify(state.seenAttention));
   }
 
+  function loadOutboxMap() {
+    const rawObj = loadJsonStorage(sessionStorage, OUTBOX_STORAGE_KEY, {});
+    const map = new Map();
+    if (rawObj && typeof rawObj === 'object') {
+      for (const [wsId, entries] of Object.entries(rawObj)) {
+        if (UUID_REGEX.test(wsId) && Array.isArray(entries) && entries.length > 0) {
+          map.set(wsId, entries.slice(-8));
+        }
+      }
+    }
+    return map;
+  }
+
   function saveOutbox() {
     // Keep last 8 entries per workstream to stay bounded
-    const trimmed = {};
-    for (const [wsId, entries] of Object.entries(state.outboxByWorkstream)) {
-      if (Array.isArray(entries) && entries.length > 0) {
-        trimmed[wsId] = entries.slice(-8);
+    const trimmed = new Map();
+    const serialized = Object.create(null);
+    for (const [wsId, entries] of state.outboxByWorkstream.entries()) {
+      if (UUID_REGEX.test(wsId) && Array.isArray(entries) && entries.length > 0) {
+        const sliced = entries.slice(-8);
+        trimmed.set(wsId, sliced);
+        serialized[wsId] = sliced;
       }
     }
     state.outboxByWorkstream = trimmed;
-    safeStorageSet(sessionStorage, OUTBOX_STORAGE_KEY, JSON.stringify(trimmed));
+    safeStorageSet(sessionStorage, OUTBOX_STORAGE_KEY, JSON.stringify(serialized));
   }
 
   function saveDraftForWorkstream(wsId, text) {
@@ -1329,7 +1381,7 @@
   function buildInboxCard(item, shouldStagger, cardIndex) {
     const { project, workstream: ws, bucket, unread, title } = item;
     const copy = resolveStatusCopy(ws);
-    const activity = state.activityByWorkstream[ws.id];
+    const activity = state.activityByWorkstream.get(ws.id);
 
     const card = document.createElement('button');
     card.type = 'button';
@@ -1499,7 +1551,7 @@
 
     const { project, workstream: ws } = found;
     const copy = resolveStatusCopy(ws);
-    const activity = state.activityByWorkstream[ws.id];
+    const activity = state.activityByWorkstream.get(ws.id);
 
     const displayTitle = workstreamDisplayTitle(ws);
     // Header title
@@ -1700,10 +1752,11 @@
     if (outcome.pr && outcome.pr.number) {
       const pr = outcome.pr;
       const prState = pr.state === 'MERGED' ? 'Merged' : (pr.isDraft ? 'Draft' : (pr.state === 'CLOSED' ? 'Closed' : 'Open'));
-      if (isSafeExternalUrl(pr.url)) {
+      const safePrUrl = sanitizeGitHostUrl(pr.url);
+      if (safePrUrl) {
         const a = document.createElement('a');
         a.className = 'evidence-link-btn';
-        a.href = pr.url;
+        a.href = safePrUrl;
         a.target = '_blank';
         a.rel = 'noopener noreferrer';
         a.textContent = `PR #${pr.number} · ${prState} ↗`;
@@ -1725,10 +1778,11 @@
       }
     }
 
-    if (isSafeExternalUrl(outcome.githubBranchUrl)) {
+    const safeBranchUrl = sanitizeGitHostUrl(outcome.githubBranchUrl);
+    if (safeBranchUrl) {
       const a = document.createElement('a');
       a.className = 'evidence-link-btn secondary';
-      a.href = outcome.githubBranchUrl;
+      a.href = safeBranchUrl;
       a.target = '_blank';
       a.rel = 'noopener noreferrer';
       a.textContent = 'GitHub branch ↗';
@@ -1981,7 +2035,7 @@
   }
 
   function renderOutboxCard(ws) {
-    const entries = state.outboxByWorkstream[ws.id] || [];
+    const entries = state.outboxByWorkstream.get(ws.id) || [];
     if (entries.length === 0) {
       els.taskOutboxCard.hidden = true;
       return;
@@ -2299,10 +2353,12 @@
   // =========================================================================
 
   function recordOutboxEntry(wsId, entry) {
-    if (!state.outboxByWorkstream[wsId]) {
-      state.outboxByWorkstream[wsId] = [];
+    if (!wsId || !UUID_REGEX.test(wsId)) return;
+    let list = state.outboxByWorkstream.get(wsId);
+    if (!Array.isArray(list)) {
+      list = [];
+      state.outboxByWorkstream.set(wsId, list);
     }
-    const list = state.outboxByWorkstream[wsId];
     const existingIdx = list.findIndex(item => item.clientMessageId === entry.clientMessageId);
     if (existingIdx >= 0) {
       list[existingIdx] = Object.assign({}, list[existingIdx], entry);
@@ -2481,7 +2537,7 @@
   }
 
   async function retryOutboxEntry(wsId, clientMessageId) {
-    const entries = state.outboxByWorkstream[wsId] || [];
+    const entries = state.outboxByWorkstream.get(wsId) || [];
     const entry = entries.find(item => item.clientMessageId === clientMessageId);
     if (!entry || !entry.retryPayload) return;
 
@@ -2901,7 +2957,7 @@
       const res = await apiFetch(`/api/workstreams/${safeId}/activity?lines=14`);
       if (res.ok) {
         const data = await res.json();
-        state.activityByWorkstream[wsId] = Object.assign({}, data, { fetchedAt: Date.now() });
+        state.activityByWorkstream.set(safeId, Object.assign({}, data, { fetchedAt: Date.now() }));
         if (state.view === 'home') {
           renderHomeInbox();
         } else if (state.view === 'task' && state.selectedWorkstreamId === wsId) {
@@ -2920,7 +2976,7 @@
     for (const proj of state.projects) {
       for (const ws of (proj.workstreams || [])) {
         if (ws.agentState === 'waiting' && ws.tmuxActive !== false) {
-          const cached = state.activityByWorkstream[ws.id];
+          const cached = state.activityByWorkstream.get(ws.id);
           if (!cached || now - cached.fetchedAt > 3500) {
             fetchWorkstreamActivity(ws.id);
           }
