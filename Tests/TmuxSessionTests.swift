@@ -193,17 +193,70 @@ final class TmuxSessionTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: configURL, encoding: .utf8), TmuxSession.configContents)
     }
 
-    func testConfigKeepsNativeMouseSelectionEnabled() {
-        XCTAssertTrue(TmuxSession.configContents.contains("set -g mouse off"))
-        XCTAssertFalse(TmuxSession.configContents.contains("set -g mouse on"))
+    func testConfigEnablesTmuxMouseScrollbackAndClipboard() {
+        XCTAssertTrue(TmuxSession.configContents.contains("set -g mouse on"))
+        XCTAssertFalse(TmuxSession.configContents.contains("set -g mouse off"))
+        XCTAssertTrue(TmuxSession.configContents.contains("set -s set-clipboard on"))
+        XCTAssertTrue(TmuxSession.configContents.contains("set -s copy-command \"pbcopy\""))
     }
 
-    func testConfigKeepsOuterTerminalOutOfAlternateScreen() {
-        XCTAssertTrue(TmuxSession.configContents.contains("set -ga terminal-overrides ',*:smcup@:rmcup@'"))
+    func testConfigPreservesAlternateScreenInsteadOfStrippingSmcup() {
+        XCTAssertTrue(TmuxSession.configContents.contains("set -g alternate-screen on"))
+        XCTAssertFalse(TmuxSession.configContents.contains("smcup@:rmcup@"))
+        XCTAssertFalse(TmuxSession.configContents.contains("set -g alternate-screen off"))
     }
 
-    func testConfigDisablesPaneAlternateScreen() {
-        XCTAssertTrue(TmuxSession.configContents.contains("set -g alternate-screen off"))
+    func testConfigConfiguresWheelScrollAndSuppressesContextMenu() {
+        XCTAssertTrue(TmuxSession.configContents.contains("bind-key -T root WheelUpPane"))
+        XCTAssertTrue(TmuxSession.configContents.contains("#{>:#{history_size},0}"))
+        XCTAssertTrue(TmuxSession.configContents.contains("bind-key -T copy-mode WheelUpPane select-pane \\; send-keys -X -N 1 scroll-up"))
+        XCTAssertTrue(TmuxSession.configContents.contains("bind-key -T copy-mode WheelDownPane select-pane \\; send-keys -X -N 1 scroll-down"))
+        XCTAssertTrue(TmuxSession.configContents.contains("bind-key -T copy-mode-vi WheelUpPane select-pane \\; send-keys -X -N 1 scroll-up"))
+        XCTAssertTrue(TmuxSession.configContents.contains("bind-key -T copy-mode-vi WheelDownPane select-pane \\; send-keys -X -N 1 scroll-down"))
+        XCTAssertTrue(TmuxSession.configContents.contains("bind-key -T root MouseDown3Pane if-shell -F \"#{mouse_any_flag}\""))
+    }
+
+    func testConfigSourceFileIsIdempotentWithoutDuplicatesOrErrors() throws {
+        let tmux = "/opt/homebrew/bin/tmux"
+        guard FileManager.default.isExecutableFile(atPath: tmux) else { throw XCTSkip("tmux is unavailable") }
+
+        let configPath = TmuxSession.configPath(in: cacheDirectory)
+        let socket = "dockyard-config-test-\(UUID().uuidString)"
+
+        func run(_ args: [String]) throws -> (status: Int32, stdout: String, stderr: String) {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: tmux)
+            process.arguments = ["-L", socket] + args
+            let outPipe = Pipe()
+            let errPipe = Pipe()
+            process.standardOutput = outPipe
+            process.standardError = errPipe
+            try process.run()
+            let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+            let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            return (
+                process.terminationStatus,
+                String(data: outData, encoding: .utf8) ?? "",
+                String(data: errData, encoding: .utf8) ?? ""
+            )
+        }
+        defer { _ = try? run(["kill-server"]) }
+
+        let start = try run(["-f", configPath, "new-session", "-d", "-s", "scroll-test", "sleep 60"])
+        XCTAssertEqual(start.status, 0, start.stderr)
+
+        for _ in 0 ..< 3 {
+            let reload = try run(["source-file", configPath])
+            XCTAssertEqual(reload.status, 0, reload.stderr)
+            XCTAssertTrue(reload.stderr.isEmpty, "Unexpected stderr on source-file: \(reload.stderr)")
+        }
+
+        let overrides = try run(["show-options", "-s", "terminal-overrides"])
+        XCTAssertEqual(overrides.stdout.split(separator: "\n").count, 1)
+
+        let features = try run(["show-options", "-s", "terminal-features"])
+        XCTAssertEqual(features.stdout.split(separator: "\n").count, 4)
     }
 
     func testConfigDoesNotGloballyRespawnDeadPanes() {

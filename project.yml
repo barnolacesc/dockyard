@@ -150,6 +150,8 @@ targets:
           chmod +x "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/dy-run"
           codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY}" --timestamp --options=runtime --generate-entitlement-der "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/dy-run"
         name: Bundle dy-run
+        inputFiles:
+          - $(BUILT_PRODUCTS_DIR)/dy-run
         outputFiles:
           - $(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/dy-run
       - script: |
@@ -159,6 +161,8 @@ targets:
           chmod +x "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/dy-agent-state"
           codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY}" --timestamp --options=runtime --generate-entitlement-der "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/dy-agent-state"
         name: Bundle dy-agent-state
+        inputFiles:
+          - $(BUILT_PRODUCTS_DIR)/dy-agent-state
         outputFiles:
           - $(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/dy-agent-state
 
@@ -195,6 +199,7 @@ targets:
         name: Generate AppCommit
     sources:
       - path: Sources/AgentStateHelper
+      - path: Sources/Models/AgySession.swift
       - path: Sources/Models/CodexSession.swift
       - path: Sources/Models/AgentState.swift
       - path: Sources/Models/AppConstants.swift

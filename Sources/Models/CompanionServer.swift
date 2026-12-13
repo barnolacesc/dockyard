@@ -1988,6 +1988,11 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
             return codexSession
         }
 
+        let agySession = TmuxSession.agySessionName(workstreamID: workstream.id)
+        if activeSessions.contains(agySession) {
+            return agySession
+        }
+
         let agentSession = TmuxSession.sessionName(project: projectName, workstream: workstream.name, role: "agent")
         if activeSessions.contains(agentSession) {
             return agentSession
