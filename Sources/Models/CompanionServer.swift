@@ -20,6 +20,91 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
         var token: String?
     }
 
+    struct DeliveryRecord: Equatable {
+        let deliveredAt: Date
+    }
+
+    enum DeliveryFailureReason: String {
+        case workstreamNotFound = "workstream_not_found"
+        case sessionOffline = "session_offline"
+        case deliveryFailed = "delivery_failed"
+        case emptyInput = "empty_input"
+    }
+
+    struct DeliveryOutcome: Equatable {
+        let delivered: Bool
+        let duplicate: Bool
+        let deliveredAt: Date?
+        let reason: DeliveryFailureReason?
+        let errorMessage: String?
+    }
+
+    struct ActivityExcerpt: Equatable {
+        let lines: [String]
+        let summaryLine: String?
+        let hasApprovalPrompt: Bool
+    }
+
+    final class DeliveryLedger: @unchecked Sendable {
+        static let maxEntries = 256
+        static let ttl: TimeInterval = 600
+
+        private let lock = NSLock()
+        private var records: [String: DeliveryRecord] = [:]
+
+        static func normalizeClientMessageID(_ raw: String?) -> String? {
+            guard let raw else { return nil }
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, trimmed.utf8.count <= 128 else { return nil }
+            guard trimmed.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else {
+                return nil
+            }
+            return trimmed
+        }
+
+        private static func key(workstreamID: UUID, clientMessageID: String) -> String {
+            "\(workstreamID.uuidString.lowercased()):\(clientMessageID)"
+        }
+
+        func lookup(workstreamID: UUID, clientMessageID: String, now: Date = Date()) -> DeliveryRecord? {
+            let entryKey = Self.key(workstreamID: workstreamID, clientMessageID: clientMessageID)
+            lock.lock()
+            defer { lock.unlock() }
+            guard let record = records[entryKey] else { return nil }
+            if now.timeIntervalSince(record.deliveredAt) > Self.ttl {
+                records.removeValue(forKey: entryKey)
+                return nil
+            }
+            return record
+        }
+
+        func record(workstreamID: UUID, clientMessageID: String, deliveredAt: Date = Date()) {
+            let entryKey = Self.key(workstreamID: workstreamID, clientMessageID: clientMessageID)
+            lock.lock()
+            defer { lock.unlock() }
+            records[entryKey] = DeliveryRecord(deliveredAt: deliveredAt)
+            if records.count > Self.maxEntries {
+                let cutoff = deliveredAt.addingTimeInterval(-Self.ttl)
+                records = records.filter { $0.value.deliveredAt >= cutoff }
+            }
+            if records.count > Self.maxEntries {
+                let sortedKeys = records.sorted { $0.value.deliveredAt < $1.value.deliveredAt }.map(\.key)
+                let excess = records.count - Self.maxEntries
+                for key in sortedKeys.prefix(excess) {
+                    records.removeValue(forKey: key)
+                }
+            }
+        }
+
+        func reset() {
+            lock.lock()
+            records.removeAll()
+            lock.unlock()
+        }
+    }
+
+    static let sharedDeliveryLedger = DeliveryLedger()
+
     @Published private(set) var isRunning: Bool = false
     @Published private(set) var connectedClientsCount: Int = 0
     @Published private(set) var localIP: String?
@@ -326,57 +411,24 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
                 return HTTPResponse(statusCode: .ok, headers: [.contentType: "text/plain; charset=utf-8"], body: Data(text.utf8))
             }
 
-            await server.appendRoute("POST /api/workstreams/:id/input") { request in
-                guard isAuthorized(request) else {
-                    return HTTPResponse(statusCode: .unauthorized)
-                }
-                guard let idStr = request.routeParameters["id"], let id = UUID(uuidString: idStr) else {
-                    return HTTPResponse(statusCode: .badRequest)
-                }
-                let body = try? await request.bodyData
-                struct InputPayload: Codable {
-                    let text: String
-                    let pressEnter: Bool?
-                }
-                let payload = body.flatMap { try? JSONDecoder().decode(InputPayload.self, from: $0) }
-                let text = payload?.text ?? ""
-                let pressEnter = payload?.pressEnter ?? true
+            await server.appendRoute("GET /api/workstreams/:id/activity") { request in
+                handleWorkstreamActivity(request: request)
+            }
 
-                let success = sendWorkstreamInput(workstreamID: id, text: text, pressEnter: pressEnter)
-                return HTTPResponse(statusCode: .ok, headers: [.contentType: "application/json"], body: Data("{\"ok\":\(success)}".utf8))
+            await server.appendRoute("POST /api/workstreams/:id/input") { request in
+                await handleWorkstreamInput(request: request)
             }
 
             await server.appendRoute("POST /api/workstreams/:id/approve") { request in
-                guard isAuthorized(request) else {
-                    return HTTPResponse(statusCode: .unauthorized)
-                }
-                guard let idStr = request.routeParameters["id"], let id = UUID(uuidString: idStr) else {
-                    return HTTPResponse(statusCode: .badRequest)
-                }
-                let success = sendWorkstreamInput(workstreamID: id, text: "y", pressEnter: true)
-                return HTTPResponse(statusCode: .ok, headers: [.contentType: "application/json"], body: Data("{\"ok\":\(success)}".utf8))
+                await handleWorkstreamQuickAction(request: request, action: .approve)
             }
 
             await server.appendRoute("POST /api/workstreams/:id/deny") { request in
-                guard isAuthorized(request) else {
-                    return HTTPResponse(statusCode: .unauthorized)
-                }
-                guard let idStr = request.routeParameters["id"], let id = UUID(uuidString: idStr) else {
-                    return HTTPResponse(statusCode: .badRequest)
-                }
-                let success = sendWorkstreamInput(workstreamID: id, text: "n", pressEnter: true)
-                return HTTPResponse(statusCode: .ok, headers: [.contentType: "application/json"], body: Data("{\"ok\":\(success)}".utf8))
+                await handleWorkstreamQuickAction(request: request, action: .deny)
             }
 
             await server.appendRoute("POST /api/workstreams/:id/interrupt") { request in
-                guard isAuthorized(request) else {
-                    return HTTPResponse(statusCode: .unauthorized)
-                }
-                guard let idStr = request.routeParameters["id"], let id = UUID(uuidString: idStr) else {
-                    return HTTPResponse(statusCode: .badRequest)
-                }
-                let success = sendWorkstreamInterrupt(workstreamID: id)
-                return HTTPResponse(statusCode: .ok, headers: [.contentType: "application/json"], body: Data("{\"ok\":\(success)}".utf8))
+                await handleWorkstreamQuickAction(request: request, action: .interrupt)
             }
 
             await server.appendRoute("POST /api/workstreams/:id/image") { request in
@@ -786,7 +838,7 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
             statusCode: .ok,
             headers: [
                 .contentType: contentType,
-                .cacheControl: "public, max-age=3600",
+                .cacheControl: "no-cache",
             ],
             body: data
         )
@@ -898,13 +950,468 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
         return list
     }
 
+    enum QuickAction: String {
+        case approve
+        case deny
+        case interrupt
+    }
+
+    private struct InputRequestPayload: Codable {
+        let text: String?
+        let pressEnter: Bool?
+        let clientMessageId: String?
+    }
+
+    private struct ActionRequestPayload: Codable {
+        let clientMessageId: String?
+    }
+
+    private static let idempotencyHeader = HTTPHeader("X-Idempotency-Key")
+
+    private static func extractWorkstreamID(from request: HTTPRequest, suffix: String) -> UUID? {
+        if let routeID = request.routeParameters["id"], let uuid = UUID(uuidString: routeID) {
+            return uuid
+        }
+        let parts = request.path.split(separator: "/")
+        if parts.count == 4, parts[0] == "api", parts[1] == "workstreams", parts[3] == suffix {
+            return UUID(uuidString: String(parts[2]))
+        }
+        return nil
+    }
+
+    static func handleWorkstreamActivity(request: HTTPRequest) -> HTTPResponse {
+        guard isAuthorized(request) else {
+            return HTTPResponse(
+                statusCode: .unauthorized,
+                headers: [.contentType: "application/json"],
+                body: Data("{\"error\":\"unauthorized\"}".utf8)
+            )
+        }
+        guard let id = extractWorkstreamID(from: request, suffix: "activity") else {
+            return HTTPResponse(
+                statusCode: .badRequest,
+                headers: [.contentType: "application/json"],
+                body: Data("{\"error\":\"invalid workstream id\"}".utf8)
+            )
+        }
+
+        let projects = ProjectStore.load()
+        let exists = projects.contains { $0.workstreams.contains { $0.id == id } }
+        guard exists else {
+            return HTTPResponse(
+                statusCode: .notFound,
+                headers: [.contentType: "application/json"],
+                body: Data("{\"error\":\"workstream not found\"}".utf8)
+            )
+        }
+
+        let maxLines = max(1, min(30, Int(request.query["lines"] ?? "") ?? 14))
+        let isoNow = ISO8601DateFormatter().string(from: Date())
+
+        guard let captured = captureWorkstreamTerminal(workstreamID: id, lines: 80) else {
+            let payload: [String: Any] = [
+                "workstreamId": id.uuidString.lowercased(),
+                "capturedAt": isoNow,
+                "tmuxActive": false,
+                "lines": [String](),
+                "hasApprovalPrompt": false,
+                "reason": "session_offline",
+            ]
+            let data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{}".utf8)
+            return HTTPResponse(statusCode: .ok, headers: [.contentType: "application/json; charset=utf-8"], body: data)
+        }
+
+        let excerpt = extractActivityExcerpt(from: captured, maxLines: maxLines)
+        var payload: [String: Any] = [
+            "workstreamId": id.uuidString.lowercased(),
+            "capturedAt": isoNow,
+            "tmuxActive": true,
+            "lines": excerpt.lines,
+            "hasApprovalPrompt": excerpt.hasApprovalPrompt,
+        ]
+        if let summaryLine = excerpt.summaryLine {
+            payload["summaryLine"] = summaryLine
+        }
+        let data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{}".utf8)
+        return HTTPResponse(statusCode: .ok, headers: [.contentType: "application/json; charset=utf-8"], body: data)
+    }
+
+    static func handleWorkstreamInput(request: HTTPRequest) async -> HTTPResponse {
+        guard isAuthorized(request) else {
+            return HTTPResponse(
+                statusCode: .unauthorized,
+                headers: [.contentType: "application/json"],
+                body: Data("{\"ok\":false,\"delivered\":false,\"error\":\"unauthorized\"}".utf8)
+            )
+        }
+        guard let id = extractWorkstreamID(from: request, suffix: "input") else {
+            return HTTPResponse(
+                statusCode: .badRequest,
+                headers: [.contentType: "application/json"],
+                body: Data("{\"ok\":false,\"delivered\":false,\"error\":\"invalid workstream id\"}".utf8)
+            )
+        }
+
+        let body = try? await request.bodyData
+        let payload = body.flatMap { try? JSONDecoder().decode(InputRequestPayload.self, from: $0) }
+        let text = payload?.text ?? ""
+        let pressEnter = payload?.pressEnter ?? true
+        let clientMessageID = payload?.clientMessageId ?? request.headers[idempotencyHeader]
+
+        if text.isEmpty, !pressEnter {
+            return deliveryHTTPResponse(for: DeliveryOutcome(
+                delivered: false,
+                duplicate: false,
+                deliveredAt: nil,
+                reason: .emptyInput,
+                errorMessage: "Message cannot be empty"
+            ))
+        }
+
+        let outcome = performIdempotentDelivery(
+            workstreamID: id,
+            clientMessageID: clientMessageID,
+            send: { tmuxPath, sessionName in
+                TmuxSession.sendKeys(tmuxPath: tmuxPath, sessionName: sessionName, text: text, pressEnter: pressEnter)
+            }
+        )
+        return deliveryHTTPResponse(for: outcome)
+    }
+
+    static func handleWorkstreamQuickAction(request: HTTPRequest, action: QuickAction) async -> HTTPResponse {
+        guard isAuthorized(request) else {
+            return HTTPResponse(
+                statusCode: .unauthorized,
+                headers: [.contentType: "application/json"],
+                body: Data("{\"ok\":false,\"delivered\":false,\"error\":\"unauthorized\"}".utf8)
+            )
+        }
+        guard let id = extractWorkstreamID(from: request, suffix: action.rawValue) else {
+            return HTTPResponse(
+                statusCode: .badRequest,
+                headers: [.contentType: "application/json"],
+                body: Data("{\"ok\":false,\"delivered\":false,\"error\":\"invalid workstream id\"}".utf8)
+            )
+        }
+
+        let body = try? await request.bodyData
+        let payload = body.flatMap { try? JSONDecoder().decode(ActionRequestPayload.self, from: $0) }
+        let clientMessageID = payload?.clientMessageId ?? request.headers[idempotencyHeader]
+
+        let outcome = performIdempotentDelivery(
+            workstreamID: id,
+            clientMessageID: clientMessageID,
+            send: { tmuxPath, sessionName in
+                switch action {
+                case .approve:
+                    TmuxSession.sendKeys(tmuxPath: tmuxPath, sessionName: sessionName, text: "y", pressEnter: true)
+                case .deny:
+                    TmuxSession.sendKeys(tmuxPath: tmuxPath, sessionName: sessionName, text: "n", pressEnter: true)
+                case .interrupt:
+                    TmuxSession.sendInterrupt(tmuxPath: tmuxPath, sessionName: sessionName)
+                }
+            }
+        )
+        return deliveryHTTPResponse(for: outcome)
+    }
+
+    static func performIdempotentDelivery(
+        workstreamID: UUID,
+        clientMessageID: String?,
+        ledger: DeliveryLedger = sharedDeliveryLedger,
+        workstreamExists: (UUID) -> Bool = { id in
+            ProjectStore.load().contains { $0.workstreams.contains { $0.id == id } }
+        },
+        resolveSession: (UUID) -> (tmuxPath: String, sessionName: String)? = { resolveTmuxSession(for: $0) },
+        send: (String, String) -> Bool,
+        now: () -> Date = Date.init
+    ) -> DeliveryOutcome {
+        let normalizedID = DeliveryLedger.normalizeClientMessageID(clientMessageID)
+        let currentTime = now()
+
+        if let normalizedID, let existing = ledger.lookup(workstreamID: workstreamID, clientMessageID: normalizedID, now: currentTime) {
+            return DeliveryOutcome(
+                delivered: true,
+                duplicate: true,
+                deliveredAt: existing.deliveredAt,
+                reason: nil,
+                errorMessage: nil
+            )
+        }
+
+        guard workstreamExists(workstreamID) else {
+            return DeliveryOutcome(
+                delivered: false,
+                duplicate: false,
+                deliveredAt: nil,
+                reason: .workstreamNotFound,
+                errorMessage: "Workstream not found"
+            )
+        }
+
+        guard let (tmuxPath, sessionName) = resolveSession(workstreamID) else {
+            return DeliveryOutcome(
+                delivered: false,
+                duplicate: false,
+                deliveredAt: nil,
+                reason: .sessionOffline,
+                errorMessage: "Agent session is offline or not attached to tmux"
+            )
+        }
+
+        guard send(tmuxPath, sessionName) else {
+            return DeliveryOutcome(
+                delivered: false,
+                duplicate: false,
+                deliveredAt: nil,
+                reason: .deliveryFailed,
+                errorMessage: "Failed to deliver input to the agent session"
+            )
+        }
+
+        let deliveredAt = now()
+        if let normalizedID {
+            ledger.record(workstreamID: workstreamID, clientMessageID: normalizedID, deliveredAt: deliveredAt)
+        }
+        return DeliveryOutcome(
+            delivered: true,
+            duplicate: false,
+            deliveredAt: deliveredAt,
+            reason: nil,
+            errorMessage: nil
+        )
+    }
+
+    static func deliveryHTTPResponse(for outcome: DeliveryOutcome) -> HTTPResponse {
+        var payload: [String: Any] = [
+            "ok": outcome.delivered,
+            "delivered": outcome.delivered,
+            "duplicate": outcome.duplicate,
+        ]
+        if let deliveredAt = outcome.deliveredAt {
+            payload["deliveredAt"] = ISO8601DateFormatter().string(from: deliveredAt)
+        }
+        if let reason = outcome.reason {
+            payload["reason"] = reason.rawValue
+        }
+        if let errorMessage = outcome.errorMessage {
+            payload["error"] = errorMessage
+        }
+
+        let statusCode: HTTPStatusCode
+        if outcome.delivered {
+            statusCode = .ok
+        } else {
+            switch outcome.reason {
+            case .workstreamNotFound:
+                statusCode = .notFound
+            case .sessionOffline:
+                statusCode = .conflict
+            case .deliveryFailed:
+                statusCode = .badGateway
+            case .emptyInput, nil:
+                statusCode = .badRequest
+            }
+        }
+
+        let body = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{\"ok\":false}".utf8)
+        return HTTPResponse(statusCode: statusCode, headers: [.contentType: "application/json; charset=utf-8"], body: body)
+    }
+
+    // MARK: - Activity Excerpt Extraction
+
+    private static let ansiOSCRegex = try! NSRegularExpression(pattern: "\\x1B\\][^\\x07\\x1B]*(?:\\x07|\\x1B\\\\)")
+    private static let ansiCSIRegex = try! NSRegularExpression(pattern: "\\x1B\\[[0-?]*[ -/]*[@-~]")
+    private static let ansiTwoByteRegex = try! NSRegularExpression(pattern: "\\x1B[@-Z\\\\-_]")
+
+    static func stripANSI(_ input: String) -> String {
+        var text = input.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        for regex in [ansiOSCRegex, ansiCSIRegex, ansiTwoByteRegex] {
+            let range = NSRange(text.startIndex ..< text.endIndex, in: text)
+            text = regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: "")
+        }
+        return text
+    }
+
+    static func extractActivityExcerpt(from rawPane: String, maxLines: Int = 14) -> ActivityExcerpt {
+        let stripped = stripANSI(rawPane)
+        let rawLines = stripped.components(separatedBy: "\n")
+
+        var cleaned: [String] = []
+        cleaned.reserveCapacity(min(rawLines.count, 64))
+
+        for rawLine in rawLines {
+            let normalized = rawLine
+                .replacingOccurrences(of: "\t", with: "  ")
+                .unicodeScalars
+                .filter { $0 == "\n" || !CharacterSet.controlCharacters.contains($0) }
+                .map(String.init)
+                .joined()
+                .trimmingCharacters(in: .whitespaces)
+
+            guard !normalized.isEmpty else { continue }
+            if isTerminalNoiseLine(normalized) { continue }
+            if cleaned.last == normalized { continue }
+            cleaned.append(normalized)
+        }
+
+        let boundedMax = max(1, min(maxLines, 30))
+        let tail = Array(cleaned.suffix(boundedMax))
+        let approvalCheckLines = Array(tail.suffix(8))
+        let hasApprovalPrompt = approvalCheckLines.contains(where: matchesApprovalPrompt)
+
+        let summaryCandidate = tail.reversed().first { line in
+            line.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.count >= 4
+        } ?? tail.last
+
+        let summaryLine = summaryCandidate.map { truncatePreview($0, maxLength: 180) }
+        return ActivityExcerpt(lines: tail, summaryLine: summaryLine, hasApprovalPrompt: hasApprovalPrompt)
+    }
+
+    private static let boxAndNoiseScalars = CharacterSet(
+        charactersIn: "─━═_-—┄┈=|│┃┌┐└┘├┤┬┴┼╭╮╯╰+*#·•⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣾⣽⣻⢿⡿⣟⣯⣷❯>$%›▶▸ "
+    )
+
+    private static func isTerminalNoiseLine(_ trimmed: String) -> Bool {
+        if trimmed.unicodeScalars.allSatisfy({ boxAndNoiseScalars.contains($0) }) {
+            return true
+        }
+        return false
+    }
+
+    private static let approvalPromptPatterns: [String] = [
+        "(y/n)",
+        "[y/n]",
+        "(yes/no)",
+        "[yes/no]",
+        "do you want to proceed",
+        "do you want to allow",
+        "allow this",
+        "approve this",
+        "approve command",
+        "yes, allow",
+        "press y to",
+        "allow once",
+        "allow always",
+    ]
+
+    private static func matchesApprovalPrompt(_ line: String) -> Bool {
+        let lower = line.lowercased()
+        return approvalPromptPatterns.contains { lower.contains($0) }
+    }
+
+    private static func truncatePreview(_ text: String, maxLength: Int) -> String {
+        guard text.count > maxLength else { return text }
+        let idx = text.index(text.startIndex, offsetBy: max(1, maxLength - 1))
+        return String(text[..<idx]).trimmingCharacters(in: .whitespaces) + "…"
+    }
+
+    static func resolveCodingCLI(workstreamRaw: String?, globalRaw: String) -> CodingCLI {
+        let effective = effectiveCodingCLIRaw(workstream: workstreamRaw, global: globalRaw)
+        let normalized = effective == "gemini" ? CodingCLI.agy.rawValue : effective
+        if let cli = CodingCLI(rawValue: normalized), !normalized.isEmpty {
+            return cli
+        }
+        return .claude
+    }
+
+    static func resolveAgentStateString(
+        liveState: AgentState?,
+        capabilities: CodingAgentCapabilities,
+        tmuxActive: Bool
+    ) -> String {
+        if let liveState {
+            return liveState.rawValue
+        }
+        if !tmuxActive {
+            return "offline"
+        }
+        if !capabilities.reportsMainAgentState {
+            return "unknown"
+        }
+        return "idle"
+    }
+
+    static func firstLinePreview(_ raw: String?, maxLength: Int = 180) -> String? {
+        guard let raw else { return nil }
+        for line in raw.components(separatedBy: .newlines) {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                return truncatePreview(trimmed, maxLength: maxLength)
+            }
+        }
+        return nil
+    }
+
+    private static func fastTmuxPath() -> String? {
+        defaultTmuxPath() ?? CommandLineTools.path(for: "tmux")
+    }
+
+    private static func activeTmuxSessionSet() -> (tmuxPath: String?, sessions: Set<String>) {
+        guard let tmuxPath = fastTmuxPath() else {
+            return (nil, [])
+        }
+        return (tmuxPath, Set(TmuxSession.listSessions(tmuxPath: tmuxPath)))
+    }
+
+    static func matchTmuxSessionName(
+        for workstream: Workstream,
+        projectName: String,
+        activeSessions: Set<String>
+    ) -> String? {
+        guard !activeSessions.isEmpty else { return nil }
+
+        let codexSession = TmuxSession.codexSessionName(workstreamID: workstream.id)
+        if activeSessions.contains(codexSession) {
+            return codexSession
+        }
+
+        let agentSession = TmuxSession.sessionName(project: projectName, workstream: workstream.name, role: "agent")
+        if activeSessions.contains(agentSession) {
+            return agentSession
+        }
+
+        let idPrefix = workstream.id.uuidString.lowercased()
+        let wsSanitized = TmuxSession.sanitize(workstream.name)
+        return activeSessions.first {
+            $0.contains(idPrefix) || ($0.contains(wsSanitized) && $0.hasSuffix("/agent"))
+        }
+    }
+
     @MainActor
     static func buildStatusJSON() -> Data {
-        let projects = ProjectStore.load()
-        let agentStates = AgentStateStore.shared.states
-        let subagentCounts = AgentStateStore.shared.activeSubagentCounts
-        let chromeActives = AgentStateStore.shared.chromeActiveWorkstreamIDs
+        let (tmuxPath, activeSessions) = activeTmuxSessionSet()
+        return buildStatusJSON(
+            projects: ProjectStore.load(),
+            agentStates: AgentStateStore.shared.states,
+            stateUpdatedAt: AgentStateStore.shared.stateUpdatedAt,
+            activeSubagentsByWorkstreamID: AgentStateStore.shared.activeSubagentsByWorkstreamID,
+            chromeActives: AgentStateStore.shared.chromeActiveWorkstreamIDs,
+            activeTmuxSessions: activeSessions,
+            tmuxInstalled: tmuxPath != nil,
+            tmuxEnabled: UserDefaults.standard.bool(forKey: "dockyard.tmuxMode"),
+            defaultAgentRaw: UserDefaults.standard.string(forKey: "dockyard.codingCLI") ?? "",
+            defaultBypass: UserDefaults.standard.bool(forKey: "dockyard.bypassPermissions") || UserDefaults.standard.bool(forKey: "dockyard.defaultBypassPermissions"),
+            modelUsage: buildModelUsageList(),
+            now: Date()
+        )
+    }
 
+    static func buildStatusJSON(
+        projects: [Project],
+        agentStates: [UUID: AgentState],
+        stateUpdatedAt: [UUID: Date],
+        activeSubagentsByWorkstreamID: [UUID: [AgentSubagentSnapshot]],
+        chromeActives: Set<UUID>,
+        activeTmuxSessions: Set<String>,
+        tmuxInstalled: Bool,
+        tmuxEnabled: Bool,
+        defaultAgentRaw: String,
+        defaultBypass: Bool,
+        modelUsage: [[String: Any]],
+        now: Date = Date()
+    ) -> Data {
+        let isoFormatter = ISO8601DateFormatter()
         var projectDicts: [[String: Any]] = []
 
         for p in projects {
@@ -912,46 +1419,87 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
             for ws in p.workstreams {
                 let workDir = ws.workingDirectory(projectDirectory: p.directory)
                 let branch = GitOperations.currentBranch(at: workDir) ?? ws.name
-                let stateStr = agentStates[ws.id]?.rawValue ?? "idle"
-                let subagents = subagentCounts[ws.id] ?? 0
+                let cli = resolveCodingCLI(workstreamRaw: ws.codingCLI, globalRaw: defaultAgentRaw)
+                let caps = cli.capabilities
+                let liveState = agentStates[ws.id]
+                let tmuxActive = matchTmuxSessionName(for: ws, projectName: p.name, activeSessions: activeTmuxSessions) != nil
+                let stateStr = resolveAgentStateString(liveState: liveState, capabilities: caps, tmuxActive: tmuxActive)
+                let subagentSnapshots = caps.reportsSubagentState ? (activeSubagentsByWorkstreamID[ws.id] ?? []) : []
+                let subagentDicts: [[String: Any]] = subagentSnapshots.map { sub in
+                    [
+                        "id": sub.agentID,
+                        "type": sub.agentType,
+                        "updatedAt": isoFormatter.string(from: sub.updatedAt),
+                    ]
+                }
                 let chrome = chromeActives.contains(ws.id)
                 let runSnapshot = RunStateStore.loadValidated(for: ws.id)
                 let ports = runSnapshot?.detectedPorts ?? []
 
-                wsDicts.append([
+                var wsDict: [String: Any] = [
                     "id": ws.id.uuidString.lowercased(),
                     "name": ws.name,
                     "branch": branch,
+                    "stage": ws.stage.rawValue,
+                    "lastAccessedAt": isoFormatter.string(from: ws.lastAccessedAt),
+                    "codingCLI": cli.rawValue,
+                    "codingCLIName": cli.displayName,
+                    "bypassPermissions": ws.bypassPermissions,
+                    "capabilities": [
+                        "reportsMainAgentState": caps.reportsMainAgentState,
+                        "reportsSubagentState": caps.reportsSubagentState,
+                        "supportsLivePermissionControl": caps.supportsLivePermissionControl,
+                    ],
+                    "hasLiveAgent": liveState != nil,
+                    "tmuxActive": tmuxActive,
                     "agentState": stateStr,
-                    "activeSubagents": subagents,
+                    "activeSubagents": subagentSnapshots.count,
+                    "subagents": subagentDicts,
                     "chromeActive": chrome,
                     "listeningPorts": ports,
-                ])
+                ]
+                if let updatedAt = stateUpdatedAt[ws.id] {
+                    wsDict["agentStateUpdatedAt"] = isoFormatter.string(from: updatedAt)
+                }
+                if let taskDescription = TaskDescriptionReader.read(for: workDir) {
+                    wsDict["taskDescription"] = taskDescription
+                }
+                if let promptPreview = firstLinePreview(ws.initialAgentPrompt) {
+                    wsDict["initialPromptPreview"] = promptPreview
+                }
+                wsDicts.append(wsDict)
             }
 
-            projectDicts.append([
+            var projDict: [String: Any] = [
                 "id": p.id.uuidString.lowercased(),
                 "name": p.name,
                 "directory": p.directory,
                 "workstreams": wsDicts,
-            ])
+            ]
+            if let icon = p.displayIcon {
+                projDict["icon"] = icon
+            }
+            if let color = p.color?.rawValue {
+                projDict["color"] = color
+            }
+            projectDicts.append(projDict)
         }
-
-        let defaultAgentRaw = UserDefaults.standard.string(forKey: "dockyard.codingCLI") ?? ""
-        let defaultBypass = UserDefaults.standard.bool(forKey: "dockyard.bypassPermissions") || UserDefaults.standard.bool(forKey: "dockyard.defaultBypassPermissions")
 
         let hostDict: [String: Any] = [
             "name": Host.current().localizedName ?? ProcessInfo.processInfo.hostName,
             "version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.2.7",
             "defaultAgent": defaultAgentRaw,
             "defaultBypass": defaultBypass,
+            "tmuxInstalled": tmuxInstalled,
+            "tmuxEnabled": tmuxEnabled,
         ]
 
         let fullPayload: [String: Any] = [
             "type": "snapshot",
+            "generatedAt": isoFormatter.string(from: now),
             "host": hostDict,
             "projects": projectDicts,
-            "modelUsage": buildModelUsageList(),
+            "modelUsage": modelUsage,
         ]
 
         return (try? JSONSerialization.data(withJSONObject: fullPayload)) ?? Data("{}".utf8)
@@ -960,31 +1508,15 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
     // MARK: - Tmux Actions
 
     private static func resolveTmuxSession(for workstreamID: UUID) -> (tmuxPath: String, sessionName: String)? {
-        guard let tmuxPath = CommandLineTools.path(for: "tmux") ?? defaultTmuxPath() else {
+        let (tmuxPath, activeSessions) = activeTmuxSessionSet()
+        guard let tmuxPath, !activeSessions.isEmpty else {
             return nil
         }
-        let activeSessions = TmuxSession.listSessions(tmuxPath: tmuxPath)
-        guard !activeSessions.isEmpty else { return nil }
 
         let projects = ProjectStore.load()
         for p in projects {
             for ws in p.workstreams where ws.id == workstreamID {
-                let codexSession = TmuxSession.codexSessionName(workstreamID: ws.id)
-                if activeSessions.contains(codexSession) {
-                    return (tmuxPath, codexSession)
-                }
-
-                let agentSession = TmuxSession.sessionName(project: p.name, workstream: ws.name, role: "agent")
-                if activeSessions.contains(agentSession) {
-                    return (tmuxPath, agentSession)
-                }
-
-                // Fallback: match by workstream ID substring or workstream name with /agent
-                let idPrefix = ws.id.uuidString.lowercased()
-                let wsSanitized = TmuxSession.sanitize(ws.name)
-                if let matched = activeSessions.first(where: {
-                    $0.contains(idPrefix) || ($0.contains(wsSanitized) && $0.hasSuffix("/agent"))
-                }) {
+                if let matched = matchTmuxSessionName(for: ws, projectName: p.name, activeSessions: activeSessions) {
                     return (tmuxPath, matched)
                 }
             }
@@ -1009,8 +1541,7 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
         guard let (tmuxPath, sessionName) = resolveTmuxSession(for: workstreamID) else {
             return false
         }
-        TmuxSession.sendKeys(tmuxPath: tmuxPath, sessionName: sessionName, text: text, pressEnter: pressEnter)
-        return true
+        return TmuxSession.sendKeys(tmuxPath: tmuxPath, sessionName: sessionName, text: text, pressEnter: pressEnter)
     }
 
     @discardableResult
@@ -1018,8 +1549,7 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
         guard let (tmuxPath, sessionName) = resolveTmuxSession(for: workstreamID) else {
             return false
         }
-        TmuxSession.sendInterrupt(tmuxPath: tmuxPath, sessionName: sessionName)
-        return true
+        return TmuxSession.sendInterrupt(tmuxPath: tmuxPath, sessionName: sessionName)
     }
 
     // MARK: - WebSockets & State Observation

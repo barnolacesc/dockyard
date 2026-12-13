@@ -8,6 +8,7 @@ final class AgentStateStore: ObservableObject, @unchecked Sendable {
     private static let privateDirectoryPermissions = 0o700
 
     @Published private(set) var states: [UUID: AgentState] = [:]
+    @Published private(set) var stateUpdatedAt: [UUID: Date] = [:]
     @Published private(set) var chromeActiveWorkstreamIDs = Set<UUID>()
     @Published private(set) var activeSubagentCounts: [UUID: Int] = [:]
     @Published private(set) var activeSubagentsByWorkstreamID: [UUID: [AgentSubagentSnapshot]] = [:]
@@ -121,6 +122,10 @@ final class AgentStateStore: ObservableObject, @unchecked Sendable {
         states[workstreamID]
     }
 
+    func stateUpdatedAt(for workstreamID: UUID) -> Date? {
+        stateUpdatedAt[workstreamID]
+    }
+
     func isChromeActive(for workstreamID: UUID) -> Bool {
         chromeActiveWorkstreamIDs.contains(workstreamID)
     }
@@ -147,6 +152,9 @@ final class AgentStateStore: ObservableObject, @unchecked Sendable {
             if self.states != next.states {
                 self.states = next.states
             }
+            if self.stateUpdatedAt != next.stateUpdatedAt {
+                self.stateUpdatedAt = next.stateUpdatedAt
+            }
             if self.chromeActiveWorkstreamIDs != next.chromeActiveWorkstreamIDs {
                 self.chromeActiveWorkstreamIDs = next.chromeActiveWorkstreamIDs
             }
@@ -161,6 +169,7 @@ final class AgentStateStore: ObservableObject, @unchecked Sendable {
 
     private struct ScannedState {
         var states: [UUID: AgentState] = [:]
+        var stateUpdatedAt: [UUID: Date] = [:]
         var chromeActiveWorkstreamIDs = Set<UUID>()
         var activeSubagentCounts: [UUID: Int] = [:]
         var activeSubagentsByWorkstreamID: [UUID: [AgentSubagentSnapshot]] = [:]
@@ -186,6 +195,7 @@ final class AgentStateStore: ObservableObject, @unchecked Sendable {
             guard let id = UUID(uuidString: basename) else { continue }
             guard let snapshot = Self.loadValidated(from: url) else { continue }
             result.states[id] = Self.decayedState(snapshot, now: now)
+            result.stateUpdatedAt[id] = snapshot.updatedAt
             if snapshot.chromeActive {
                 result.chromeActiveWorkstreamIDs.insert(id)
             }
@@ -193,6 +203,13 @@ final class AgentStateStore: ObservableObject, @unchecked Sendable {
         for (workstreamID, count) in result.activeSubagentCounts where count > 0 {
             if result.states[workstreamID] != .waiting {
                 result.states[workstreamID] = .working
+            }
+            if let newestSubagent = result.activeSubagentsByWorkstreamID[workstreamID]?.map(\.updatedAt).max() {
+                if let existing = result.stateUpdatedAt[workstreamID] {
+                    result.stateUpdatedAt[workstreamID] = max(existing, newestSubagent)
+                } else {
+                    result.stateUpdatedAt[workstreamID] = newestSubagent
+                }
             }
         }
         for workstreamID in result.activeSubagentsByWorkstreamID.keys {

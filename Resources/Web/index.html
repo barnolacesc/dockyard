@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <title>Dockyard</title>
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Dockyard">
@@ -11,109 +11,304 @@
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
   <link rel="apple-touch-icon" href="/icon.svg">
-  <link rel="stylesheet" href="/app.css?v=3">
+  <link rel="stylesheet" href="/app.css?v=4">
 </head>
 <body>
-  <div id="app">
-    <!-- Header -->
+  <div id="app" data-view="home">
+    <!-- Sticky Header -->
     <header class="app-header">
       <div class="header-left">
-        <button id="menu-btn" class="menu-btn" aria-label="Open sidebar">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <button id="menu-btn" class="icon-nav-btn" type="button" aria-label="Open workstreams drawer" aria-controls="sidebar-drawer" aria-expanded="false">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
             <line x1="3" y1="12" x2="21" y2="12"></line>
             <line x1="3" y1="6" x2="21" y2="6"></line>
             <line x1="3" y1="18" x2="21" y2="18"></line>
           </svg>
         </button>
-        <div class="current-workstream-title">
-          <div id="current-ws-name" class="title-main">Dockyard</div>
-          <div id="current-ws-branch" class="title-sub">Loading...</div>
+
+        <button id="back-inbox-btn" class="back-inbox-btn" type="button" hidden aria-label="Back to inbox">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="15 18 9 12 15 6"></polyline>
+          </svg>
+          <span>Inbox</span>
+          <span id="back-inbox-badge" class="inline-count-badge" hidden>0</span>
+        </button>
+
+        <div id="home-title-wrap" class="header-title-wrap">
+          <div class="title-row">
+            <h1 class="title-main">Dockyard</h1>
+            <span id="inbox-unread-badge" class="inline-count-badge" hidden>0</span>
+          </div>
+          <div id="home-subtitle" class="title-sub">Checking agents…</div>
+        </div>
+
+        <div id="task-title-wrap" class="header-title-wrap" hidden>
+          <div id="current-ws-name" class="title-main">Task</div>
+          <div id="current-ws-branch" class="title-sub">Loading…</div>
         </div>
       </div>
+
       <div class="header-right">
-        <div id="model-usage-strip" class="model-usage-strip" aria-label="Model usage limits"></div>
-        <div id="connection-pill" class="connection-pill">
-          <span class="dot"></span>
+        <button id="connection-pill" class="connection-pill" type="button" aria-label="Connection status">
+          <span class="dot" aria-hidden="true"></span>
           <span id="connection-text">Connecting</span>
-        </div>
+        </button>
       </div>
     </header>
 
-    <!-- Agent Attention Alert Banner (When agent is waiting) -->
-    <div id="agent-waiting-banner" class="agent-waiting-banner" style="display: none;">
-      <div id="waiting-text" class="agent-waiting-text">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-          <circle cx="12" cy="12" r="10"></circle>
-          <line x1="12" y1="8" x2="12" y2="12"></line>
-          <line x1="12" y1="16" x2="12.01" y2="16"></line>
-        </svg>
-        Agent waiting for input
+    <!-- Freshness / Disconnection Banner (only visible when degraded) -->
+    <div id="connection-banner" class="connection-banner" role="status" aria-live="polite" hidden>
+      <div class="connection-banner-body">
+        <span class="connection-banner-dot" aria-hidden="true"></span>
+        <span id="connection-banner-text">Reconnecting to your Mac…</span>
       </div>
-      <div class="waiting-actions">
-        <button id="btn-approve" class="btn-approve">Approve (y)</button>
-        <button id="btn-deny" class="btn-deny">Deny (n)</button>
-      </div>
+      <button id="btn-reconnect" class="banner-action-btn" type="button">Reconnect</button>
     </div>
 
-    <!-- Terminal Container -->
-    <main class="terminal-container">
-      <div id="terminal-mirror" class="terminal-mirror">Connecting to agent session...</div>
-      <button id="scroll-bottom-btn" class="scroll-bottom-btn">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-          <line x1="12" y1="5" x2="12" y2="19"></line>
-          <polyline points="19 12 12 19 5 12"></polyline>
-        </svg>
-        Scroll to bottom
-      </button>
+    <!-- HOME VIEW: Task-First Needs You Inbox -->
+    <main id="view-home" class="home-view" aria-label="Task inbox">
+      <div class="home-inner">
+        <div id="model-usage-strip" class="model-usage-strip" aria-label="Model usage limits" hidden></div>
+        <div id="home-controls" class="home-controls">
+          <div id="home-filters" class="filter-pills" role="tablist" aria-label="Filter tasks">
+            <button class="filter-pill active" type="button" role="tab" aria-selected="true" data-filter="all">
+              <span>All</span>
+              <span id="count-all" class="filter-count">0</span>
+            </button>
+            <button class="filter-pill attention" type="button" role="tab" aria-selected="false" data-filter="needs_you">
+              <span>Needs you</span>
+              <span id="count-needs-you" class="filter-count">0</span>
+            </button>
+            <button class="filter-pill" type="button" role="tab" aria-selected="false" data-filter="working">
+              <span>Working</span>
+              <span id="count-working" class="filter-count">0</span>
+            </button>
+          </div>
+          <button id="home-new-ws-btn" class="new-task-btn" type="button" aria-label="New workstream">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+              <line x1="12" y1="5" x2="12" y2="19"></line>
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+            <span>New</span>
+          </button>
+        </div>
+
+        <div id="inbox-sections" class="inbox-sections">
+          <!-- Rendered dynamically -->
+        </div>
+
+        <div id="home-empty-state" class="empty-state" hidden>
+          <div class="empty-state-icon" aria-hidden="true">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+              <polyline points="22 4 12 14.01 9 11.01"></polyline>
+            </svg>
+          </div>
+          <h2 id="empty-state-title" class="empty-state-title">All caught up</h2>
+          <p id="empty-state-body" class="empty-state-body">No workstreams need attention right now.</p>
+          <button id="empty-state-action" class="primary-cta-btn" type="button" hidden>Start a workstream</button>
+        </div>
+      </div>
     </main>
 
-    <!-- Floating Action Bar -->
-    <footer class="action-bar">
-      <div class="quick-keys-row">
-        <button class="key-btn danger" data-key="ctrl-c">Ctrl+C</button>
-        <button class="key-btn" data-key="enter">Enter ↵</button>
-        <button class="key-btn" data-key="tab">Tab ⇥</button>
-        <button class="key-btn" data-key="esc">Esc</button>
-        <button class="key-btn" data-key="clear">Clear</button>
-        <button id="btn-toggle-wrap" class="key-btn" data-key="wrap">Wrap ↩</button>
-        <button id="btn-font-size" class="key-btn" data-key="font-size">Aa</button>
-      </div>
-      <div class="input-row">
-        <input type="text" id="prompt-input" class="prompt-input" placeholder="Type prompt or command..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
-        <input type="file" id="image-input" accept="image/*" style="display: none;">
-        <button id="image-btn" class="image-btn" aria-label="Upload image" title="Upload image">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <rect width="18" height="18" x="3" y="3" rx="2" ry="2"></rect>
-            <circle cx="9" cy="9" r="2"></circle>
-            <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"></path>
-          </svg>
-        </button>
-        <button id="mic-btn" class="mic-btn" aria-label="Voice input">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
-            <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
-            <line x1="12" y1="19" x2="12" y2="22"></line>
-          </svg>
-        </button>
-        <button id="send-btn" class="send-btn" aria-label="Send">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="22" y1="2" x2="11" y2="13"></line>
-            <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+    <!-- TASK VIEW: Calm Overview + Terminal 1 tap deeper -->
+    <section id="view-task" class="task-view" hidden aria-label="Task workspace">
+      <!-- Mode Switcher -->
+      <div class="task-mode-bar">
+        <div class="segmented-control" role="tablist" aria-label="Task view mode">
+          <button id="tab-overview" class="segment-btn active" type="button" role="tab" aria-selected="true" aria-controls="panel-overview" data-tab="overview">
+            Overview
+          </button>
+          <button id="tab-terminal" class="segment-btn" type="button" role="tab" aria-selected="false" aria-controls="panel-terminal" data-tab="terminal">
+            Terminal
+          </button>
+        </div>
+        <button id="task-archive-btn" class="task-secondary-btn" type="button" aria-label="Archive workstream" title="Archive workstream">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="21 8 21 21 3 21 3 8"></polyline>
+            <rect x="1" y="3" width="22" height="5"></rect>
+            <line x1="10" y1="12" x2="14" y2="12"></line>
           </svg>
         </button>
       </div>
-    </footer>
 
-    <!-- Sidebar Drawer (Projects & Workstreams) -->
-    <div id="sidebar-overlay" class="sidebar-overlay"></div>
-    <aside id="sidebar-drawer" class="sidebar-drawer">
+      <!-- OVERVIEW PANEL -->
+      <div id="panel-overview" class="task-overview" role="tabpanel" aria-labelledby="tab-overview">
+        <div class="overview-inner">
+          <!-- Status & Next Action Hero Card -->
+          <article id="task-status-card" class="surface-card status-hero-card">
+            <div class="status-hero-top">
+              <div id="task-status-badge" class="status-pill idle">
+                <span class="dot" aria-hidden="true"></span>
+                <span id="task-status-label">Idle</span>
+              </div>
+              <span id="task-freshness" class="freshness-label">Updated just now</span>
+            </div>
+
+            <h2 id="task-hero-title" class="task-hero-title">Task</h2>
+            <p id="task-status-explanation" class="status-explanation">Checking current session state…</p>
+            <p id="task-goal-text" class="task-goal-text" hidden></p>
+
+            <div id="task-meta-chips" class="meta-chip-row">
+              <!-- Provider, branch, ports -->
+            </div>
+
+            <!-- Action Controls inside hero card -->
+            <div id="task-approval-bar" class="approval-bar" hidden>
+              <button id="btn-approve" class="btn-approve" type="button">Approve (y)</button>
+              <button id="btn-deny" class="btn-deny" type="button">Deny (n)</button>
+            </div>
+
+            <div id="task-secondary-actions" class="task-action-row" hidden>
+              <button id="btn-focus-reply" class="btn-soft-primary" type="button" hidden>Write a reply</button>
+              <button id="btn-interrupt-safe" class="btn-soft-danger" type="button" hidden>Stop agent</button>
+            </div>
+
+            <div id="task-offline-notice" class="offline-notice" hidden>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="10"></circle>
+                <line x1="12" y1="8" x2="12" y2="12"></line>
+                <line x1="12" y1="16" x2="12.01" y2="16"></line>
+              </svg>
+              <span id="task-offline-text">Persistent tmux session is not attached on your Mac. Open this workstream in Dockyard Mac to reconnect.</span>
+            </div>
+          </article>
+
+          <!-- Verified Helpers Card (only when provider exposes real subagent events) -->
+          <article id="task-helpers-card" class="surface-card" hidden>
+            <div class="card-section-header">
+              <h2 class="card-section-title">Active helpers</h2>
+              <span id="task-helpers-count" class="card-section-meta">0</span>
+            </div>
+            <ul id="task-helpers-list" class="helpers-list"></ul>
+          </article>
+
+          <!-- Latest Readable Activity Card -->
+          <article id="task-activity-card" class="surface-card">
+            <div class="card-section-header">
+              <h2 class="card-section-title">Latest output</h2>
+              <div class="card-header-actions">
+                <span id="task-activity-time" class="card-section-meta"></span>
+                <button id="btn-refresh-activity" class="mini-icon-btn" type="button" aria-label="Refresh latest output" title="Refresh">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="23 4 23 10 17 10"></polyline>
+                    <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+                  </svg>
+                </button>
+              </div>
+            </div>
+            <div id="task-activity-body" class="activity-excerpt">Loading latest activity…</div>
+            <div class="card-footer-row">
+              <button id="btn-open-terminal" class="text-link-btn" type="button">
+                <span>Open full terminal</span>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="9 18 15 12 9 6"></polyline>
+                </svg>
+              </button>
+            </div>
+          </article>
+
+          <!-- Mobile Reply Outbox Card -->
+          <article id="task-outbox-card" class="surface-card" hidden>
+            <div class="card-section-header">
+              <h2 class="card-section-title">Your recent replies</h2>
+              <span class="card-section-meta">This phone</span>
+            </div>
+            <ul id="task-outbox-list" class="outbox-list"></ul>
+          </article>
+        </div>
+      </div>
+
+      <!-- TERMINAL PANEL (1 tap deeper, preserved for advanced use) -->
+      <div id="panel-terminal" class="terminal-container" role="tabpanel" aria-labelledby="tab-terminal" hidden>
+        <div id="terminal-mirror" class="terminal-mirror" aria-label="Live terminal output">Connecting to agent session…</div>
+        <button id="scroll-bottom-btn" class="scroll-bottom-btn" type="button">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <polyline points="19 12 12 19 5 12"></polyline>
+          </svg>
+          <span>Scroll to bottom</span>
+        </button>
+        <div class="quick-keys-row" aria-label="Terminal quick keys">
+          <button class="key-btn danger" type="button" data-key="ctrl-c">Ctrl+C</button>
+          <button class="key-btn" type="button" data-key="enter">Enter ↵</button>
+          <button class="key-btn" type="button" data-key="tab">Tab ⇥</button>
+          <button class="key-btn" type="button" data-key="esc">Esc</button>
+          <button class="key-btn" type="button" data-key="clear">Clear</button>
+          <button id="btn-toggle-wrap" class="key-btn" type="button" data-key="wrap">Wrap ↩</button>
+          <button id="btn-font-size" class="key-btn" type="button" data-key="font-size">Aa</button>
+        </div>
+      </div>
+
+      <!-- Unified Bottom Reply Composer -->
+      <footer id="task-composer" class="action-bar">
+        <!-- Delivery feedback / retry banner -->
+        <div id="composer-status-banner" class="composer-status-banner" role="status" aria-live="polite" hidden>
+          <span id="composer-status-text" class="composer-status-text"></span>
+          <div class="composer-status-actions">
+            <button id="composer-retry-btn" class="composer-retry-btn" type="button" hidden>Retry</button>
+            <button id="composer-dismiss-btn" class="composer-dismiss-btn" type="button" aria-label="Dismiss status">✕</button>
+          </div>
+        </div>
+
+        <!-- Pending / uploaded image attachment preview -->
+        <div id="attachment-strip" class="attachment-strip" hidden>
+          <img id="attachment-thumb" class="attachment-thumb" alt="Attached image preview">
+          <div class="attachment-meta">
+            <div id="attachment-name" class="attachment-name">Photo</div>
+            <div id="attachment-state" class="attachment-state">Uploading…</div>
+          </div>
+          <button id="attachment-retry-btn" class="attachment-action-btn" type="button" hidden>Retry</button>
+          <button id="attachment-remove-btn" class="attachment-remove-btn" type="button" aria-label="Remove attachment">✕</button>
+        </div>
+
+        <div class="input-row">
+          <textarea id="prompt-input" class="prompt-input" rows="1" placeholder="Reply to the agent…" aria-label="Reply to the agent" autocomplete="off" autocorrect="on" autocapitalize="sentences"></textarea>
+          <input type="file" id="image-input" accept="image/*" hidden>
+          <button id="image-btn" class="composer-icon-btn" type="button" aria-label="Attach photo or screenshot" title="Attach photo">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect width="18" height="18" x="3" y="3" rx="2" ry="2"></rect>
+              <circle cx="9" cy="9" r="2"></circle>
+              <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"></path>
+            </svg>
+          </button>
+          <button id="mic-btn" class="composer-icon-btn" type="button" aria-label="Voice dictation" title="Voice dictation">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+              <line x1="12" y1="19" x2="12" y2="22"></line>
+            </svg>
+          </button>
+          <button id="send-btn" class="send-btn" type="button" aria-label="Send reply">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="22" y1="2" x2="11" y2="13"></line>
+              <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+            </svg>
+          </button>
+        </div>
+      </footer>
+    </section>
+
+    <!-- Slide-out Sidebar Drawer (Accessible, inert when closed) -->
+    <div id="sidebar-overlay" class="sidebar-overlay" aria-hidden="true"></div>
+    <aside id="sidebar-drawer" class="sidebar-drawer" aria-label="Workstreams" aria-hidden="true" inert>
       <div class="drawer-header">
         <div class="drawer-title">Workstreams</div>
-        <button id="drawer-close-btn" class="drawer-close-btn" aria-label="Close sidebar">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <button id="drawer-close-btn" class="drawer-close-btn" type="button" aria-label="Close workstreams drawer">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
             <line x1="18" y1="6" x2="6" y2="18"></line>
             <line x1="6" y1="6" x2="18" y2="18"></line>
           </svg>
+        </button>
+      </div>
+      <div class="drawer-top-nav">
+        <button id="drawer-inbox-btn" class="drawer-inbox-btn" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="22 12 16 12 14 15 10 15 8 12 2 12"></polyline>
+            <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"></path>
+          </svg>
+          <span>Task Inbox</span>
+          <span id="drawer-inbox-count" class="inline-count-badge" hidden>0</span>
         </button>
       </div>
       <div id="drawer-content" class="drawer-content">
@@ -122,13 +317,17 @@
     </aside>
 
     <!-- New Workstream Modal -->
-    <div id="new-ws-modal" class="modal-backdrop" style="display: none;">
+    <div id="new-ws-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="new-ws-modal-title" hidden>
       <div class="modal-card">
         <div class="modal-header">
-          <div class="modal-title">New Workstream</div>
+          <h2 id="new-ws-modal-title" class="modal-title">New Workstream</h2>
           <button id="modal-close-btn" class="modal-close-btn" aria-label="Close" type="button">✕</button>
         </div>
         <form id="new-ws-form" class="modal-body">
+          <div id="modal-project-select-wrap" class="form-group" hidden>
+            <label class="modal-label" for="ws-project-select">Project</label>
+            <select id="ws-project-select" class="modal-input"></select>
+          </div>
           <div class="modal-project-badge" id="modal-project-name">Project</div>
           <div class="form-group">
             <label class="modal-label" for="ws-name-input">Session Name</label>
@@ -138,11 +337,12 @@
             </div>
           </div>
           <div class="modal-defaults-info">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"></path>
             </svg>
             <span id="modal-defaults-text">Default agent • Default permissions</span>
           </div>
+          <div id="new-ws-error" class="modal-error" role="alert" hidden></div>
           <div class="modal-actions">
             <button type="button" id="modal-cancel-btn" class="modal-btn secondary">Cancel</button>
             <button type="submit" id="modal-submit-btn" class="modal-btn primary">Create</button>
@@ -150,8 +350,67 @@
         </form>
       </div>
     </div>
+
+    <!-- Archive Confirmation Modal -->
+    <div id="confirm-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title" hidden>
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="confirm-modal-title" class="modal-title">Archive workstream?</h2>
+          <button id="confirm-close-btn" class="modal-close-btn" aria-label="Close" type="button">✕</button>
+        </div>
+        <div class="modal-body">
+          <p id="confirm-modal-body" class="modal-copy">Files and git branch remain safely on disk.</p>
+          <div id="confirm-modal-error" class="modal-error" role="alert" hidden></div>
+          <div class="modal-actions">
+            <button type="button" id="confirm-cancel-btn" class="modal-btn secondary">Cancel</button>
+            <button type="button" id="confirm-ok-btn" class="modal-btn danger">Archive</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Pairing Token Modal (replaces native prompt()) -->
+    <div id="token-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="token-modal-title" hidden>
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="token-modal-title" class="modal-title">Pair with Dockyard Mac</h2>
+          <button id="token-close-btn" class="modal-close-btn" aria-label="Close" type="button">✕</button>
+        </div>
+        <form id="token-form" class="modal-body">
+          <p class="modal-copy">Paste the pairing token shown in Dockyard Mac → Mobile Companion, or scan the QR code again.</p>
+          <div class="form-group">
+            <label class="modal-label" for="token-input">Pairing Token</label>
+            <input type="text" id="token-input" class="modal-input" placeholder="dy_…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+          </div>
+          <div id="token-error" class="modal-error" role="alert" hidden></div>
+          <div class="modal-actions">
+            <button type="button" id="token-cancel-btn" class="modal-btn secondary">Cancel</button>
+            <button type="submit" class="modal-btn primary">Connect</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Connection Details Modal -->
+    <div id="connection-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="connection-modal-title" hidden>
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="connection-modal-title" class="modal-title">Connection Status</h2>
+          <button id="connection-close-btn" class="modal-close-btn" aria-label="Close" type="button">✕</button>
+        </div>
+        <div class="modal-body">
+          <dl id="connection-details-list" class="details-list"></dl>
+          <div class="modal-actions">
+            <button type="button" id="connection-token-btn" class="modal-btn secondary">Update Token</button>
+            <button type="button" id="connection-refresh-btn" class="modal-btn primary">Refresh Now</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="live-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
   </div>
 
-  <script src="/app.js?v=3"></script>
+  <script src="/app.js?v=4"></script>
 </body>
 </html>
