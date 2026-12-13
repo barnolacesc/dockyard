@@ -495,6 +495,8 @@
 "Agents waiting on you" = "Agents esperant-te";
 
 /* Usage meter (Current / Weekly bars) */
+"Usage Meter Icons" = "Icones al mesurador d’ús";
+"The sidebar shows which provider’s usage you’re viewing, even when the sidebar is collapsed. Use the arrows in the expanded sidebar to switch providers." = "La icona indica de quin proveïdor consultes l’ús, fins i tot amb la barra lateral replegada. Desplega la barra i fes servir les fletxes per canviar de proveïdor.";
 "Usage" = "Ús";
 "Current" = "Actual";
 "Weekly" = "Setmanal";

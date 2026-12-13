@@ -24,6 +24,11 @@ enum WhatsNewCatalog {
                 bodyKey: "Get desktop alerts whenever a workstream needs input, finishes a turn, or hits an error — with automatic floating banner fallback, Dock badge and bounce, and a dedicated Notifications settings section with a Test button."
             ),
             WhatsNewEntry(
+                symbol: "chart.bar.fill",
+                titleKey: "Usage Meter Icons",
+                bodyKey: "The sidebar shows which provider’s usage you’re viewing, even when the sidebar is collapsed. Use the arrows in the expanded sidebar to switch providers."
+            ),
+            WhatsNewEntry(
                 symbol: "gauge.with.needle.fill",
                 titleKey: "Mobile Model Usage Limits",
                 bodyKey: "View real-time remaining 5-hour and weekly quota percentages for contracted models in the Mobile Companion header."
