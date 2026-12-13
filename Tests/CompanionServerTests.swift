@@ -773,4 +773,477 @@ final class CompanionServerTests: XCTestCase {
         let claudeWindow = ClaudeUsageReport.Window(percentUsed: 15, resetText: "5h")
         XCTAssertEqual(max(0, min(100, 100 - claudeWindow.percentUsed)), 85)
     }
+
+    // MARK: - Task-First Companion Status, Excerpt & Idempotent Delivery Tests
+
+    func testTmuxSendKeysAndInterruptReturnFalseOnFailure() {
+        let sendResult = TmuxSession.sendKeys(
+            tmuxPath: "/usr/bin/false",
+            sessionName: "nonexistent-session",
+            text: "hello",
+            pressEnter: true,
+            socket: "dockyard-test"
+        )
+        XCTAssertFalse(sendResult)
+
+        let interruptResult = TmuxSession.sendInterrupt(
+            tmuxPath: "/usr/bin/false",
+            sessionName: "nonexistent-session",
+            socket: "dockyard-test"
+        )
+        XCTAssertFalse(interruptResult)
+    }
+
+    func testBuildStatusJSONIncludesTruthfulStateCapabilitiesAndMetadata() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("companion-status-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let claudeDir = tempDir.appendingPathComponent("ws-claude")
+        let stateDir = claudeDir.appendingPathComponent(".dockyard-state")
+        try FileManager.default.createDirectory(at: stateDir, withIntermediateDirectories: true)
+        try "Fix OAuth redirect race on Safari".write(
+            to: stateDir.appendingPathComponent("description"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let claudeWS = Workstream(name: "oauth-fix", worktreePath: claudeDir.path, codingCLI: "claude")
+        let codexWS = Workstream(name: "codex-task", worktreePath: tempDir.path, codingCLI: "codex")
+        let opencodeWS = Workstream(name: "opencode-task", worktreePath: tempDir.path, codingCLI: "opencode")
+        let offlineWS = Workstream(name: "offline-task", worktreePath: tempDir.path, codingCLI: "claude")
+
+        let project = Project(
+            name: "Dockyard",
+            directory: tempDir.path,
+            workstreams: [claudeWS, codexWS, opencodeWS, offlineWS],
+            color: .blue,
+            icon: "⚓️"
+        )
+
+        let now = Date(timeIntervalSince1970: 1_790_000_000)
+        let activeSessions: Set<String> = [
+            TmuxSession.sessionName(project: "Dockyard", workstream: "oauth-fix", role: "agent"),
+            TmuxSession.codexSessionName(workstreamID: codexWS.id),
+            TmuxSession.sessionName(project: "Dockyard", workstream: "opencode-task", role: "agent"),
+        ]
+
+        let data = CompanionServer.buildStatusJSON(
+            projects: [project],
+            agentStates: [
+                claudeWS.id: .waiting,
+                codexWS.id: .working,
+            ],
+            stateUpdatedAt: [
+                claudeWS.id: now.addingTimeInterval(-45),
+                codexWS.id: now.addingTimeInterval(-5),
+            ],
+            activeSubagentsByWorkstreamID: [
+                claudeWS.id: [
+                    AgentSubagentSnapshot(
+                        workstreamID: claudeWS.id,
+                        agentID: "sub-1",
+                        agentType: "Explore",
+                        updatedAt: now.addingTimeInterval(-10),
+                        pid: Int32(getpid())
+                    ),
+                ],
+                // Codex does not report subagent state; stray entries must not be exposed as verified helpers.
+                codexWS.id: [
+                    AgentSubagentSnapshot(
+                        workstreamID: codexWS.id,
+                        agentID: "sub-2",
+                        agentType: "Helper",
+                        updatedAt: now,
+                        pid: Int32(getpid())
+                    ),
+                ],
+            ],
+            chromeActives: [claudeWS.id],
+            activeTmuxSessions: activeSessions,
+            tmuxInstalled: true,
+            tmuxEnabled: true,
+            defaultAgentRaw: "claude",
+            defaultBypass: false,
+            modelUsage: [],
+            now: now
+        )
+
+        let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(json["type"] as? String, "snapshot")
+        XCTAssertNotNil(json["generatedAt"] as? String)
+
+        let host = try XCTUnwrap(json["host"] as? [String: Any])
+        XCTAssertEqual(host["tmuxInstalled"] as? Bool, true)
+        XCTAssertEqual(host["tmuxEnabled"] as? Bool, true)
+
+        let projectsJSON = try XCTUnwrap(json["projects"] as? [[String: Any]])
+        XCTAssertEqual(projectsJSON.count, 1)
+        XCTAssertEqual(projectsJSON[0]["icon"] as? String, "⚓️")
+        XCTAssertEqual(projectsJSON[0]["color"] as? String, "blue")
+
+        let workstreams = try XCTUnwrap(projectsJSON[0]["workstreams"] as? [[String: Any]])
+        let byID = Dictionary(uniqueKeysWithValues: workstreams.compactMap { dict -> (String, [String: Any])? in
+            guard let id = dict["id"] as? String else { return nil }
+            return (id, dict)
+        })
+
+        // 1. Claude waiting with verified subagent and task description
+        let claudeJSON = try XCTUnwrap(byID[claudeWS.id.uuidString.lowercased()])
+        XCTAssertEqual(claudeJSON["agentState"] as? String, "waiting")
+        XCTAssertEqual(claudeJSON["hasLiveAgent"] as? Bool, true)
+        XCTAssertEqual(claudeJSON["tmuxActive"] as? Bool, true)
+        XCTAssertEqual(claudeJSON["codingCLI"] as? String, "claude")
+        XCTAssertEqual(claudeJSON["taskDescription"] as? String, "Fix OAuth redirect race on Safari")
+        XCTAssertNotNil(claudeJSON["agentStateUpdatedAt"] as? String)
+        XCTAssertEqual(claudeJSON["activeSubagents"] as? Int, 1)
+        let claudeSubs = try XCTUnwrap(claudeJSON["subagents"] as? [[String: Any]])
+        XCTAssertEqual(claudeSubs.count, 1)
+        XCTAssertEqual(claudeSubs[0]["type"] as? String, "Explore")
+        let claudeCaps = try XCTUnwrap(claudeJSON["capabilities"] as? [String: Any])
+        XCTAssertEqual(claudeCaps["supportsLivePermissionControl"] as? Bool, true)
+        XCTAssertEqual(claudeCaps["reportsSubagentState"] as? Bool, true)
+
+        // 2. Codex working: subagents suppressed because provider capability is false
+        let codexJSON = try XCTUnwrap(byID[codexWS.id.uuidString.lowercased()])
+        XCTAssertEqual(codexJSON["agentState"] as? String, "working")
+        XCTAssertEqual(codexJSON["activeSubagents"] as? Int, 0)
+        let codexSubs = try XCTUnwrap(codexJSON["subagents"] as? [[String: Any]])
+        XCTAssertTrue(codexSubs.isEmpty)
+        let codexCaps = try XCTUnwrap(codexJSON["capabilities"] as? [String: Any])
+        XCTAssertEqual(codexCaps["reportsSubagentState"] as? Bool, false)
+
+        // 3. OpenCode active in tmux without hooks -> truthful "unknown"
+        let opencodeJSON = try XCTUnwrap(byID[opencodeWS.id.uuidString.lowercased()])
+        XCTAssertEqual(opencodeJSON["agentState"] as? String, "unknown")
+        XCTAssertEqual(opencodeJSON["hasLiveAgent"] as? Bool, false)
+        XCTAssertEqual(opencodeJSON["tmuxActive"] as? Bool, true)
+        let opencodeCaps = try XCTUnwrap(opencodeJSON["capabilities"] as? [String: Any])
+        XCTAssertEqual(opencodeCaps["reportsMainAgentState"] as? Bool, false)
+        XCTAssertEqual(opencodeCaps["supportsLivePermissionControl"] as? Bool, false)
+
+        // 4. Offline Claude workstream without tmux -> truthful "offline"
+        let offlineJSON = try XCTUnwrap(byID[offlineWS.id.uuidString.lowercased()])
+        XCTAssertEqual(offlineJSON["agentState"] as? String, "offline")
+        XCTAssertEqual(offlineJSON["hasLiveAgent"] as? Bool, false)
+        XCTAssertEqual(offlineJSON["tmuxActive"] as? Bool, false)
+    }
+
+    func testExtractActivityExcerptStripsANSIAndDetectsApprovalPrompt() {
+        let rawPane = """
+        \u{001B}[36m──────────────────────────────\u{001B}[0m
+        \u{001B}[1;32m✓\u{001B}[0m Ran swift test (18 passed)
+        \u{001B}[1;32m✓\u{001B}[0m Ran swift test (18 passed)
+        ⠋
+        ❯
+        \u{001B}[33mBash command: git push origin feat/companion\u{001B}[0m
+        Do you want to proceed? (y/n)
+        """
+
+        let excerpt = CompanionServer.extractActivityExcerpt(from: rawPane, maxLines: 10)
+        XCTAssertEqual(excerpt.lines, [
+            "✓ Ran swift test (18 passed)",
+            "Bash command: git push origin feat/companion",
+            "Do you want to proceed? (y/n)",
+        ])
+        XCTAssertEqual(excerpt.summaryLine, "Do you want to proceed? (y/n)")
+        XCTAssertTrue(excerpt.hasApprovalPrompt)
+
+        let normalPane = "Building target Dockyard...\nCompile complete in 2.4s"
+        let normalExcerpt = CompanionServer.extractActivityExcerpt(from: normalPane, maxLines: 1)
+        XCTAssertEqual(normalExcerpt.lines, ["Compile complete in 2.4s"])
+        XCTAssertEqual(normalExcerpt.summaryLine, "Compile complete in 2.4s")
+        XCTAssertFalse(normalExcerpt.hasApprovalPrompt)
+    }
+
+    func testPerformIdempotentDeliveryDeduplicatesAndHandlesFailures() {
+        let ledger = CompanionServer.DeliveryLedger()
+        let wsID = UUID()
+        var sendCount = 0
+        let fixedNow = Date(timeIntervalSince1970: 1_790_000_000)
+
+        // 1. First delivery sends once
+        let first = CompanionServer.performIdempotentDelivery(
+            workstreamID: wsID,
+            clientMessageID: "msg-retry-1",
+            ledger: ledger,
+            workstreamExists: { _ in true },
+            resolveSession: { _ in ("/opt/homebrew/bin/tmux", "session-1") },
+            send: { _, _ in
+                sendCount += 1
+                return true
+            },
+            now: { fixedNow }
+        )
+        XCTAssertTrue(first.delivered)
+        XCTAssertFalse(first.duplicate)
+        XCTAssertEqual(sendCount, 1)
+
+        // 2. Retrying the exact same clientMessageID returns duplicate without sending again
+        let retry = CompanionServer.performIdempotentDelivery(
+            workstreamID: wsID,
+            clientMessageID: "msg-retry-1",
+            ledger: ledger,
+            workstreamExists: { _ in true },
+            resolveSession: { _ in ("/opt/homebrew/bin/tmux", "session-1") },
+            send: { _, _ in
+                sendCount += 1
+                return true
+            },
+            now: { fixedNow.addingTimeInterval(5) }
+        )
+        XCTAssertTrue(retry.delivered)
+        XCTAssertTrue(retry.duplicate)
+        XCTAssertEqual(sendCount, 1, "Idempotent retry must not resend keystrokes to tmux")
+
+        // 3. Offline session fails honestly and does NOT pollute ledger
+        let offline = CompanionServer.performIdempotentDelivery(
+            workstreamID: wsID,
+            clientMessageID: "msg-offline-1",
+            ledger: ledger,
+            workstreamExists: { _ in true },
+            resolveSession: { _ in nil },
+            send: { _, _ in
+                sendCount += 1
+                return true
+            },
+            now: { fixedNow }
+        )
+        XCTAssertFalse(offline.delivered)
+        XCTAssertEqual(offline.reason, .sessionOffline)
+        XCTAssertEqual(CompanionServer.deliveryHTTPResponse(for: offline).statusCode, .conflict)
+
+        // 4. Retrying msg-offline-1 once back online delivers cleanly
+        let recovered = CompanionServer.performIdempotentDelivery(
+            workstreamID: wsID,
+            clientMessageID: "msg-offline-1",
+            ledger: ledger,
+            workstreamExists: { _ in true },
+            resolveSession: { _ in ("/opt/homebrew/bin/tmux", "session-1") },
+            send: { _, _ in
+                sendCount += 1
+                return true
+            },
+            now: { fixedNow.addingTimeInterval(10) }
+        )
+        XCTAssertTrue(recovered.delivered)
+        XCTAssertFalse(recovered.duplicate)
+        XCTAssertEqual(sendCount, 2)
+
+        // 5. Failed tmux send returns 502 deliveryFailed
+        let failed = CompanionServer.performIdempotentDelivery(
+            workstreamID: wsID,
+            clientMessageID: "msg-fail-1",
+            ledger: ledger,
+            workstreamExists: { _ in true },
+            resolveSession: { _ in ("/opt/homebrew/bin/tmux", "session-1") },
+            send: { _, _ in false },
+            now: { fixedNow }
+        )
+        XCTAssertFalse(failed.delivered)
+        XCTAssertEqual(failed.reason, .deliveryFailed)
+        XCTAssertEqual(CompanionServer.deliveryHTTPResponse(for: failed).statusCode, .badGateway)
+
+        // 6. Missing workstream returns 404
+        let missing = CompanionServer.performIdempotentDelivery(
+            workstreamID: UUID(),
+            clientMessageID: "msg-missing-1",
+            ledger: ledger,
+            workstreamExists: { _ in false },
+            resolveSession: { _ in nil },
+            send: { _, _ in true },
+            now: { fixedNow }
+        )
+        XCTAssertFalse(missing.delivered)
+        XCTAssertEqual(missing.reason, .workstreamNotFound)
+        XCTAssertEqual(CompanionServer.deliveryHTTPResponse(for: missing).statusCode, .notFound)
+    }
+
+    func testActivityAndOfflineInputEndpointsOverHTTP() async throws {
+        let ws = Workstream(name: "offline-http-test")
+        let project = Project(name: "TestProject", directory: "/tmp/fake-dir", workstreams: [ws])
+        ProjectStore.save([project])
+
+        try await withTestServer { baseURL, token in
+            // 1. Unauthorized activity request -> 401
+            let activityURL = baseURL.appendingPathComponent("api/workstreams/\(ws.id.uuidString.lowercased())/activity")
+            let (_, unauthRes) = try await URLSession.shared.data(for: URLRequest(url: activityURL))
+            XCTAssertEqual((unauthRes as? HTTPURLResponse)?.statusCode, 401)
+
+            // 2. Authorized activity request for offline workstream -> 200 with tmuxActive: false
+            var actReq = URLRequest(url: activityURL)
+            actReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            let (actData, actRes) = try await URLSession.shared.data(for: actReq)
+            XCTAssertEqual((actRes as? HTTPURLResponse)?.statusCode, 200)
+            let actJSON = try XCTUnwrap(try JSONSerialization.jsonObject(with: actData) as? [String: Any])
+            XCTAssertEqual(actJSON["tmuxActive"] as? Bool, false)
+            XCTAssertEqual(actJSON["reason"] as? String, "session_offline")
+            XCTAssertEqual((actJSON["lines"] as? [String])?.isEmpty, true)
+            XCTAssertNotNil(actJSON["milestones"] as? [[String: Any]])
+            XCTAssertNotNil(actJSON["outcome"] as? [String: Any])
+            XCTAssertNotNil(actJSON["providerDetail"] as? [String: Any])
+
+            // 3. POST /input on offline workstream -> 409 session_offline
+            let inputURL = baseURL.appendingPathComponent("api/workstreams/\(ws.id.uuidString.lowercased())/input")
+            var inputReq = URLRequest(url: inputURL)
+            inputReq.httpMethod = "POST"
+            inputReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            inputReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            inputReq.httpBody = try JSONSerialization.data(withJSONObject: [
+                "text": "continue please",
+                "pressEnter": true,
+                "clientMessageId": "test-msg-409",
+            ])
+            let (inputData, inputRes) = try await URLSession.shared.data(for: inputReq)
+            XCTAssertEqual((inputRes as? HTTPURLResponse)?.statusCode, 409)
+            let inputJSON = try XCTUnwrap(try JSONSerialization.jsonObject(with: inputData) as? [String: Any])
+            XCTAssertEqual(inputJSON["ok"] as? Bool, false)
+            XCTAssertEqual(inputJSON["delivered"] as? Bool, false)
+            XCTAssertEqual(inputJSON["reason"] as? String, "session_offline")
+
+            // 4. Empty input without Enter -> 400 empty_input
+            var emptyReq = URLRequest(url: inputURL)
+            emptyReq.httpMethod = "POST"
+            emptyReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            emptyReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            emptyReq.httpBody = try JSONSerialization.data(withJSONObject: [
+                "text": "",
+                "pressEnter": false,
+            ])
+            let (_, emptyRes) = try await URLSession.shared.data(for: emptyReq)
+            XCTAssertEqual((emptyRes as? HTTPURLResponse)?.statusCode, 400)
+        }
+    }
+
+    // MARK: - P0.3 Activity Timeline & Outcome Summary Tests
+
+    func testExtractActivityTimelineGroupsNoiseAndPreservesHighSignalEvents() {
+        let rawPane = """
+        ────────────────────────
+        Analyzing companion server architecture
+        Checking WorkstreamOutcomeSnapshot types
+        Verifying WebSocket broadcast paths
+        Edited Sources/Models/CompanionServer.swift
+        Updated Resources/Web/app.js
+        $ swift test --filter CompanionServerTests
+        Executed 24 tests, with 0 failures (0 unexpected)
+        error: missing localization key in ca.lproj
+        ✓ Fixed localization parity check
+        Do you want to proceed with git push? (y/n)
+        """
+
+        let timeline = CompanionServer.extractActivityTimeline(from: rawPane, maxEvents: 10)
+        XCTAssertGreaterThan(timeline.groupedNoiseCount, 0)
+        XCTAssertEqual(timeline.milestones.map(\.kind), [
+            .progress,
+            .edit,
+            .command,
+            .success,
+            .error,
+            .success,
+            .prompt,
+        ])
+        XCTAssertEqual(timeline.milestones[0].groupedCount, 3)
+        XCTAssertEqual(timeline.milestones[1].groupedCount, 2)
+        XCTAssertEqual(timeline.milestones[3].title, "Executed 24 tests, with 0 failures (0 unexpected)")
+        XCTAssertEqual(timeline.milestones[4].kind, .error)
+        XCTAssertEqual(timeline.milestones[6].kind, .prompt)
+    }
+
+    func testBuildProviderDetailTruthfullyReportsCapabilities() {
+        let sub = AgentSubagentSnapshot(
+            workstreamID: UUID(),
+            agentID: "sub-1",
+            agentType: "Codebase Researcher",
+            updatedAt: Date(),
+            pid: Int32(getpid())
+        )
+
+        let claudeDetail = CompanionServer.buildProviderDetailDict(cli: .claude, subagents: [sub])
+        XCTAssertEqual(claudeDetail["stateReporting"] as? String, "hooks")
+        XCTAssertEqual(claudeDetail["subagentReporting"] as? String, "verified")
+        XCTAssertEqual((claudeDetail["subagents"] as? [[String: Any]])?.count, 1)
+
+        let codexDetail = CompanionServer.buildProviderDetailDict(cli: .codex, subagents: [sub])
+        XCTAssertEqual(codexDetail["stateReporting"] as? String, "hooks")
+        XCTAssertEqual(codexDetail["subagentReporting"] as? String, "unavailable")
+        XCTAssertEqual((codexDetail["subagents"] as? [[String: Any]])?.count, 0)
+
+        let opencodeDetail = CompanionServer.buildProviderDetailDict(cli: .opencode, subagents: [sub])
+        XCTAssertEqual(opencodeDetail["stateReporting"] as? String, "unavailable")
+        XCTAssertEqual(opencodeDetail["subagentReporting"] as? String, "unavailable")
+        XCTAssertEqual((opencodeDetail["subagents"] as? [[String: Any]])?.count, 0)
+    }
+
+    func testBuildOutcomeDictCapsChangedFilesAndSummarizesPRChecks() throws {
+        let now = Date(timeIntervalSince1970: 1_790_000_000)
+        let pr = GitHubPR(
+            number: 297,
+            title: "feat(companion): task-first inbox",
+            state: "OPEN",
+            branch: "dy/whole",
+            url: "https://github.com/barnolacesc/dockyard/pull/297",
+            checks: [
+                GitHubCheck(name: "build-and-test", state: .passed, link: ""),
+                GitHubCheck(name: "CodeQL", state: .passed, link: ""),
+            ],
+            isDraft: false,
+            reviewDecision: "REVIEW_REQUIRED",
+            mergeStateStatus: "CLEAN",
+            mergeable: "MERGEABLE",
+            fetchedAt: now.addingTimeInterval(-20)
+        )
+
+        let files = (1 ... 15).map { idx in
+            UncommittedFileChange(path: "Sources/File\(idx).swift", status: idx == 15 ? .untracked : .modified)
+        }
+        let snapshot = CompanionServer.WorkstreamOutcomeSnapshot(
+            branch: "dy/whole",
+            baseBranch: "main",
+            commitsAhead: 2,
+            uncommittedCount: files.count,
+            hasUnpushedCommits: true,
+            recentCommits: [
+                GitOperations.RecentCommit(shortHash: "4beea27", subject: "feat(companion): add task-first inbox", authoredAt: now),
+            ],
+            changedFiles: files,
+            githubBranchURL: "https://github.com/barnolacesc/dockyard/tree/dy/whole",
+            pr: pr,
+            requiredChecks: nil,
+            listeningPorts: [7890]
+        )
+
+        let dict = CompanionServer.buildOutcomeDict(from: snapshot, now: now)
+        XCTAssertEqual(dict["commitsAhead"] as? Int, 2)
+        XCTAssertEqual(dict["uncommittedCount"] as? Int, 15)
+        XCTAssertEqual(dict["changedFilesTruncated"] as? Bool, true)
+        XCTAssertEqual((dict["changedFiles"] as? [[String: Any]])?.count, 12)
+        XCTAssertEqual((dict["recentCommits"] as? [[String: Any]])?.count, 1)
+        XCTAssertEqual(dict["githubBranchUrl"] as? String, "https://github.com/barnolacesc/dockyard/tree/dy/whole")
+
+        let prDict = try XCTUnwrap(dict["pr"] as? [String: Any])
+        XCTAssertEqual(prDict["number"] as? Int, 297)
+        XCTAssertEqual(prDict["checksSummary"] as? String, "passed")
+        XCTAssertEqual(prDict["checksPassed"] as? Int, 2)
+        XCTAssertEqual(prDict["checksTotal"] as? Int, 2)
+        XCTAssertEqual(prDict["checksStale"] as? Bool, false)
+    }
+
+    func testRecentBranchCommitsReturnsCommitsAheadAndRejectsFlagInjection() throws {
+        let (repoDir, _) = try createTestRepo()
+        git(["checkout", "-b", "feat/outcome-test"], in: repoDir)
+        git(["-c", "user.email=test@dockyard.app", "-c", "user.name=DockyardTest",
+             "commit", "--allow-empty", "-m", "first feature commit"], in: repoDir)
+        git(["-c", "user.email=test@dockyard.app", "-c", "user.name=DockyardTest",
+             "commit", "--allow-empty", "-m", "second feature commit"], in: repoDir)
+
+        let commits = GitOperations.recentBranchCommits(at: repoDir.path, baseBranch: "main", limit: 5)
+        XCTAssertEqual(commits.count, 2)
+        XCTAssertEqual(commits[0].subject, "second feature commit")
+        XCTAssertEqual(commits[1].subject, "first feature commit")
+        XCTAssertFalse(commits[0].shortHash.isEmpty)
+
+        // Flag-like base branch rejected safely
+        XCTAssertTrue(GitOperations.recentBranchCommits(at: repoDir.path, baseBranch: "--all", limit: 5).isEmpty)
+    }
 }

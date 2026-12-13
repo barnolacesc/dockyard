@@ -1,304 +1,17 @@
-// Dockyard Mobile Companion — Client Application
+// Dockyard Mobile Companion — Task-First Client Application
+// Implements P0.1 (Task-first Needs You inbox) and P0.2 (Reliable idempotent reply loop).
 
-(function() {
-  const serverToken = window.DOCKYARD_AUTH_TOKEN || '';
-  const urlParams = new URLSearchParams(window.location.search);
-  const rawToken = urlParams.get('token') || serverToken || localStorage.getItem('dockyard_token') || '';
-  let authToken = /^[a-zA-Z0-9_]{1,64}$/.test(rawToken) ? rawToken : '';
+(function(globalScope) {
+  'use strict';
 
-  if (authToken) {
-    localStorage.setItem('dockyard_token', authToken);
-  }
+  // =========================================================================
+  // Pure Core Logic (also exported for Node automated tests)
+  // =========================================================================
 
-  // App State
-  let state = {
-    connected: false,
-    projects: [],
-    selectedWorkstreamId: null,
-    terminalLines: '',
-    autoScroll: true,
-    wrapMode: localStorage.getItem('dockyard_term_wrap') !== 'false',
-    fontSize: parseFloat(localStorage.getItem('dockyard_term_fontsize')) || 11.5,
-    isListeningVoice: false,
-    speechRecognition: null,
-    host: null,
-    activeNewWsProjectId: null,
-    modelUsage: []
-  };
-
-  // Random Name Generator for New Workstreams (Operation-Adjective-Component)
-  const NAME_OPERATIONS = [
-    'build', 'check', 'clean', 'clone', 'fetch', 'fixup', 'flush', 'merge',
-    'parse', 'patch', 'probe', 'prune', 'pull', 'push', 'route', 'scan',
-    'spawn', 'sync', 'trace', 'watch', 'debug', 'drain', 'boot', 'bind', 'fork'
-  ];
-  const NAME_ADJECTIVES = [
-    'slow', 'fast', 'busy', 'idle', 'noisy', 'stale', 'fresh', 'clean',
-    'valid', 'quick', 'sharp', 'solid', 'hot', 'warm', 'cold', 'light',
-    'heavy', 'clear', 'dense', 'short', 'deep', 'smart', 'prime', 'eager', 'async'
-  ];
-  const NAME_COMPONENTS = [
-    'core', 'gpu', 'cpu', 'ram', 'bus', 'pipe', 'proc', 'task', 'lock',
-    'tcp', 'udp', 'http', 'tls', 'arp', 'byte', 'heap', 'stack', 'cache',
-    'node', 'edge', 'tree', 'table', 'index', 'log', 'queue', 'chan', 'frame'
-  ];
-
-  function generateRandomWorkstreamName() {
-    const op = NAME_OPERATIONS[Math.floor(Math.random() * NAME_OPERATIONS.length)];
-    const adj = NAME_ADJECTIVES[Math.floor(Math.random() * NAME_ADJECTIVES.length)];
-    const comp = NAME_COMPONENTS[Math.floor(Math.random() * NAME_COMPONENTS.length)];
-    return `${op}-${adj}-${comp}`;
-  }
-
-  // DOM Elements
-  const els = {
-    connectionPill: document.getElementById('connection-pill'),
-    connectionText: document.getElementById('connection-text'),
-    modelUsageStrip: document.getElementById('model-usage-strip'),
-    currentWsName: document.getElementById('current-ws-name'),
-    currentWsBranch: document.getElementById('current-ws-branch'),
-    terminalMirror: document.getElementById('terminal-mirror'),
-    scrollBottomBtn: document.getElementById('scroll-bottom-btn'),
-    agentWaitingBanner: document.getElementById('agent-waiting-banner'),
-    waitingText: document.getElementById('waiting-text'),
-    btnApprove: document.getElementById('btn-approve'),
-    btnDeny: document.getElementById('btn-deny'),
-    promptInput: document.getElementById('prompt-input'),
-    imageInput: document.getElementById('image-input'),
-    imageBtn: document.getElementById('image-btn'),
-    micBtn: document.getElementById('mic-btn'),
-    sendBtn: document.getElementById('send-btn'),
-    sidebarOverlay: document.getElementById('sidebar-overlay'),
-    sidebarDrawer: document.getElementById('sidebar-drawer'),
-    drawerContent: document.getElementById('drawer-content'),
-    menuBtn: document.getElementById('menu-btn'),
-    drawerCloseBtn: document.getElementById('drawer-close-btn'),
-    btnToggleWrap: document.getElementById('btn-toggle-wrap'),
-    btnFontSize: document.getElementById('btn-font-size'),
-    newWsModal: document.getElementById('new-ws-modal'),
-    modalProjectName: document.getElementById('modal-project-name'),
-    newWsForm: document.getElementById('new-ws-form'),
-    wsNameInput: document.getElementById('ws-name-input'),
-    wsDiceBtn: document.getElementById('ws-dice-btn'),
-    modalDefaultsText: document.getElementById('modal-defaults-text'),
-    modalCancelBtn: document.getElementById('modal-cancel-btn'),
-    modalSubmitBtn: document.getElementById('modal-submit-btn'),
-    modalCloseBtn: document.getElementById('modal-close-btn')
-  };
-
-  // Initialize Speech Recognition if supported
-  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (SpeechRecognition) {
-    const recognition = new SpeechRecognition();
-    recognition.continuous = false;
-    recognition.interimResults = true;
-    recognition.lang = navigator.language || 'en-US';
-
-    recognition.onresult = (event) => {
-      let interimTranscript = '';
-      for (let i = event.resultIndex; i < event.results.length; ++i) {
-        if (event.results[i].isFinal) {
-          els.promptInput.value += event.results[i][0].transcript;
-        } else {
-          interimTranscript += event.results[i][0].transcript;
-        }
-      }
-    };
-
-    recognition.onend = () => {
-      state.isListeningVoice = false;
-      els.micBtn.classList.remove('listening');
-    };
-
-    recognition.onerror = () => {
-      state.isListeningVoice = false;
-      els.micBtn.classList.remove('listening');
-    };
-
-    state.speechRecognition = recognition;
-  } else {
-    els.micBtn.style.display = 'none';
-  }
-
-  // UI Event Handlers
-  els.menuBtn.addEventListener('click', openSidebar);
-  els.drawerCloseBtn.addEventListener('click', closeSidebar);
-  els.sidebarOverlay.addEventListener('click', closeSidebar);
-
-  // New Workstream Modal Event Handlers
-  if (els.newWsModal) {
-    els.newWsModal.addEventListener('click', (e) => {
-      if (e.target === els.newWsModal) {
-        closeNewWorkstreamModal();
-      }
-    });
-  }
-  if (els.modalCloseBtn) {
-    els.modalCloseBtn.addEventListener('click', closeNewWorkstreamModal);
-  }
-  if (els.modalCancelBtn) {
-    els.modalCancelBtn.addEventListener('click', closeNewWorkstreamModal);
-  }
-  if (els.newWsForm) {
-    els.newWsForm.addEventListener('submit', handleNewWorkstreamSubmit);
-  }
-  if (els.wsDiceBtn) {
-    els.wsDiceBtn.addEventListener('click', () => {
-      if (els.wsNameInput) {
-        const next = generateRandomWorkstreamName();
-        els.wsNameInput.value = next;
-        els.wsNameInput.focus();
-        els.wsNameInput.select();
-      }
-    });
-  }
-  if (els.wsNameInput) {
-    els.wsNameInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        closeNewWorkstreamModal();
-      }
-    });
-  }
-
-  els.btnApprove.addEventListener('click', () => sendAction('approve'));
-  els.btnDeny.addEventListener('click', () => sendAction('deny'));
-
-  els.sendBtn.addEventListener('click', sendPrompt);
-  els.promptInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      sendPrompt();
-    }
-  });
-
-  els.micBtn.addEventListener('click', toggleVoiceDictation);
-
-  if (els.imageBtn && els.imageInput) {
-    els.imageBtn.addEventListener('click', () => {
-      els.imageInput.click();
-    });
-
-    els.imageInput.addEventListener('change', () => {
-      const file = els.imageInput.files && els.imageInput.files[0];
-      if (file) {
-        uploadImageFile(file);
-      }
-    });
-  }
-
-  els.promptInput.addEventListener('paste', handlePaste);
-  document.addEventListener('paste', handlePaste);
-
-  document.querySelectorAll('.key-btn').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      const key = e.target.dataset.key;
-      if (key === 'ctrl-c') {
-        sendAction('interrupt');
-      } else if (key === 'enter') {
-        sendRawKey('\n');
-      } else if (key === 'tab') {
-        sendRawKey('\t');
-      } else if (key === 'esc') {
-        sendRawKey('\x1b');
-      } else if (key === 'clear') {
-        els.terminalMirror.replaceChildren();
-      } else if (key === 'wrap') {
-        toggleWrapMode();
-      } else if (key === 'font-size') {
-        cycleFontSize();
-      }
-    });
-  });
-
-  function updateTerminalViewMode() {
-    if (state.wrapMode) {
-      els.terminalMirror.classList.add('wrap-mode');
-      els.terminalMirror.classList.remove('raw-mode');
-      if (els.btnToggleWrap) {
-        els.btnToggleWrap.textContent = 'Wrap ↩';
-        els.btnToggleWrap.classList.add('active');
-      }
-    } else {
-      els.terminalMirror.classList.remove('wrap-mode');
-      els.terminalMirror.classList.add('raw-mode');
-      if (els.btnToggleWrap) {
-        els.btnToggleWrap.textContent = 'Scroll ⇄';
-        els.btnToggleWrap.classList.remove('active');
-      }
-    }
-    els.terminalMirror.style.fontSize = `${state.fontSize}px`;
-    if (els.btnFontSize) {
-      els.btnFontSize.textContent = `Aa ${state.fontSize}px`;
-    }
-  }
-
-  function toggleWrapMode() {
-    state.wrapMode = !state.wrapMode;
-    localStorage.setItem('dockyard_term_wrap', state.wrapMode ? 'true' : 'false');
-    updateTerminalViewMode();
-  }
-
-  function cycleFontSize() {
-    const sizes = [10.5, 11.5, 13];
-    let currentIndex = sizes.indexOf(state.fontSize);
-    if (currentIndex === -1) currentIndex = 1;
-    const nextIndex = (currentIndex + 1) % sizes.length;
-    state.fontSize = sizes[nextIndex];
-    localStorage.setItem('dockyard_term_fontsize', state.fontSize.toString());
-    updateTerminalViewMode();
-  }
-
-  els.terminalMirror.addEventListener('scroll', () => {
-    const threshold = 40;
-    const isAtBottom = els.terminalMirror.scrollHeight - els.terminalMirror.scrollTop - els.terminalMirror.clientHeight <= threshold;
-    state.autoScroll = isAtBottom;
-    if (isAtBottom) {
-      els.scrollBottomBtn.classList.remove('visible');
-    } else {
-      els.scrollBottomBtn.classList.add('visible');
-    }
-  });
-
-  els.scrollBottomBtn.addEventListener('click', () => {
-    scrollToBottom();
-    state.autoScroll = true;
-    els.scrollBottomBtn.classList.remove('visible');
-  });
-
-  function openSidebar() {
-    els.sidebarDrawer.classList.add('open');
-    els.sidebarOverlay.classList.add('open');
-  }
-
-  function closeSidebar() {
-    els.sidebarDrawer.classList.remove('open');
-    els.sidebarOverlay.classList.remove('open');
-  }
-
-  function scrollToBottom() {
-    els.terminalMirror.scrollTop = els.terminalMirror.scrollHeight;
-  }
-
-  function toggleVoiceDictation() {
-    if (!state.speechRecognition) return;
-    if (state.isListeningVoice) {
-      state.speechRecognition.stop();
-      state.isListeningVoice = false;
-      els.micBtn.classList.remove('listening');
-    } else {
-      try {
-        state.speechRecognition.start();
-        state.isListeningVoice = true;
-        els.micBtn.classList.add('listening');
-      } catch (err) {
-        console.error('Speech recognition error:', err);
-      }
-    }
-  }
-
-  // Strict Validation Helpers
   const UUID_REGEX = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+  const TOKEN_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
   const ALLOWED_ACTIONS = ['approve', 'deny', 'interrupt'];
+  const BUCKET_ORDER = ['needs_you', 'working', 'ready', 'offline'];
 
   function validateWorkstreamId(id) {
     if (typeof id !== 'string' || !UUID_REGEX.test(id)) {
@@ -321,760 +34,283 @@
     return action;
   }
 
-  // Network Calls with strict endpoint validation
-  async function apiFetch(endpoint, options = {}) {
-    if (typeof endpoint !== 'string' || !endpoint.startsWith('/api/')) {
-      throw new Error('Invalid API endpoint');
-    }
+  function isValidToken(token) {
+    return typeof token === 'string' && TOKEN_REGEX.test(token.trim());
+  }
 
-    const url = new URL(endpoint, window.location.origin);
-    if (url.origin !== window.location.origin) {
-      throw new Error('Untrusted origin');
+  function generateClientMessageId() {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
     }
+    const rand = Math.random().toString(16).slice(2, 10);
+    return `msg-${Date.now().toString(16)}-${rand}`;
+  }
 
-    options.headers = options.headers || {};
-    if (authToken) {
-      options.headers['Authorization'] = `Bearer ${authToken}`;
-    }
-    options.credentials = 'same-origin';
+  function classifyWorkstream(ws) {
+    if (!ws || typeof ws !== 'object') return 'offline';
+    const state = ws.agentState || 'offline';
+    if (state === 'waiting') return 'needs_you';
+    if (state === 'working') return 'working';
+    if (state === 'offline') return 'offline';
+    if (ws.tmuxActive === false && ws.hasLiveAgent === false) return 'offline';
+    return 'ready';
+  }
 
-    const res = await fetch(url, options);
-    if (res.status === 401) {
-      setConnectionStatus(false, 'Unauthorized');
-      const newToken = prompt('Enter your Dockyard Mobile token:');
-      if (newToken && /^[a-zA-Z0-9_]{1,64}$/.test(newToken.trim())) {
-        authToken = newToken.trim();
-        localStorage.setItem('dockyard_token', authToken);
-        location.reload();
+  function workstreamDisplayTitle(ws) {
+    if (!ws) return 'Unnamed task';
+    const desc = typeof ws.taskDescription === 'string' ? ws.taskDescription.trim() : '';
+    if (desc) {
+      const firstLine = desc.split(/\r?\n/).map(l => l.trim()).find(Boolean) || '';
+      if (firstLine) {
+        return firstLine.length > 92 ? firstLine.slice(0, 91).trimEnd() + '…' : firstLine;
       }
-      throw new Error('Unauthorized');
     }
-    return res;
+    return ws.name || 'Unnamed task';
   }
 
-  function scheduleFastTerminalUpdates() {
-    fetchCurrentTerminal();
-    setTimeout(fetchCurrentTerminal, 120);
-    setTimeout(fetchCurrentTerminal, 350);
-    setTimeout(fetchCurrentTerminal, 700);
-    setTimeout(fetchCurrentTerminal, 1200);
-  }
-
-  async function sendAction(action) {
-    if (!state.selectedWorkstreamId) return;
-    try {
-      const wsId = validateWorkstreamId(state.selectedWorkstreamId);
-      const safeAction = validateAction(action);
-      await apiFetch(`/api/workstreams/${wsId}/${safeAction}`, {
-        method: 'POST'
-      });
-      scheduleFastTerminalUpdates();
-    } catch (err) {
-      console.error(`Failed to send ${action}:`, err);
+  function attentionSignature(ws) {
+    if (!ws || ws.agentState !== 'waiting') return null;
+    if (ws.agentStateUpdatedAt) {
+      return `waiting:${ws.agentStateUpdatedAt}`;
     }
+    return 'waiting:live';
   }
 
-  async function sendRawKey(key) {
-    if (!state.selectedWorkstreamId) return;
-    try {
-      const wsId = validateWorkstreamId(state.selectedWorkstreamId);
-      await apiFetch(`/api/workstreams/${wsId}/input`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: key, pressEnter: false })
-      });
-      scheduleFastTerminalUpdates();
-    } catch (err) {
-      console.error('Failed to send key:', err);
-    }
+  function isWorkstreamUnread(ws, seenMap) {
+    const sig = attentionSignature(ws);
+    if (!sig) return false;
+    return !seenMap || seenMap[ws.id] !== sig;
   }
 
-  async function sendPrompt() {
-    const text = els.promptInput.value.trim();
-    if (!text || !state.selectedWorkstreamId) return;
-    els.promptInput.value = '';
-    try {
-      const wsId = validateWorkstreamId(state.selectedWorkstreamId);
-      await apiFetch(`/api/workstreams/${wsId}/input`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: text, pressEnter: true })
-      });
-      scheduleFastTerminalUpdates();
-    } catch (err) {
-      console.error('Failed to send prompt:', err);
-    }
-  }
-
-  function handlePaste(e) {
-    if (e.defaultPrevented) return;
-    const items = (e.clipboardData || e.originalEvent?.clipboardData)?.items;
-    if (!items) return;
-
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
-      if (item.type && item.type.startsWith('image/')) {
-        const file = item.getAsFile();
-        if (file) {
-          e.preventDefault();
-          uploadImageFile(file);
-          return;
+  function markAttentionSeen(ws, seenMap) {
+    const next = Object.create(null);
+    if (seenMap && typeof seenMap === 'object') {
+      for (const [key, val] of Object.entries(seenMap)) {
+        if (key !== '__proto__' && key !== 'constructor' && key !== 'prototype') {
+          next[key] = val;
         }
       }
     }
+    const sig = attentionSignature(ws);
+    if (ws && typeof ws.id === 'string' && ws.id && ws.id !== '__proto__' && ws.id !== 'constructor' && ws.id !== 'prototype' && sig) {
+      next[ws.id] = sig;
+    }
+    return next;
   }
 
-  async function downscaleImageIfNeeded(file) {
-    if (!file || !file.type || !file.type.startsWith('image/')) {
-      return { blob: file, type: file?.type || 'image/png' };
-    }
-
-    return new Promise((resolve) => {
-      const img = new Image();
-      const objectUrl = URL.createObjectURL(file);
-
-      img.onload = () => {
-        URL.revokeObjectURL(objectUrl);
-        const MAX_DIM = 2048;
-        let { width, height } = img;
-
-        if (width <= MAX_DIM && height <= MAX_DIM) {
-          resolve({ blob: file, type: file.type || 'image/png' });
-          return;
-        }
-
-        if (width > height) {
-          height = Math.round((height * MAX_DIM) / width);
-          width = MAX_DIM;
-        } else {
-          width = Math.round((width * MAX_DIM) / height);
-          height = MAX_DIM;
-        }
-
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve({ blob: file, type: file.type || 'image/png' });
-          return;
-        }
-        ctx.drawImage(img, 0, 0, width, height);
-
-        const mime = (file.type === 'image/jpeg' || file.type === 'image/webp') ? file.type : 'image/png';
-        canvas.toBlob((blob) => {
-          if (blob) {
-            resolve({ blob, type: mime });
-          } else {
-            resolve({ blob: file, type: file.type || 'image/png' });
-          }
-        }, mime, 0.85);
-      };
-
-      img.onerror = () => {
-        URL.revokeObjectURL(objectUrl);
-        resolve({ blob: file, type: file.type || 'image/png' });
-      };
-
-      img.src = objectUrl;
-    });
+  function parseTimestampMs(iso) {
+    if (!iso) return 0;
+    const ms = Date.parse(iso);
+    return Number.isFinite(ms) ? ms : 0;
   }
 
-  function setUploadingImage(uploading) {
-    if (!els.imageBtn) return;
-    if (uploading) {
-      els.imageBtn.classList.add('uploading');
-      els.imageBtn.setAttribute('aria-label', 'Uploading...');
-      els.imageBtn.setAttribute('title', 'Uploading...');
-      els.imageBtn.disabled = true;
-    } else {
-      els.imageBtn.classList.remove('uploading');
-      els.imageBtn.setAttribute('aria-label', 'Upload image');
-      els.imageBtn.setAttribute('title', 'Upload image');
-      els.imageBtn.disabled = false;
-    }
-  }
-
-  function insertPathIntoPrompt(filePath) {
-    const input = els.promptInput;
-    if (!input) return;
-
-    const val = input.value;
-    const start = input.selectionStart;
-    const end = input.selectionEnd;
-
-    let prefix = '';
-    let suffix = ' ';
-
-    if (typeof start === 'number' && typeof end === 'number') {
-      const before = val.substring(0, start);
-      const after = val.substring(end);
-      if (before.length > 0 && !before.endsWith(' ')) {
-        prefix = ' ';
-      }
-      if (after.length > 0 && after.startsWith(' ')) {
-        suffix = '';
-      }
-      const inserted = prefix + filePath + suffix;
-      input.value = before + inserted + after;
-      const newCursorPos = before.length + inserted.length;
-      input.setSelectionRange(newCursorPos, newCursorPos);
-    } else {
-      if (val.length > 0 && !val.endsWith(' ')) {
-        prefix = ' ';
-      }
-      input.value = val + prefix + filePath + suffix;
-    }
-
-    input.focus();
-  }
-
-  async function uploadImageFile(file) {
-    if (!state.selectedWorkstreamId) {
-      alert('Please select a workstream first.');
-      return;
-    }
-    if (!file || !file.type || !file.type.startsWith('image/')) {
-      return;
-    }
-
-    setUploadingImage(true);
-    try {
-      const wsId = validateWorkstreamId(state.selectedWorkstreamId);
-      const { blob, type } = await downscaleImageIfNeeded(file);
-
-      const res = await apiFetch(`/api/workstreams/${wsId}/image`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': type
-        },
-        body: blob
-      });
-
-      if (!res.ok) {
-        throw new Error(`Upload failed with status: ${res.status}`);
-      }
-
-      const json = await res.json();
-      if (json.ok && json.path) {
-        insertPathIntoPrompt(json.path);
-      } else {
-        throw new Error(json.error || 'Failed to upload image');
-      }
-    } catch (err) {
-      console.error('Failed to upload image:', err);
-      alert('Failed to upload image');
-    } finally {
-      setUploadingImage(false);
-      if (els.imageInput) {
-        els.imageInput.value = '';
-      }
-    }
-  }
-
-  async function fetchInitialStatus() {
-    try {
-      const res = await apiFetch('/api/status');
-      const data = await res.json();
-      state.projects = data.projects || [];
-      state.host = data.host || null;
-      if (data.modelUsage) {
-        state.modelUsage = data.modelUsage;
-        renderModelUsage();
-      }
-      renderSidebar();
-
-      // Pick first workstream if none selected
-      if (!state.selectedWorkstreamId) {
-        for (const proj of state.projects) {
-          if (proj.workstreams && proj.workstreams.length > 0) {
-            selectWorkstream(proj.workstreams[0].id);
-            break;
-          }
-        }
-      } else {
-        updateCurrentWorkstreamHeader();
-      }
-      setConnectionStatus(true, data.host?.name || 'Connected');
-    } catch (err) {
-      console.error('Failed to fetch status:', err);
-      setConnectionStatus(false, 'Disconnected');
-    }
-  }
-
-  let isFetchingTerminal = false;
-  async function fetchCurrentTerminal() {
-    if (!state.selectedWorkstreamId || isFetchingTerminal) return;
-    if (document.visibilityState !== 'visible') return;
-    isFetchingTerminal = true;
-    try {
-      const wsId = validateWorkstreamId(state.selectedWorkstreamId);
-      const res = await apiFetch(`/api/workstreams/${wsId}/terminal?lines=150`);
-      if (res.ok) {
-        const text = await res.text();
-        renderTerminal(text);
-      }
-    } catch (err) {
-      console.error('Failed to fetch terminal:', err);
-    } finally {
-      isFetchingTerminal = false;
-    }
-  }
-
-  let isFetchingStatus = false;
-  async function fetchStatusSilently() {
-    if (isFetchingStatus) return;
-    if (document.visibilityState !== 'visible') return;
-    isFetchingStatus = true;
-    try {
-      const res = await apiFetch('/api/status');
-      if (res.ok) {
-        const data = await res.json();
-        state.projects = data.projects || [];
-        renderSidebar();
-        updateCurrentWorkstreamHeader();
-      }
-    } catch (err) {
-      console.error('Failed to fetch status silently:', err);
-    } finally {
-      isFetchingStatus = false;
-    }
-  }
-
-  function setConnectionStatus(connected, text) {
-    state.connected = connected;
-    if (connected) {
-      els.connectionPill.classList.add('connected');
-    } else {
-      els.connectionPill.classList.remove('connected');
-    }
-    els.connectionText.textContent = text;
-  }
-
-  function selectWorkstream(id) {
-    if (!id || typeof id !== 'string' || !/^[0-9a-fA-F-]{1,64}$/.test(id)) return;
-    const found = findWorkstream(id);
-    if (!found) return;
-    state.selectedWorkstreamId = found.workstream.id;
-    closeSidebar();
-    updateCurrentWorkstreamHeader();
-    renderSidebar();
-    fetchCurrentTerminal();
-  }
-
-  function findWorkstream(id) {
-    for (const p of state.projects) {
-      for (const w of (p.workstreams || [])) {
-        if (w.id === id) return { project: p, workstream: w };
-      }
-    }
-    return null;
-  }
-
-  function updateCurrentWorkstreamHeader() {
-    const found = findWorkstream(state.selectedWorkstreamId);
-    if (found) {
-      els.currentWsName.textContent = found.workstream.name;
-      els.currentWsBranch.textContent = found.workstream.branch || found.project.name;
-
-      if (found.workstream.agentState === 'waiting') {
-        els.agentWaitingBanner.style.display = 'flex';
-        els.waitingText.textContent = 'Agent is waiting for input or approval';
-      } else {
-        els.agentWaitingBanner.style.display = 'none';
-      }
-    } else {
-      els.currentWsName.textContent = 'Dockyard';
-      els.currentWsBranch.textContent = 'No workstream selected';
-      els.agentWaitingBanner.style.display = 'none';
-    }
-  }
-
-  // Model Usage in Header (Top Right)
-  const PROVIDER_ICONS = {
-    agy: '<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M 19.08 19.44C 20.05 20.17 21.50 19.68 20.17 18.35C 16.18 14.48 17.02 3.83 12.06 3.83C 7.10 3.83 7.95 14.48 3.95 18.35C 2.50 19.81 4.07 20.17 5.04 19.44C 8.79 16.90 8.55 12.42 12.06 12.42C 15.57 12.42 15.33 16.90 19.08 19.44Z"/></svg>',
-    gemini: '<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M 19.08 19.44C 20.05 20.17 21.50 19.68 20.17 18.35C 16.18 14.48 17.02 3.83 12.06 3.83C 7.10 3.83 7.95 14.48 3.95 18.35C 2.50 19.81 4.07 20.17 5.04 19.44C 8.79 16.90 8.55 12.42 12.06 12.42C 15.57 12.42 15.33 16.90 19.08 19.44Z"/></svg>',
-    codex: '<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"/></svg>',
-    openai: '<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"/></svg>',
-    claude: '<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z"/></svg>'
-  };
-
-  function remainingHealthClass(val) {
-    if (val === null || val === undefined) return '';
-    if (val <= 10) return 'danger';
-    if (val <= 20) return 'warning';
-    return 'healthy';
-  }
-
-  function formatResetTime(isoStr) {
-    if (!isoStr) return '';
-    try {
-      const d = new Date(isoStr);
-      if (isNaN(d.getTime())) return isoStr;
-      return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' ' + d.toLocaleDateString([], { weekday: 'short' });
-    } catch (e) {
-      return isoStr;
-    }
-  }
-
-  function showToast(text) {
-    let toast = document.getElementById('usage-toast');
-    if (!toast) {
-      toast = document.createElement('div');
-      toast.id = 'usage-toast';
-      toast.className = 'usage-toast';
-      document.body.appendChild(toast);
-    }
-    toast.textContent = text;
-    toast.classList.add('visible');
-    clearTimeout(toast._timeout);
-    toast._timeout = setTimeout(() => {
-      toast.classList.remove('visible');
-    }, 3200);
-  }
-
-  async function triggerUsageRefresh() {
-    showToast('Refreshing model limits...');
-    try {
-      await apiFetch('/api/usage/refresh', { method: 'POST' });
-    } catch (e) {
-      // Ignore network errors
-    }
-  }
-
-  function renderModelUsage() {
-    if (!els.modelUsageStrip) return;
-    els.modelUsageStrip.replaceChildren();
-
-    const usageList = state.modelUsage || [];
-    if (!usageList.length) {
-      els.modelUsageStrip.style.display = 'none';
-      return;
-    }
-
-    els.modelUsageStrip.style.display = 'flex';
-
-    for (const item of usageList) {
-      const providerKey = (item.provider || '').toLowerCase();
-      const svgIcon = PROVIDER_ICONS[providerKey] || PROVIDER_ICONS.agy;
-
-      const pill = document.createElement('div');
-      pill.className = 'model-usage-pill';
-      pill.setAttribute('data-provider', providerKey);
-
-      const fiveHourText = (item.fiveHourRemaining !== undefined && item.fiveHourRemaining !== null)
-        ? `${item.fiveHourRemaining}%`
-        : '--';
-      const weeklyText = (item.weeklyRemaining !== undefined && item.weeklyRemaining !== null)
-        ? `${item.weeklyRemaining}%`
-        : '--';
-
-      const tooltip = `${item.name || providerKey}: ${fiveHourText} remaining (5h) • ${weeklyText} remaining (weekly)`;
-      pill.title = tooltip;
-
-      const iconSpan = document.createElement('span');
-      iconSpan.className = `model-usage-icon ${providerKey}`;
-      iconSpan.innerHTML = svgIcon;
-      pill.appendChild(iconSpan);
-
-      const numbersDiv = document.createElement('div');
-      numbersDiv.className = 'model-usage-numbers';
-
-      const hSpan = document.createElement('span');
-      hSpan.className = `model-usage-val ${remainingHealthClass(item.fiveHourRemaining)}`;
-      hSpan.textContent = fiveHourText;
-      hSpan.title = '5-hour limit remaining';
-
-      const wSpan = document.createElement('span');
-      wSpan.className = `model-usage-val ${remainingHealthClass(item.weeklyRemaining)}`;
-      wSpan.textContent = weeklyText;
-      wSpan.title = 'Weekly limit remaining';
-
-      numbersDiv.appendChild(hSpan);
-      numbersDiv.appendChild(wSpan);
-      pill.appendChild(numbersDiv);
-
-      pill.addEventListener('click', (e) => {
-        e.stopPropagation();
-        let details = `${item.name || providerKey}\n5h: ${fiveHourText} remaining\nWeekly: ${weeklyText} remaining`;
-        if (item.resetsAt5h) {
-          details += `\n5h resets: ${formatResetTime(item.resetsAt5h)}`;
-        }
-        if (item.resetsAtWeekly) {
-          details += `\nWeekly resets: ${formatResetTime(item.resetsAtWeekly)}`;
-        }
-        showToast(details);
-        triggerUsageRefresh();
-      });
-
-      els.modelUsageStrip.appendChild(pill);
-    }
-  }
-
-  function updateModalDefaultsText() {
-    const agentMap = {
-      claude: 'Claude Code',
-      codex: 'Codex',
-      agy: 'Antigravity CLI (AGY)',
-      opencode: 'OpenCode',
-      pi: 'Pi'
+  function buildInboxGroups(projects, seenMap, filter = 'all') {
+    const items = [];
+    const counts = {
+      all: 0,
+      needs_you: 0,
+      working: 0,
+      ready: 0,
+      offline: 0,
+      unreadNeedsYou: 0
     };
-    const host = state.host || {};
-    const agentName = agentMap[host.defaultAgent] || (host.defaultAgent ? host.defaultAgent : 'Default agent');
-    const bypassText = host.defaultBypass ? 'YOLO permissions' : 'Default permissions';
-    if (els.modalDefaultsText) {
-      els.modalDefaultsText.textContent = `${agentName} • ${bypassText}`;
-    }
-  }
 
-  function openNewWorkstreamModal(proj) {
-    if (!proj) return;
-    state.activeNewWsProjectId = proj.id;
-    if (els.modalProjectName) {
-      els.modalProjectName.textContent = proj.name || 'Untitled Project';
-    }
-    const suggested = generateRandomWorkstreamName();
-    if (els.wsNameInput) {
-      els.wsNameInput.value = suggested;
-      els.wsNameInput.placeholder = suggested;
-    }
-    updateModalDefaultsText();
-    if (els.newWsModal) {
-      els.newWsModal.style.display = 'flex';
-      setTimeout(() => {
-        if (els.wsNameInput) {
-          els.wsNameInput.focus();
-          els.wsNameInput.select();
+    for (const project of (projects || [])) {
+      for (const ws of (project.workstreams || [])) {
+        const bucket = classifyWorkstream(ws);
+        const unread = isWorkstreamUnread(ws, seenMap);
+        const sortTime = Math.max(
+          parseTimestampMs(ws.agentStateUpdatedAt),
+          parseTimestampMs(ws.lastAccessedAt)
+        );
+
+        counts.all += 1;
+        counts[bucket] = (counts[bucket] || 0) + 1;
+        if (bucket === 'needs_you' && unread) {
+          counts.unreadNeedsYou += 1;
         }
-      }, 50);
-    }
-  }
 
-  function closeNewWorkstreamModal() {
-    state.activeNewWsProjectId = null;
-    if (els.newWsModal) {
-      els.newWsModal.style.display = 'none';
-    }
-    if (els.modalSubmitBtn) {
-      els.modalSubmitBtn.disabled = false;
-      els.modalSubmitBtn.textContent = 'Create';
-    }
-  }
-
-  async function handleNewWorkstreamSubmit(e) {
-    if (e) e.preventDefault();
-    if (!state.activeNewWsProjectId) return;
-    if (els.modalSubmitBtn && els.modalSubmitBtn.disabled) return;
-
-    const requestedName = (els.wsNameInput ? els.wsNameInput.value : '').trim();
-    if (els.modalSubmitBtn) {
-      els.modalSubmitBtn.disabled = true;
-      els.modalSubmitBtn.textContent = 'Creating...';
-    }
-
-    try {
-      const projId = validateProjectId(state.activeNewWsProjectId);
-      const res = await apiFetch(`/api/projects/${projId}/workstreams`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(requestedName ? { name: requestedName } : {})
-      });
-      const data = await res.json();
-      if (data.ok && data.workstream) {
-        let found = findWorkstream(data.workstream.id);
-        const proj = state.projects.find(p => p.id === state.activeNewWsProjectId);
-        if (!found && proj) {
-          if (!proj.workstreams) proj.workstreams = [];
-          proj.workstreams.push({
-            id: data.workstream.id,
-            name: data.workstream.name,
-            branch: data.workstream.branch,
-            agentState: 'idle',
-            activeSubagents: 0,
-            listeningPorts: []
-          });
-        }
-        closeNewWorkstreamModal();
-        closeSidebar();
-        selectWorkstream(data.workstream.id);
-      } else {
-        alert(data.error || 'Failed to create workstream');
-        if (els.modalSubmitBtn) {
-          els.modalSubmitBtn.disabled = false;
-          els.modalSubmitBtn.textContent = 'Create';
-        }
-      }
-    } catch (err) {
-      console.error('Failed to create workstream:', err);
-      alert('Failed to create workstream: ' + (err.message || 'Network error'));
-      if (els.modalSubmitBtn) {
-        els.modalSubmitBtn.disabled = false;
-        els.modalSubmitBtn.textContent = 'Create';
+        items.push({
+          project,
+          workstream: ws,
+          bucket,
+          unread,
+          sortTime,
+          title: workstreamDisplayTitle(ws)
+        });
       }
     }
-  }
 
-  function renderSidebar() {
-    els.drawerContent.replaceChildren();
+    const filtered = items.filter((item) => {
+      if (filter === 'needs_you') return item.bucket === 'needs_you';
+      if (filter === 'working') return item.bucket === 'working';
+      return true;
+    });
 
-    if (!state.projects || state.projects.length === 0) {
-      const emptyMsg = document.createElement('div');
-      emptyMsg.className = 'empty-projects-msg';
-      emptyMsg.textContent = 'No active projects found';
-      els.drawerContent.appendChild(emptyMsg);
-      return;
+    const grouped = new Map();
+    for (const bucket of BUCKET_ORDER) {
+      grouped.set(bucket, []);
+    }
+    for (const item of filtered) {
+      grouped.get(item.bucket).push(item);
     }
 
-    for (const proj of state.projects) {
-      const groupEl = document.createElement('div');
-      groupEl.className = 'project-group';
+    const sections = [];
+    for (const bucket of BUCKET_ORDER) {
+      const bucketItems = grouped.get(bucket);
+      if (!bucketItems || bucketItems.length === 0) continue;
 
-      const headerEl = document.createElement('div');
-      headerEl.className = 'project-header';
-
-      const titleEl = document.createElement('div');
-      titleEl.className = 'project-title';
-      titleEl.textContent = proj.name || 'Untitled';
-      headerEl.appendChild(titleEl);
-
-      const addBtn = document.createElement('button');
-      addBtn.className = 'add-ws-btn';
-      addBtn.title = 'New Workstream';
-      addBtn.setAttribute('aria-label', 'New Workstream');
-      addBtn.textContent = '+';
-
-      addBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        openNewWorkstreamModal(proj);
+      bucketItems.sort((a, b) => {
+        if (bucket === 'needs_you' && a.unread !== b.unread) {
+          return a.unread ? -1 : 1;
+        }
+        if (a.sortTime !== b.sortTime) {
+          return b.sortTime - a.sortTime;
+        }
+        return a.title.localeCompare(b.title);
       });
 
-      headerEl.appendChild(addBtn);
-      groupEl.appendChild(headerEl);
-
-      for (const ws of (proj.workstreams || [])) {
-        const isSelected = ws.id === state.selectedWorkstreamId;
-        const stateClass = ws.agentState || 'idle';
-        let stateLabel = stateClass.toUpperCase();
-        if (ws.agentState === 'working') stateLabel = 'WORKING';
-        if (ws.agentState === 'waiting') stateLabel = 'WAITING';
-
-        const card = document.createElement('div');
-        card.className = `workstream-card ${isSelected ? 'selected' : ''}`;
-        card.dataset.id = ws.id;
-
-        const rowTop = document.createElement('div');
-        rowTop.className = 'ws-row-top';
-
-        const nameSpan = document.createElement('span');
-        nameSpan.className = 'ws-name';
-        nameSpan.textContent = ws.name || 'Unnamed';
-
-        const actionsWrapper = document.createElement('div');
-        actionsWrapper.className = 'ws-actions';
-
-        const badge = document.createElement('span');
-        badge.className = `ws-badge ${stateClass}`;
-
-        const dot = document.createElement('span');
-        dot.className = 'dot';
-        badge.appendChild(dot);
-        badge.appendChild(document.createTextNode(' ' + stateLabel));
-        actionsWrapper.appendChild(badge);
-
-        const closeBtn = document.createElement('button');
-        closeBtn.className = 'close-ws-btn';
-        closeBtn.title = 'Archive';
-        closeBtn.setAttribute('aria-label', 'Archive');
-        closeBtn.textContent = '✕';
-        closeBtn.addEventListener('click', async (e) => {
-          e.stopPropagation();
-          const confirmed = window.confirm(`Archive workstream ${ws.name}? Files will remain on disk.`);
-          if (!confirmed) return;
-
-          try {
-            const wsId = validateWorkstreamId(ws.id);
-            await apiFetch(`/api/workstreams/${wsId}/close`, {
-              method: 'POST'
-            });
-
-            if (proj.workstreams) {
-              proj.workstreams = proj.workstreams.filter(w => w.id !== ws.id);
-            }
-
-            if (state.selectedWorkstreamId === ws.id) {
-              let nextWs = null;
-              for (const p of state.projects) {
-                for (const w of (p.workstreams || [])) {
-                  if (w.id !== ws.id) {
-                    nextWs = w;
-                    break;
-                  }
-                }
-                if (nextWs) break;
-              }
-              if (nextWs) {
-                selectWorkstream(nextWs.id);
-              } else {
-                state.selectedWorkstreamId = null;
-                updateCurrentWorkstreamHeader();
-                renderSidebar();
-                els.terminalMirror.replaceChildren();
-              }
-            } else {
-              renderSidebar();
-            }
-          } catch (err) {
-            console.error('Failed to archive workstream:', err);
-          }
-        });
-        actionsWrapper.appendChild(closeBtn);
-
-        rowTop.appendChild(nameSpan);
-        rowTop.appendChild(actionsWrapper);
-        card.appendChild(rowTop);
-
-        const branchEl = document.createElement('div');
-        branchEl.className = 'ws-branch';
-        branchEl.textContent = ws.branch || '';
-        card.appendChild(branchEl);
-
-        const tagsEl = document.createElement('div');
-        tagsEl.className = 'ws-tags';
-
-        if (ws.activeSubagents > 0) {
-          const subtag = document.createElement('span');
-          subtag.className = 'ws-tag';
-          subtag.textContent = `${ws.activeSubagents} Subagent${ws.activeSubagents > 1 ? 's' : ''}`;
-          tagsEl.appendChild(subtag);
-        }
-
-        if (Array.isArray(ws.listeningPorts)) {
-          for (const port of ws.listeningPorts) {
-            const portNum = parseInt(port, 10);
-            if (portNum > 0 && portNum <= 65535) {
-              const portLink = document.createElement('a');
-              portLink.className = 'ws-tag port';
-              portLink.target = '_blank';
-              portLink.rel = 'noopener noreferrer';
-              portLink.textContent = `Port ${portNum} ↗`;
-              portLink.href = `http://${window.location.hostname}:${portNum}`;
-              portLink.addEventListener('click', (e) => e.stopPropagation());
-              tagsEl.appendChild(portLink);
-            }
-          }
-        }
-
-        card.appendChild(tagsEl);
-
-        card.addEventListener('click', () => {
-          selectWorkstream(ws.id);
-        });
-
-        groupEl.appendChild(card);
-      }
-
-      els.drawerContent.appendChild(groupEl);
+      sections.push({
+        bucket,
+        items: bucketItems
+      });
     }
+
+    return { sections, counts, totalVisible: filtered.length };
+  }
+
+  function canShowApprovalControls(ws, activity) {
+    if (!ws || ws.agentState !== 'waiting') return false;
+    if (ws.tmuxActive === false) return false;
+    const supportsLivePerm = Boolean(ws.capabilities && ws.capabilities.supportsLivePermissionControl);
+    const detectedPrompt = Boolean(activity && activity.hasApprovalPrompt);
+    return supportsLivePerm || detectedPrompt;
+  }
+
+  function resolveStatusCopy(ws) {
+    if (!ws) {
+      return {
+        pillClass: 'offline',
+        pillLabel: 'Offline',
+        explanation: 'Workstream is unavailable.',
+        nextActionCue: 'View'
+      };
+    }
+
+    const state = ws.agentState || 'offline';
+    const caps = ws.capabilities || {};
+    const subagents = Array.isArray(ws.subagents) ? ws.subagents : [];
+    const subCount = caps.reportsSubagentState ? subagents.length : 0;
+
+    if (state === 'waiting') {
+      return {
+        pillClass: 'waiting',
+        pillLabel: 'Needs you',
+        explanation: ws.tmuxActive === false
+          ? 'The agent reported it needs input, but its tmux session is not attached for remote replies.'
+          : 'The agent paused and is waiting for your reply or approval to continue.',
+        nextActionCue: 'Respond'
+      };
+    }
+
+    if (state === 'working') {
+      const helperNote = subCount > 0
+        ? ` Actively running with ${subCount} verified helper${subCount === 1 ? '' : 's'}.`
+        : '';
+      return {
+        pillClass: 'working',
+        pillLabel: 'Working',
+        explanation: `The agent is actively working on this task.${helperNote}`,
+        nextActionCue: 'Inspect'
+      };
+    }
+
+    if (state === 'unknown') {
+      return {
+        pillClass: 'unknown',
+        pillLabel: 'Running',
+        explanation: `${ws.codingCLIName || 'This agent'} session is attached, but detailed waiting/working status hooks are not available for this CLI.`,
+        nextActionCue: 'Check output'
+      };
+    }
+
+    if (state === 'offline' || (ws.tmuxActive === false && ws.hasLiveAgent === false)) {
+      return {
+        pillClass: 'offline',
+        pillLabel: 'Offline',
+        explanation: 'No live agent session is attached on your Mac.',
+        nextActionCue: 'Details'
+      };
+    }
+
+    if (ws.stage === 'review') {
+      return {
+        pillClass: 'review',
+        pillLabel: 'In review',
+        explanation: 'Ready for your review or follow-up.',
+        nextActionCue: 'Review'
+      };
+    }
+
+    return {
+      pillClass: 'idle',
+      pillLabel: 'Ready',
+      explanation: 'Finished its last turn and is ready for your next instruction.',
+      nextActionCue: 'Continue'
+    };
+  }
+
+  function createReplyIdTracker(idFactory = generateClientMessageId) {
+    const pendingByWorkstream = new Map();
+
+    return {
+      getOrCreateId(workstreamId, payloadSignature) {
+        const current = pendingByWorkstream.get(workstreamId);
+        if (current && current.payloadSignature === payloadSignature) {
+          return current.clientMessageId;
+        }
+        const nextId = idFactory();
+        pendingByWorkstream.set(workstreamId, {
+          payloadSignature,
+          clientMessageId: nextId
+        });
+        return nextId;
+      },
+      clear(workstreamId) {
+        pendingByWorkstream.delete(workstreamId);
+      },
+      peek(workstreamId) {
+        return pendingByWorkstream.get(workstreamId) || null;
+      }
+    };
+  }
+
+  function formatRelativeTime(isoOrMs, nowMs = Date.now()) {
+    const ts = typeof isoOrMs === 'number' ? isoOrMs : parseTimestampMs(isoOrMs);
+    if (!ts) return '';
+    const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
+    if (diffSec < 5) return 'Just now';
+    if (diffSec < 60) return `${diffSec}s ago`;
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `${diffMin}m ago`;
+    const diffHr = Math.floor(diffMin / 60);
+    if (diffHr < 24) return `${diffHr}h ago`;
+    const diffDays = Math.floor(diffHr / 24);
+    return `${diffDays}d ago`;
+  }
+
+  function isSnapshotStale(lastConfirmedAtMs, nowMs = Date.now(), thresholdMs = 15000) {
+    if (!lastConfirmedAtMs || lastConfirmedAtMs <= 0) return false;
+    return (nowMs - lastConfirmedAtMs) > thresholdMs;
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
   }
 
   function xterm256Color(n) {
@@ -1086,10 +322,10 @@
       const g = 8 + (n - 232) * 10;
       return `rgb(${g},${g},${g})`;
     }
-    n -= 16;
-    const r = Math.floor(n / 36) * 51;
-    const g = Math.floor((n % 36) / 6) * 51;
-    const b = (n % 6) * 51;
+    const idx = n - 16;
+    const r = Math.floor(idx / 36) * 51;
+    const g = Math.floor((idx % 36) / 6) * 51;
+    const b = (idx % 6) * 51;
     return `rgb(${r},${g},${b})`;
   }
 
@@ -1107,7 +343,7 @@
 
   function parseAnsiTokens(str) {
     let result = '';
-    let currentClasses = new Set();
+    const currentClasses = new Set();
     let currentFgStyle = '';
     let currentBgStyle = '';
 
@@ -1158,36 +394,26 @@
   }
 
   function isArtLine(line, plain) {
-    // Unicode blocks, box drawing, braille, geometric shapes
     const graphicCount = (plain.match(/[\u2580-\u259F\u2500-\u257F\u2800-\u28FF\u25A0-\u25FF]/g) || []).length;
     if (graphicCount >= 2) return true;
-
-    // Background color sequences on lines with visible content (colored banner bars)
     const hasBg = /\x1b\[(?:4[0-7]|10[0-7]|48[;0-9]*)m/.test(line);
     if (hasBg && plain.length >= 6) return true;
-
-    // Classic ASCII art patterns (slashes, pipes, underscores, hashes)
     const asciiArtChars = (plain.match(/[/\\|_#`~^]/g) || []).length;
     if (asciiArtChars >= 6 && asciiArtChars / (plain.length || 1) >= 0.3) return true;
-
     return false;
   }
 
-  // Raw ANSI to HTML Parser with divider clipping, ASCII art preservation, and trailing space trim
   function ansiToHtml(str) {
     if (!str) return '';
 
-    str = str.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-    str = str.replace(/\x1b\[\?25[hl]/g, '');
-    str = str.replace(/\x1b\[[0-9;]*[HfABCDsuJK]/g, '');
+    let text = str.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    text = text.replace(/\x1b\[\?25[hl]/g, '');
+    text = text.replace(/\x1b\[[0-9;]*[HfABCDsuJK]/g, '');
 
-    const rawLines = str.split('\n');
-
-    // Trim excessive trailing empty lines from tmux capture
+    const rawLines = text.split('\n');
     while (rawLines.length > 0 && rawLines[rawLines.length - 1].replace(/\x1b\[[0-9;]*m/g, '').trim() === '') {
       rawLines.pop();
     }
-
     if (rawLines.length === 0) return '';
 
     let html = '';
@@ -1223,8 +449,2567 @@
       }
     }
     flushArt();
-
     return html;
+  }
+
+  function resolveAllowedGitOrigin(hostname) {
+    switch (hostname) {
+      case 'github.com': return 'https://github.com/';
+      case 'gitlab.com': return 'https://gitlab.com/';
+      case 'bitbucket.org': return 'https://bitbucket.org/';
+      case 'codeberg.org': return 'https://codeberg.org/';
+      default: return null;
+    }
+  }
+
+  function sanitizeGitHostUrl(url) {
+    if (typeof url !== 'string' || !url.trim()) return null;
+    try {
+      const parsed = new URL(url.trim());
+      if (parsed.protocol !== 'https:') return null;
+      if (parsed.username || parsed.password || parsed.port) return null;
+      const originPrefix = resolveAllowedGitOrigin(parsed.hostname.toLowerCase());
+      if (!originPrefix) return null;
+      const safeSegments = parsed.pathname
+        .split('/')
+        .filter(Boolean)
+        .map(seg => encodeURIComponent(decodeURIComponent(seg)));
+      return originPrefix + safeSegments.join('/');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function isSafeExternalUrl(url) {
+    if (typeof url !== 'string' || !url.trim()) return false;
+    try {
+      const parsed = new URL(url.trim());
+      return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function formatChecksBadge(pr) {
+    if (!pr || typeof pr !== 'object') return null;
+    const summary = pr.checksSummary || 'unknown';
+    const passed = Number(pr.checksPassed) || 0;
+    const failed = Number(pr.checksFailed) || 0;
+    const pending = Number(pr.checksPending) || 0;
+    const total = Number(pr.checksTotal) || 0;
+
+    if (summary === 'passed') {
+      return {
+        tone: 'passed',
+        label: total > 0 ? `Checks ${passed}/${total}` : 'Checks passed'
+      };
+    }
+    if (summary === 'failed' || summary === 'cancelled') {
+      return {
+        tone: 'failed',
+        label: failed > 0 ? `${failed} check${failed === 1 ? '' : 's'} failed` : 'Checks failed'
+      };
+    }
+    if (summary === 'pending') {
+      return {
+        tone: 'pending',
+        label: pending > 0 ? `${pending} check${pending === 1 ? '' : 's'} running` : 'Checks running'
+      };
+    }
+    if (summary === 'skipped') {
+      return { tone: 'skipped', label: 'Checks skipped' };
+    }
+    return { tone: 'unknown', label: 'Checks unavailable' };
+  }
+
+  function hasOutcomeEvidence(outcome) {
+    if (!outcome || typeof outcome !== 'object') return false;
+    return (
+      (Number(outcome.commitsAhead) || 0) > 0 ||
+      (Number(outcome.uncommittedCount) || 0) > 0 ||
+      Boolean(outcome.pr) ||
+      Boolean(sanitizeGitHostUrl(outcome.githubBranchUrl)) ||
+      (Array.isArray(outcome.listeningPorts) && outcome.listeningPorts.length > 0)
+    );
+  }
+
+  function resolveProviderTruthNote(ws, providerDetail) {
+    const cliName = (providerDetail && providerDetail.codingCLIName) || (ws && ws.codingCLIName) || 'This agent';
+    const stateRep = providerDetail
+      ? providerDetail.stateReporting
+      : (ws && ws.capabilities && ws.capabilities.reportsMainAgentState ? 'hooks' : 'unavailable');
+    const subRep = providerDetail
+      ? providerDetail.subagentReporting
+      : (ws && ws.capabilities && ws.capabilities.reportsSubagentState ? 'verified' : 'unavailable');
+
+    if (stateRep === 'unavailable') {
+      return `${cliName} does not report lifecycle or helper hooks — milestones below are extracted from terminal output.`;
+    }
+    if (subRep === 'unavailable' && ws && (ws.agentState === 'working' || ws.agentState === 'waiting')) {
+      return `Subagent breakdown is unavailable for ${cliName} — showing main session milestones.`;
+    }
+    return null;
+  }
+
+  function milestoneKindMeta(kind) {
+    switch (kind) {
+      case 'prompt': return { label: 'Needs input', tone: 'prompt' };
+      case 'error': return { label: 'Issue', tone: 'error' };
+      case 'success': return { label: 'Milestone', tone: 'success' };
+      case 'edit': return { label: 'File activity', tone: 'edit' };
+      case 'command': return { label: 'Command', tone: 'command' };
+      default: return { label: 'Update', tone: 'progress' };
+    }
+  }
+
+  const CompanionCore = {
+    validateWorkstreamId,
+    validateProjectId,
+    validateAction,
+    isValidToken,
+    generateClientMessageId,
+    classifyWorkstream,
+    workstreamDisplayTitle,
+    attentionSignature,
+    isWorkstreamUnread,
+    markAttentionSeen,
+    buildInboxGroups,
+    canShowApprovalControls,
+    resolveStatusCopy,
+    createReplyIdTracker,
+    formatRelativeTime,
+    isSnapshotStale,
+    escapeHtml,
+    ansiToHtml,
+    isSafeExternalUrl,
+    sanitizeGitHostUrl,
+    formatChecksBadge,
+    hasOutcomeEvidence,
+    resolveProviderTruthNote,
+    milestoneKindMeta
+  };
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = CompanionCore;
+  }
+  if (globalScope) {
+    globalScope.DockyardCompanionCore = CompanionCore;
+  }
+
+  // Stop here when imported in a headless Node test without a DOM
+  if (typeof document === 'undefined' || typeof window === 'undefined') {
+    return;
+  }
+
+  // =========================================================================
+  // Browser Application
+  // =========================================================================
+
+  const SEEN_STORAGE_KEY = 'dockyard_seen_attention_v1';
+  const OUTBOX_STORAGE_KEY = 'dockyard_reply_outbox_v1';
+  const DRAFT_PREFIX = 'dockyard_draft_v1_';
+
+  const serverToken = window.DOCKYARD_AUTH_TOKEN || '';
+  const urlParams = new URLSearchParams(window.location.search);
+  const rawToken = urlParams.get('token') || serverToken || safeStorageGet(localStorage, 'dockyard_token') || '';
+  let authToken = isValidToken(rawToken) ? rawToken.trim() : '';
+
+  if (authToken) {
+    safeStorageSet(localStorage, 'dockyard_token', authToken);
+  }
+
+  const replyIdTracker = createReplyIdTracker();
+  const actionIdTracker = createReplyIdTracker();
+
+  const state = {
+    view: 'home', // 'home' | 'task'
+    taskTab: 'overview', // 'overview' | 'terminal'
+    activityMode: 'timeline', // 'timeline' | 'raw'
+    outcomeDetailsExpanded: false,
+    homeFilter: 'all', // 'all' | 'needs_you' | 'working'
+    hasAnimatedHome: false,
+    connected: false,
+    wsState: 'connecting', // 'live' | 'connecting' | 'reconnecting' | 'offline' | 'unauthorized'
+    lastConfirmedAt: 0,
+    serverGeneratedAt: null,
+    projects: [],
+    selectedWorkstreamId: null,
+    host: null,
+    modelUsage: [],
+    seenAttention: loadJsonStorage(localStorage, SEEN_STORAGE_KEY, {}),
+    outboxByWorkstream: loadOutboxMap(),
+    activityByWorkstream: new Map(), // id -> { lines, summaryLine, hasApprovalPrompt, capturedAt, tmuxActive, fetchedAt }
+    autoScroll: true,
+    wrapMode: safeStorageGet(localStorage, 'dockyard_term_wrap') !== 'false',
+    fontSize: parseFloat(safeStorageGet(localStorage, 'dockyard_term_fontsize')) || 11.5,
+    isListeningVoice: false,
+    speechRecognition: null,
+    isSendingReply: false,
+    isSendingAction: false,
+    failedSendInfo: null, // { workstreamId, reason, message, canRetry }
+    pendingAttachment: null, // { file, name, previewUrl, status: 'uploading'|'ready'|'error', path, error }
+    interruptArmedUntil: 0,
+    activeNewWsProjectId: null,
+    pendingArchiveTarget: null,
+    lastDrawerTrigger: null,
+    lastModalTrigger: null
+  };
+
+  const NAME_OPERATIONS = [
+    'build', 'check', 'clean', 'clone', 'fetch', 'fixup', 'flush', 'merge',
+    'parse', 'patch', 'probe', 'prune', 'pull', 'push', 'route', 'scan',
+    'spawn', 'sync', 'trace', 'watch', 'debug', 'drain', 'boot', 'bind', 'fork'
+  ];
+  const NAME_ADJECTIVES = [
+    'slow', 'fast', 'busy', 'idle', 'noisy', 'stale', 'fresh', 'clean',
+    'valid', 'quick', 'sharp', 'solid', 'hot', 'warm', 'cold', 'light',
+    'heavy', 'clear', 'dense', 'short', 'deep', 'smart', 'prime', 'eager', 'async'
+  ];
+  const NAME_COMPONENTS = [
+    'core', 'gpu', 'cpu', 'ram', 'bus', 'pipe', 'proc', 'task', 'lock',
+    'tcp', 'udp', 'http', 'tls', 'arp', 'byte', 'heap', 'stack', 'cache',
+    'node', 'edge', 'tree', 'table', 'index', 'log', 'queue', 'chan', 'frame'
+  ];
+
+  function generateRandomWorkstreamName() {
+    const op = NAME_OPERATIONS[Math.floor(Math.random() * NAME_OPERATIONS.length)];
+    const adj = NAME_ADJECTIVES[Math.floor(Math.random() * NAME_ADJECTIVES.length)];
+    const comp = NAME_COMPONENTS[Math.floor(Math.random() * NAME_COMPONENTS.length)];
+    return `${op}-${adj}-${comp}`;
+  }
+
+  function safeStorageGet(storage, key) {
+    try {
+      return storage.getItem(key);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function safeStorageSet(storage, key, val) {
+    try {
+      storage.setItem(key, val);
+    } catch (_) {
+      // Ignore private browsing / quota errors
+    }
+  }
+
+  function safeStorageRemove(storage, key) {
+    try {
+      storage.removeItem(key);
+    } catch (_) {
+      // Ignore
+    }
+  }
+
+  function loadJsonStorage(storage, key, fallback) {
+    try {
+      const raw = storage.getItem(key);
+      if (!raw) return fallback;
+      const parsed = JSON.parse(raw);
+      return (parsed && typeof parsed === 'object') ? parsed : fallback;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  function saveSeenAttention() {
+    safeStorageSet(localStorage, SEEN_STORAGE_KEY, JSON.stringify(state.seenAttention));
+  }
+
+  function loadOutboxMap() {
+    const rawObj = loadJsonStorage(sessionStorage, OUTBOX_STORAGE_KEY, {});
+    const map = new Map();
+    if (rawObj && typeof rawObj === 'object') {
+      for (const [wsId, entries] of Object.entries(rawObj)) {
+        if (UUID_REGEX.test(wsId) && Array.isArray(entries) && entries.length > 0) {
+          map.set(wsId, entries.slice(-8));
+        }
+      }
+    }
+    return map;
+  }
+
+  function saveOutbox() {
+    // Keep last 8 entries per workstream to stay bounded
+    const trimmed = new Map();
+    const serialized = Object.create(null);
+    for (const [wsId, entries] of state.outboxByWorkstream.entries()) {
+      if (UUID_REGEX.test(wsId) && Array.isArray(entries) && entries.length > 0) {
+        const sliced = entries.slice(-8);
+        trimmed.set(wsId, sliced);
+        serialized[wsId] = sliced;
+      }
+    }
+    state.outboxByWorkstream = trimmed;
+    safeStorageSet(sessionStorage, OUTBOX_STORAGE_KEY, JSON.stringify(serialized));
+  }
+
+  function saveDraftForWorkstream(wsId, text) {
+    if (!wsId) return;
+    if (text && text.length > 0) {
+      safeStorageSet(localStorage, DRAFT_PREFIX + wsId, text);
+    } else {
+      safeStorageRemove(localStorage, DRAFT_PREFIX + wsId);
+    }
+  }
+
+  function loadDraftForWorkstream(wsId) {
+    if (!wsId) return '';
+    return safeStorageGet(localStorage, DRAFT_PREFIX + wsId) || '';
+  }
+
+  // DOM References
+  const els = {
+    app: document.getElementById('app'),
+    menuBtn: document.getElementById('menu-btn'),
+    backInboxBtn: document.getElementById('back-inbox-btn'),
+    backInboxBadge: document.getElementById('back-inbox-badge'),
+    homeTitleWrap: document.getElementById('home-title-wrap'),
+    inboxUnreadBadge: document.getElementById('inbox-unread-badge'),
+    homeSubtitle: document.getElementById('home-subtitle'),
+    taskTitleWrap: document.getElementById('task-title-wrap'),
+    currentWsName: document.getElementById('current-ws-name'),
+    currentWsBranch: document.getElementById('current-ws-branch'),
+    modelUsageStrip: document.getElementById('model-usage-strip'),
+    connectionPill: document.getElementById('connection-pill'),
+    connectionText: document.getElementById('connection-text'),
+    connectionBanner: document.getElementById('connection-banner'),
+    connectionBannerText: document.getElementById('connection-banner-text'),
+    btnReconnect: document.getElementById('btn-reconnect'),
+
+    // Home view
+    viewHome: document.getElementById('view-home'),
+    homeControls: document.getElementById('home-controls'),
+    homeFilters: document.getElementById('home-filters'),
+    countAll: document.getElementById('count-all'),
+    countNeedsYou: document.getElementById('count-needs-you'),
+    countWorking: document.getElementById('count-working'),
+    homeNewWsBtn: document.getElementById('home-new-ws-btn'),
+    inboxSections: document.getElementById('inbox-sections'),
+    homeEmptyState: document.getElementById('home-empty-state'),
+    emptyStateTitle: document.getElementById('empty-state-title'),
+    emptyStateBody: document.getElementById('empty-state-body'),
+    emptyStateAction: document.getElementById('empty-state-action'),
+
+    // Task view
+    viewTask: document.getElementById('view-task'),
+    tabOverview: document.getElementById('tab-overview'),
+    tabTerminal: document.getElementById('tab-terminal'),
+    taskArchiveBtn: document.getElementById('task-archive-btn'),
+    panelOverview: document.getElementById('panel-overview'),
+    panelTerminal: document.getElementById('panel-terminal'),
+    taskStatusCard: document.getElementById('task-status-card'),
+    taskStatusBadge: document.getElementById('task-status-badge'),
+    taskStatusLabel: document.getElementById('task-status-label'),
+    taskFreshness: document.getElementById('task-freshness'),
+    taskHeroTitle: document.getElementById('task-hero-title'),
+    taskStatusExplanation: document.getElementById('task-status-explanation'),
+    taskGoalText: document.getElementById('task-goal-text'),
+    taskMetaChips: document.getElementById('task-meta-chips'),
+    taskApprovalBar: document.getElementById('task-approval-bar'),
+    btnApprove: document.getElementById('btn-approve'),
+    btnDeny: document.getElementById('btn-deny'),
+    taskSecondaryActions: document.getElementById('task-secondary-actions'),
+    btnFocusReply: document.getElementById('btn-focus-reply'),
+    btnInterruptSafe: document.getElementById('btn-interrupt-safe'),
+    taskOfflineNotice: document.getElementById('task-offline-notice'),
+    taskOfflineText: document.getElementById('task-offline-text'),
+    taskOutcomeCard: document.getElementById('task-outcome-card'),
+    taskOutcomeBadge: document.getElementById('task-outcome-badge'),
+    taskOutcomeStats: document.getElementById('task-outcome-stats'),
+    taskOutcomeLinks: document.getElementById('task-outcome-links'),
+    taskOutcomeDisclosureWrap: document.getElementById('task-outcome-disclosure-wrap'),
+    btnToggleOutcomeDetails: document.getElementById('btn-toggle-outcome-details'),
+    outcomeDisclosureLabel: document.getElementById('outcome-disclosure-label'),
+    taskOutcomeDetails: document.getElementById('task-outcome-details'),
+    taskHelpersCard: document.getElementById('task-helpers-card'),
+    taskHelpersCount: document.getElementById('task-helpers-count'),
+    taskHelpersList: document.getElementById('task-helpers-list'),
+    btnActivityTimeline: document.getElementById('btn-activity-timeline'),
+    btnActivityRaw: document.getElementById('btn-activity-raw'),
+    taskActivityTime: document.getElementById('task-activity-time'),
+    btnRefreshActivity: document.getElementById('btn-refresh-activity'),
+    taskProviderTruthNote: document.getElementById('task-provider-truth-note'),
+    taskTimelineList: document.getElementById('task-timeline-list'),
+    taskActivityBody: document.getElementById('task-activity-body'),
+    taskTimelineMeta: document.getElementById('task-timeline-meta'),
+    btnOpenTerminal: document.getElementById('btn-open-terminal'),
+    taskOutboxCard: document.getElementById('task-outbox-card'),
+    taskOutboxList: document.getElementById('task-outbox-list'),
+
+    // Terminal
+    terminalMirror: document.getElementById('terminal-mirror'),
+    scrollBottomBtn: document.getElementById('scroll-bottom-btn'),
+    btnToggleWrap: document.getElementById('btn-toggle-wrap'),
+    btnFontSize: document.getElementById('btn-font-size'),
+
+    // Composer
+    composerStatusBanner: document.getElementById('composer-status-banner'),
+    composerStatusText: document.getElementById('composer-status-text'),
+    composerRetryBtn: document.getElementById('composer-retry-btn'),
+    composerDismissBtn: document.getElementById('composer-dismiss-btn'),
+    attachmentStrip: document.getElementById('attachment-strip'),
+    attachmentThumb: document.getElementById('attachment-thumb'),
+    attachmentName: document.getElementById('attachment-name'),
+    attachmentState: document.getElementById('attachment-state'),
+    attachmentRetryBtn: document.getElementById('attachment-retry-btn'),
+    attachmentRemoveBtn: document.getElementById('attachment-remove-btn'),
+    promptInput: document.getElementById('prompt-input'),
+    imageInput: document.getElementById('image-input'),
+    imageBtn: document.getElementById('image-btn'),
+    micBtn: document.getElementById('mic-btn'),
+    sendBtn: document.getElementById('send-btn'),
+
+    // Drawer
+    sidebarOverlay: document.getElementById('sidebar-overlay'),
+    sidebarDrawer: document.getElementById('sidebar-drawer'),
+    drawerCloseBtn: document.getElementById('drawer-close-btn'),
+    drawerInboxBtn: document.getElementById('drawer-inbox-btn'),
+    drawerInboxCount: document.getElementById('drawer-inbox-count'),
+    drawerContent: document.getElementById('drawer-content'),
+
+    // New workstream modal
+    newWsModal: document.getElementById('new-ws-modal'),
+    modalProjectSelectWrap: document.getElementById('modal-project-select-wrap'),
+    wsProjectSelect: document.getElementById('ws-project-select'),
+    modalProjectName: document.getElementById('modal-project-name'),
+    newWsForm: document.getElementById('new-ws-form'),
+    wsNameInput: document.getElementById('ws-name-input'),
+    wsDiceBtn: document.getElementById('ws-dice-btn'),
+    modalDefaultsText: document.getElementById('modal-defaults-text'),
+    newWsError: document.getElementById('new-ws-error'),
+    modalCancelBtn: document.getElementById('modal-cancel-btn'),
+    modalSubmitBtn: document.getElementById('modal-submit-btn'),
+    modalCloseBtn: document.getElementById('modal-close-btn'),
+
+    // Archive confirm modal
+    confirmModal: document.getElementById('confirm-modal'),
+    confirmModalTitle: document.getElementById('confirm-modal-title'),
+    confirmModalBody: document.getElementById('confirm-modal-body'),
+    confirmModalError: document.getElementById('confirm-modal-error'),
+    confirmCloseBtn: document.getElementById('confirm-close-btn'),
+    confirmCancelBtn: document.getElementById('confirm-cancel-btn'),
+    confirmOkBtn: document.getElementById('confirm-ok-btn'),
+
+    // Token modal
+    tokenModal: document.getElementById('token-modal'),
+    tokenForm: document.getElementById('token-form'),
+    tokenInput: document.getElementById('token-input'),
+    tokenError: document.getElementById('token-error'),
+    tokenCloseBtn: document.getElementById('token-close-btn'),
+    tokenCancelBtn: document.getElementById('token-cancel-btn'),
+
+    // Connection details modal
+    connectionModal: document.getElementById('connection-modal'),
+    connectionDetailsList: document.getElementById('connection-details-list'),
+    connectionCloseBtn: document.getElementById('connection-close-btn'),
+    connectionTokenBtn: document.getElementById('connection-token-btn'),
+    connectionRefreshBtn: document.getElementById('connection-refresh-btn'),
+
+    liveAnnouncer: document.getElementById('live-announcer')
+  };
+
+  function announce(message) {
+    if (!els.liveAnnouncer) return;
+    els.liveAnnouncer.textContent = '';
+    setTimeout(() => {
+      els.liveAnnouncer.textContent = message;
+    }, 30);
+  }
+
+  function showToast(text) {
+    let toast = document.getElementById('usage-toast');
+    if (!toast) {
+      toast = document.createElement('div');
+      toast.id = 'usage-toast';
+      toast.className = 'usage-toast';
+      toast.setAttribute('role', 'status');
+      document.body.appendChild(toast);
+    }
+    toast.textContent = text;
+    toast.classList.add('visible');
+    clearTimeout(toast._timeout);
+    toast._timeout = setTimeout(() => {
+      toast.classList.remove('visible');
+    }, 3400);
+  }
+
+  // Provider Icons (trusted static SVGs only)
+  const PROVIDER_ICONS = {
+    agy: '<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M 19.08 19.44C 20.05 20.17 21.50 19.68 20.17 18.35C 16.18 14.48 17.02 3.83 12.06 3.83C 7.10 3.83 7.95 14.48 3.95 18.35C 2.50 19.81 4.07 20.17 5.04 19.44C 8.79 16.90 8.55 12.42 12.06 12.42C 15.57 12.42 15.33 16.90 19.08 19.44Z"/></svg>',
+    gemini: '<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M 19.08 19.44C 20.05 20.17 21.50 19.68 20.17 18.35C 16.18 14.48 17.02 3.83 12.06 3.83C 7.10 3.83 7.95 14.48 3.95 18.35C 2.50 19.81 4.07 20.17 5.04 19.44C 8.79 16.90 8.55 12.42 12.06 12.42C 15.57 12.42 15.33 16.90 19.08 19.44Z"/></svg>',
+    codex: '<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"/></svg>',
+    openai: '<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"/></svg>',
+    claude: '<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z"/></svg>',
+    opencode: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>',
+    pi: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 7h14"></path><path d="M9 7v11"></path><path d="M15 7v8a3 3 0 0 0 3 3"></path></svg>'
+  };
+
+  function createProviderIconSpan(providerKey) {
+    const key = (providerKey || 'claude').toLowerCase();
+    const safeKey = Object.prototype.hasOwnProperty.call(PROVIDER_ICONS, key) ? key : 'claude';
+    const span = document.createElement('span');
+    span.className = `model-usage-icon ${safeKey}`;
+    span.innerHTML = PROVIDER_ICONS[safeKey];
+    return span;
+  }
+
+  // =========================================================================
+  // Speech Recognition
+  // =========================================================================
+
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (SpeechRecognition) {
+    const recognition = new SpeechRecognition();
+    recognition.continuous = false;
+    recognition.interimResults = true;
+    recognition.lang = navigator.language || 'en-US';
+
+    recognition.onresult = (event) => {
+      for (let i = event.resultIndex; i < event.results.length; ++i) {
+        if (event.results[i].isFinal) {
+          const transcript = event.results[i][0].transcript;
+          const sep = els.promptInput.value && !els.promptInput.value.endsWith(' ') ? ' ' : '';
+          els.promptInput.value += sep + transcript;
+          onComposerInputChanged();
+        }
+      }
+    };
+
+    recognition.onend = () => {
+      state.isListeningVoice = false;
+      els.micBtn.classList.remove('listening');
+      els.micBtn.setAttribute('aria-pressed', 'false');
+    };
+
+    recognition.onerror = () => {
+      state.isListeningVoice = false;
+      els.micBtn.classList.remove('listening');
+      els.micBtn.setAttribute('aria-pressed', 'false');
+    };
+
+    state.speechRecognition = recognition;
+  } else if (els.micBtn) {
+    els.micBtn.hidden = true;
+  }
+
+  function toggleVoiceDictation() {
+    if (!state.speechRecognition) return;
+    if (state.isListeningVoice) {
+      state.speechRecognition.stop();
+      state.isListeningVoice = false;
+      els.micBtn.classList.remove('listening');
+      els.micBtn.setAttribute('aria-pressed', 'false');
+    } else {
+      try {
+        state.speechRecognition.start();
+        state.isListeningVoice = true;
+        els.micBtn.classList.add('listening');
+        els.micBtn.setAttribute('aria-pressed', 'true');
+      } catch (err) {
+        console.error('Speech recognition error:', err);
+      }
+    }
+  }
+
+  // =========================================================================
+  // Network & Connection Management
+  // =========================================================================
+
+  async function apiFetch(endpoint, options = {}) {
+    if (typeof endpoint !== 'string' || !endpoint.startsWith('/api/')) {
+      throw new Error('Invalid API endpoint');
+    }
+
+    const url = new URL(endpoint, window.location.origin);
+    if (url.origin !== window.location.origin) {
+      throw new Error('Untrusted origin');
+    }
+
+    const headers = Object.assign({}, options.headers || {});
+    if (authToken) {
+      headers['Authorization'] = `Bearer ${authToken}`;
+    }
+
+    const fetchOptions = Object.assign({}, options, {
+      headers,
+      credentials: 'same-origin'
+    });
+
+    const res = await fetch(url, fetchOptions);
+    if (res.status === 401) {
+      state.wsState = 'unauthorized';
+      state.connected = false;
+      renderConnectionUI();
+      openTokenModal();
+      const err = new Error('Unauthorized');
+      err.code = 'unauthorized';
+      throw err;
+    }
+    return res;
+  }
+
+  function renderConnectionUI() {
+    const now = Date.now();
+    const stale = state.connected && isSnapshotStale(state.lastConfirmedAt, now, 15000);
+
+    els.connectionPill.classList.remove('connected', 'stale', 'offline');
+    els.connectionBanner.classList.remove('offline');
+
+    if (state.wsState === 'unauthorized') {
+      els.connectionPill.classList.add('offline');
+      els.connectionText.textContent = 'Pair';
+      els.connectionBanner.classList.add('offline');
+      els.connectionBannerText.textContent = 'Pairing token required to connect to your Mac.';
+      els.btnReconnect.textContent = 'Enter Token';
+      els.connectionBanner.hidden = false;
+      return;
+    }
+
+    if (!state.connected || state.wsState === 'offline' || state.wsState === 'reconnecting') {
+      els.connectionPill.classList.add('offline');
+      els.connectionText.textContent = state.wsState === 'reconnecting' ? 'Reconnecting' : 'Offline';
+      els.connectionBanner.classList.add('offline');
+      const age = state.lastConfirmedAt ? ` Last confirmed ${formatRelativeTime(state.lastConfirmedAt, now)}.` : '';
+      els.connectionBannerText.textContent = state.wsState === 'reconnecting'
+        ? `Reconnecting to your Mac…${age}`
+        : `Offline — showing last confirmed state.${age}`;
+      els.btnReconnect.textContent = 'Reconnect';
+      els.connectionBanner.hidden = false;
+      return;
+    }
+
+    if (stale) {
+      els.connectionPill.classList.add('stale');
+      els.connectionText.textContent = 'Stale';
+      els.connectionBannerText.textContent = `Status may be out of date — last confirmed ${formatRelativeTime(state.lastConfirmedAt, now)}.`;
+      els.btnReconnect.textContent = 'Refresh';
+      els.connectionBanner.hidden = false;
+      return;
+    }
+
+    els.connectionPill.classList.add('connected');
+    els.connectionText.textContent = state.wsState === 'live' ? 'Live' : (state.host?.name || 'Connected');
+    els.connectionBanner.hidden = true;
+  }
+
+  // =========================================================================
+  // Data Lookup & Navigation
+  // =========================================================================
+
+  function findWorkstream(id) {
+    if (!id) return null;
+    for (const p of state.projects) {
+      for (const w of (p.workstreams || [])) {
+        if (w.id === id) return { project: p, workstream: w };
+      }
+    }
+    return null;
+  }
+
+  function parseTaskIdFromHash() {
+    const hash = window.location.hash || '';
+    const match = /^#task\/([0-9a-fA-F-]+)$/.exec(hash);
+    if (match && UUID_REGEX.test(match[1])) {
+      return match[1].toLowerCase();
+    }
+    return null;
+  }
+
+  function navigateToHome(updateHash = true) {
+    state.view = 'home';
+    state.failedSendInfo = null;
+    state.interruptArmedUntil = 0;
+    els.app.dataset.view = 'home';
+    els.viewHome.hidden = false;
+    els.viewTask.hidden = true;
+    els.menuBtn.hidden = false;
+    els.backInboxBtn.hidden = true;
+    els.homeTitleWrap.hidden = false;
+    els.taskTitleWrap.hidden = true;
+
+    if (updateHash && window.location.hash) {
+      history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+
+    closeSidebar();
+    renderAll();
+    fetchWaitingPreviews();
+  }
+
+  function openTask(workstreamId, options = {}) {
+    const { tab = 'overview', updateHash = true } = options;
+    if (!workstreamId || !UUID_REGEX.test(workstreamId)) return;
+    const found = findWorkstream(workstreamId);
+    if (!found) {
+      navigateToHome(updateHash);
+      return;
+    }
+
+    const switchingTask = state.selectedWorkstreamId !== found.workstream.id;
+    state.selectedWorkstreamId = found.workstream.id;
+    state.view = 'task';
+    state.taskTab = tab === 'terminal' ? 'terminal' : 'overview';
+    state.interruptArmedUntil = 0;
+
+    // Mark attention seen when opening the task
+    if (isWorkstreamUnread(found.workstream, state.seenAttention)) {
+      state.seenAttention = markAttentionSeen(found.workstream, state.seenAttention);
+      saveSeenAttention();
+    }
+
+    if (switchingTask) {
+      state.failedSendInfo = null;
+      state.outcomeDetailsExpanded = false;
+      clearAttachment(false);
+      els.promptInput.value = loadDraftForWorkstream(found.workstream.id);
+      autoResizeTextarea();
+      els.terminalMirror.textContent = 'Loading terminal…';
+    }
+
+    els.app.dataset.view = 'task';
+    els.viewHome.hidden = true;
+    els.viewTask.hidden = false;
+    els.menuBtn.hidden = true;
+    els.backInboxBtn.hidden = false;
+    els.homeTitleWrap.hidden = true;
+    els.taskTitleWrap.hidden = false;
+
+    if (updateHash) {
+      const targetHash = `#task/${found.workstream.id}`;
+      if (window.location.hash !== targetHash) {
+        history.pushState(null, '', targetHash);
+      }
+    }
+
+    closeSidebar();
+    updateTaskTabUI();
+    renderAll();
+    fetchWorkstreamActivity(found.workstream.id);
+    if (state.taskTab === 'terminal') {
+      fetchCurrentTerminal();
+    }
+  }
+
+  function setTaskTab(tab) {
+    state.taskTab = tab === 'terminal' ? 'terminal' : 'overview';
+    updateTaskTabUI();
+    if (state.taskTab === 'terminal') {
+      fetchCurrentTerminal();
+    } else if (state.selectedWorkstreamId) {
+      fetchWorkstreamActivity(state.selectedWorkstreamId);
+    }
+  }
+
+  function updateTaskTabUI() {
+    const isTerminal = state.taskTab === 'terminal';
+    els.tabOverview.classList.toggle('active', !isTerminal);
+    els.tabOverview.setAttribute('aria-selected', String(!isTerminal));
+    els.tabTerminal.classList.toggle('active', isTerminal);
+    els.tabTerminal.setAttribute('aria-selected', String(isTerminal));
+    els.panelOverview.hidden = isTerminal;
+    els.panelTerminal.hidden = !isTerminal;
+  }
+
+  // =========================================================================
+  // Rendering: Home Inbox, Task Overview, Outbox, Sidebar, Model Usage
+  // =========================================================================
+
+  const SECTION_META = {
+    needs_you: { label: 'Needs you', emptyHint: '' },
+    working: { label: 'Working', emptyHint: '' },
+    ready: { label: 'Ready & In Review', emptyHint: '' },
+    offline: { label: 'Offline on Mac', emptyHint: '' }
+  };
+
+  function renderAll() {
+    renderConnectionUI();
+    renderModelUsage();
+    renderHeaderBadges();
+    renderHomeInbox();
+    renderSidebar();
+    if (state.view === 'task') {
+      renderTaskOverview();
+      renderComposerState();
+    }
+  }
+
+  function renderHeaderBadges() {
+    const { counts } = buildInboxGroups(state.projects, state.seenAttention, 'all');
+
+    // Home header unread / waiting count
+    if (counts.needs_you > 0) {
+      els.inboxUnreadBadge.textContent = String(counts.needs_you);
+      els.inboxUnreadBadge.hidden = false;
+    } else {
+      els.inboxUnreadBadge.hidden = true;
+    }
+
+    // Home subtitle summary
+    if (counts.all === 0) {
+      els.homeSubtitle.textContent = state.connected ? 'No active workstreams' : 'Connecting…';
+    } else {
+      const parts = [];
+      if (counts.needs_you > 0) parts.push(`${counts.needs_you} ${counts.needs_you === 1 ? 'needs' : 'need'} you`);
+      if (counts.working > 0) parts.push(`${counts.working} working`);
+      if (parts.length === 0) parts.push(`${counts.all} workstream${counts.all === 1 ? '' : 's'}`);
+      if (state.lastConfirmedAt > 0) {
+        parts.push(`Updated ${formatRelativeTime(state.lastConfirmedAt).toLowerCase()}`);
+      }
+      els.homeSubtitle.textContent = parts.join(' · ');
+    }
+
+    // Back button badge: count *other* tasks needing attention while viewing one task
+    let otherWaiting = 0;
+    for (const proj of state.projects) {
+      for (const ws of (proj.workstreams || [])) {
+        if (ws.agentState === 'waiting' && ws.id !== state.selectedWorkstreamId) {
+          otherWaiting += 1;
+        }
+      }
+    }
+    if (otherWaiting > 0) {
+      els.backInboxBadge.textContent = String(otherWaiting);
+      els.backInboxBadge.hidden = false;
+    } else {
+      els.backInboxBadge.hidden = true;
+    }
+
+    // Drawer inbox badge
+    if (counts.needs_you > 0) {
+      els.drawerInboxCount.textContent = String(counts.needs_you);
+      els.drawerInboxCount.hidden = false;
+    } else {
+      els.drawerInboxCount.hidden = true;
+    }
+    els.drawerInboxBtn.classList.toggle('active', state.view === 'home');
+  }
+
+  function renderHomeInbox() {
+    const { sections, counts, totalVisible } = buildInboxGroups(
+      state.projects,
+      state.seenAttention,
+      state.homeFilter
+    );
+
+    // Filter pills & counts
+    els.countAll.textContent = String(counts.all);
+    els.countNeedsYou.textContent = String(counts.needs_you);
+    els.countWorking.textContent = String(counts.working);
+
+    const needsFilterBtn = els.homeFilters.querySelector('[data-filter="needs_you"]');
+    if (needsFilterBtn) {
+      needsFilterBtn.classList.toggle('has-items', counts.needs_you > 0);
+    }
+
+    els.homeFilters.querySelectorAll('.filter-pill').forEach((btn) => {
+      const active = btn.dataset.filter === state.homeFilter;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', String(active));
+    });
+
+    els.homeNewWsBtn.hidden = state.projects.length === 0;
+    els.inboxSections.replaceChildren();
+
+    if (totalVisible === 0) {
+      els.homeEmptyState.hidden = false;
+      if (state.projects.length === 0) {
+        els.emptyStateTitle.textContent = 'No projects on this Mac';
+        els.emptyStateBody.textContent = 'Add a project in Dockyard on your Mac and your workstreams will appear here automatically.';
+        els.emptyStateAction.hidden = true;
+      } else if (counts.all === 0) {
+        els.emptyStateTitle.textContent = 'Nothing on deck';
+        els.emptyStateBody.textContent = 'Start a workstream to launch a coding agent from your phone.';
+        els.emptyStateAction.textContent = 'Start a workstream';
+        els.emptyStateAction.hidden = false;
+      } else if (state.homeFilter === 'needs_you') {
+        els.emptyStateTitle.textContent = 'Nothing needs you right now';
+        els.emptyStateBody.textContent = counts.working > 0
+          ? `${counts.working} agent${counts.working === 1 ? ' is' : 's are'} working smoothly in the background.`
+          : 'All agents are clear. Switch to All to pick up another workstream.';
+        els.emptyStateAction.hidden = true;
+      } else {
+        els.emptyStateTitle.textContent = 'No agents currently working';
+        els.emptyStateBody.textContent = 'Switch to All to see idle or offline workstreams, or start a new one.';
+        els.emptyStateAction.hidden = true;
+      }
+      return;
+    }
+
+    els.homeEmptyState.hidden = true;
+    const shouldStagger = !state.hasAnimatedHome;
+    let cardIndex = 0;
+
+    for (const section of sections) {
+      const sectionEl = document.createElement('section');
+      sectionEl.className = 'inbox-section';
+
+      const headerEl = document.createElement('div');
+      headerEl.className = 'inbox-section-header';
+
+      const heading = document.createElement('h2');
+      heading.className = `section-heading ${section.bucket}`;
+      heading.textContent = SECTION_META[section.bucket]?.label || section.bucket;
+
+      const countEl = document.createElement('span');
+      countEl.className = 'section-count';
+      countEl.textContent = String(section.items.length);
+
+      headerEl.appendChild(heading);
+      headerEl.appendChild(countEl);
+      sectionEl.appendChild(headerEl);
+
+      const listEl = document.createElement('div');
+      listEl.className = 'inbox-card-list';
+
+      for (const item of section.items) {
+        const card = buildInboxCard(item, shouldStagger, cardIndex);
+        cardIndex += 1;
+        listEl.appendChild(card);
+      }
+
+      sectionEl.appendChild(listEl);
+      els.inboxSections.appendChild(sectionEl);
+    }
+
+    if (shouldStagger && cardIndex > 0) {
+      state.hasAnimatedHome = true;
+    }
+  }
+
+  function buildInboxCard(item, shouldStagger, cardIndex) {
+    const { project, workstream: ws, bucket, unread, title } = item;
+    const copy = resolveStatusCopy(ws);
+    const activity = state.activityByWorkstream.get(ws.id);
+
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = `inbox-card ${bucket}${shouldStagger ? ' stagger-in' : ''}`;
+    if (shouldStagger) {
+      card.style.setProperty('--stagger-delay', `${Math.min(cardIndex, 6) * 45}ms`);
+    }
+    card.dataset.workstreamId = ws.id;
+
+    // Top row: project + provider + title + status pill
+    const topRow = document.createElement('div');
+    topRow.className = 'inbox-card-top';
+
+    const titleGroup = document.createElement('div');
+    titleGroup.className = 'inbox-card-title-group';
+
+    const projRow = document.createElement('div');
+    projRow.className = 'inbox-card-project-row';
+
+    if (unread) {
+      const dot = document.createElement('span');
+      dot.className = 'unread-indicator';
+      dot.setAttribute('aria-label', 'Unread attention item');
+      projRow.appendChild(dot);
+    }
+
+    const providerWrap = document.createElement('span');
+    providerWrap.className = 'provider-inline';
+    providerWrap.appendChild(createProviderIconSpan(ws.codingCLI));
+    const projNameSpan = document.createElement('span');
+    projNameSpan.textContent = project.name || 'Project';
+    providerWrap.appendChild(projNameSpan);
+    projRow.appendChild(providerWrap);
+
+    const timeRef = ws.agentStateUpdatedAt || ws.lastAccessedAt;
+    const relTime = formatRelativeTime(timeRef);
+    if (relTime) {
+      const sep = document.createElement('span');
+      sep.textContent = '·';
+      const timeSpan = document.createElement('span');
+      timeSpan.textContent = relTime;
+      projRow.appendChild(sep);
+      projRow.appendChild(timeSpan);
+    }
+
+    const titleEl = document.createElement('div');
+    titleEl.className = 'inbox-card-title';
+    titleEl.textContent = title;
+
+    titleGroup.appendChild(projRow);
+    titleGroup.appendChild(titleEl);
+
+    const pill = document.createElement('span');
+    pill.className = `status-pill ${copy.pillClass}`;
+    const pillDot = document.createElement('span');
+    pillDot.className = 'dot';
+    pillDot.setAttribute('aria-hidden', 'true');
+    pill.appendChild(pillDot);
+    pill.appendChild(document.createTextNode(copy.pillLabel));
+
+    topRow.appendChild(titleGroup);
+    topRow.appendChild(pill);
+    card.appendChild(topRow);
+
+    // Contextual preview line (especially valuable for Needs You!)
+    const previewText = (activity && activity.summaryLine)
+      ? activity.summaryLine
+      : (bucket === 'needs_you'
+          ? 'Waiting for your response — tap to answer.'
+          : (ws.initialPromptPreview && title === ws.name ? ws.initialPromptPreview : ''));
+
+    if (previewText) {
+      const previewEl = document.createElement('div');
+      previewEl.className = 'inbox-card-preview';
+      previewEl.textContent = previewText;
+      card.appendChild(previewEl);
+    }
+
+    // Bottom metadata & next action cue
+    const footer = document.createElement('div');
+    footer.className = 'inbox-card-footer';
+
+    const tags = document.createElement('div');
+    tags.className = 'inbox-card-tags';
+
+    if (ws.branch && ws.branch !== title) {
+      const branchPill = document.createElement('span');
+      branchPill.className = 'meta-pill mono';
+      branchPill.textContent = ws.branch;
+      tags.appendChild(branchPill);
+    }
+
+    if (ws.pr && ws.pr.number) {
+      const checks = formatChecksBadge(ws.pr);
+      const prTone = checks
+        ? (checks.tone === 'passed' ? 'pr-passed' : (checks.tone === 'failed' ? 'pr-failed' : (checks.tone === 'pending' ? 'pr-pending' : 'pr-neutral')))
+        : 'pr-neutral';
+      const prPill = document.createElement('span');
+      prPill.className = `meta-pill ${prTone}`;
+      const prStateText = ws.pr.state === 'MERGED' ? 'merged' : (ws.pr.isDraft ? 'draft' : (checks && checks.tone !== 'unknown' ? checks.label.toLowerCase() : 'open'));
+      prPill.textContent = `PR #${ws.pr.number} · ${prStateText}`;
+      tags.appendChild(prPill);
+    }
+
+    if (ws.gitSummary) {
+      const ahead = Number(ws.gitSummary.commitsAhead) || 0;
+      const dirty = Number(ws.gitSummary.uncommittedCount) || 0;
+      if (ahead > 0) {
+        const cPill = document.createElement('span');
+        cPill.className = 'meta-pill';
+        cPill.textContent = `${ahead} commit${ahead === 1 ? '' : 's'}`;
+        tags.appendChild(cPill);
+      }
+      if (dirty > 0) {
+        const dPill = document.createElement('span');
+        dPill.className = 'meta-pill';
+        dPill.textContent = `±${dirty} file${dirty === 1 ? '' : 's'}`;
+        tags.appendChild(dPill);
+      }
+    }
+
+    if (ws.capabilities?.reportsSubagentState && ws.activeSubagents > 0) {
+      const subPill = document.createElement('span');
+      subPill.className = 'meta-pill helper';
+      subPill.textContent = `${ws.activeSubagents} helper${ws.activeSubagents === 1 ? '' : 's'}`;
+      tags.appendChild(subPill);
+    }
+
+    if (ws.chromeActive) {
+      const chromePill = document.createElement('span');
+      chromePill.className = 'meta-pill chrome';
+      chromePill.textContent = 'Browser active';
+      tags.appendChild(chromePill);
+    }
+
+    if (Array.isArray(ws.listeningPorts) && ws.listeningPorts.length > 0) {
+      const firstPort = parseInt(ws.listeningPorts[0], 10);
+      if (firstPort > 0 && firstPort <= 65535) {
+        const portPill = document.createElement('span');
+        portPill.className = 'meta-pill';
+        portPill.textContent = `:${firstPort}`;
+        tags.appendChild(portPill);
+      }
+    }
+
+    const cta = document.createElement('span');
+    cta.className = 'inbox-cta-cue';
+    cta.textContent = `${copy.nextActionCue} →`;
+
+    footer.appendChild(tags);
+    footer.appendChild(cta);
+    card.appendChild(footer);
+
+    card.addEventListener('click', () => {
+      openTask(ws.id, { tab: 'overview' });
+    });
+
+    return card;
+  }
+
+  function renderTaskOverview() {
+    const found = findWorkstream(state.selectedWorkstreamId);
+    if (!found) {
+      navigateToHome(true);
+      return;
+    }
+
+    const { project, workstream: ws } = found;
+    const copy = resolveStatusCopy(ws);
+    const activity = state.activityByWorkstream.get(ws.id);
+
+    const displayTitle = workstreamDisplayTitle(ws);
+    // Header title
+    els.currentWsName.textContent = displayTitle;
+    els.currentWsBranch.textContent = `${project.name} · ${ws.branch || ws.name}`;
+
+    // Status hero card
+    els.taskStatusCard.classList.toggle('waiting', ws.agentState === 'waiting');
+    els.taskStatusBadge.className = `status-pill ${copy.pillClass}`;
+    els.taskStatusLabel.textContent = copy.pillLabel;
+
+    const updatedRef = ws.agentStateUpdatedAt || state.serverGeneratedAt || state.lastConfirmedAt;
+    const rel = formatRelativeTime(updatedRef);
+    els.taskFreshness.textContent = rel ? `Updated ${rel.toLowerCase()}` : 'Live';
+
+    if (els.taskHeroTitle) {
+      els.taskHeroTitle.textContent = displayTitle;
+    }
+    els.taskStatusExplanation.textContent = copy.explanation;
+
+    // Task goal / description (only if richer than title or explicitly present)
+    const fullDesc = typeof ws.taskDescription === 'string' ? ws.taskDescription.trim() : '';
+    if (fullDesc && fullDesc !== workstreamDisplayTitle(ws)) {
+      els.taskGoalText.textContent = fullDesc;
+      els.taskGoalText.hidden = false;
+    } else {
+      els.taskGoalText.hidden = true;
+    }
+
+    // Meta chips: provider, branch, ports
+    els.taskMetaChips.replaceChildren();
+
+    const providerChip = document.createElement('span');
+    providerChip.className = 'meta-pill';
+    providerChip.appendChild(createProviderIconSpan(ws.codingCLI));
+    providerChip.appendChild(document.createTextNode(ws.codingCLIName || ws.codingCLI || 'Agent'));
+    els.taskMetaChips.appendChild(providerChip);
+
+    if (ws.branch) {
+      const branchChip = document.createElement('span');
+      branchChip.className = 'meta-pill mono';
+      branchChip.textContent = ws.branch;
+      els.taskMetaChips.appendChild(branchChip);
+    }
+
+    if (ws.chromeActive) {
+      const chromeChip = document.createElement('span');
+      chromeChip.className = 'meta-pill chrome';
+      chromeChip.textContent = 'Browser tool active';
+      els.taskMetaChips.appendChild(chromeChip);
+    }
+
+    // Truthful Approval Controls (P0.2)
+    const showApproval = canShowApprovalControls(ws, activity);
+    els.taskApprovalBar.hidden = !showApproval;
+    els.btnApprove.disabled = state.isSendingAction || !state.connected;
+    els.btnDeny.disabled = state.isSendingAction || !state.connected;
+
+    // Secondary Actions: Focus Reply (when waiting without approval buttons) + Safe 2-tap Stop Agent (when working)
+    const showFocusReply = ws.agentState === 'waiting' && ws.tmuxActive !== false && !showApproval;
+    const showStopAgent = ws.agentState === 'working' && ws.tmuxActive !== false;
+    els.btnFocusReply.hidden = !showFocusReply;
+    els.btnInterruptSafe.hidden = !showStopAgent;
+    els.taskSecondaryActions.hidden = !showFocusReply && !showStopAgent;
+
+    const isArmed = Date.now() < state.interruptArmedUntil;
+    els.btnInterruptSafe.classList.toggle('armed', isArmed);
+    els.btnInterruptSafe.textContent = isArmed ? 'Tap again to interrupt (Ctrl+C)' : 'Stop agent';
+
+    // Offline notice
+    const isOffline = ws.tmuxActive === false;
+    els.taskOfflineNotice.hidden = !isOffline;
+    if (isOffline) {
+      if (state.host && state.host.tmuxInstalled === false) {
+        els.taskOfflineText.textContent = 'Tmux is not installed on your Mac. Install tmux (brew install tmux) to control agents remotely.';
+      } else if (state.host && state.host.tmuxEnabled === false) {
+        els.taskOfflineText.textContent = 'Persistent Sessions (Tmux Mode) is disabled in Dockyard Mac settings. Enable it and reopen this workstream to reply from your phone.';
+      } else {
+        els.taskOfflineText.textContent = 'This workstream is not currently attached to a tmux session on your Mac, so remote replies cannot be delivered yet.';
+      }
+    }
+
+    // Verified Helpers Card (ONLY when provider reports real subagent events!)
+    const verifiedSubagents = (ws.capabilities?.reportsSubagentState && Array.isArray(ws.subagents))
+      ? ws.subagents
+      : [];
+    if (verifiedSubagents.length > 0) {
+      els.taskHelpersCard.hidden = false;
+      els.taskHelpersCount.textContent = String(verifiedSubagents.length);
+      els.taskHelpersList.replaceChildren();
+      for (const sub of verifiedSubagents) {
+        const li = document.createElement('li');
+        li.className = 'helper-row';
+        const nameWrap = document.createElement('span');
+        nameWrap.className = 'helper-name';
+        const dot = document.createElement('span');
+        dot.className = 'helper-dot';
+        dot.setAttribute('aria-hidden', 'true');
+        nameWrap.appendChild(dot);
+        nameWrap.appendChild(document.createTextNode(sub.type || 'Helper'));
+
+        const timeSpan = document.createElement('span');
+        timeSpan.className = 'helper-time';
+        timeSpan.textContent = formatRelativeTime(sub.updatedAt) || 'Active';
+
+        li.appendChild(nameWrap);
+        li.appendChild(timeSpan);
+        els.taskHelpersList.appendChild(li);
+      }
+    } else {
+      els.taskHelpersCard.hidden = true;
+    }
+
+    // Outcome & Evidence Summary Card (P0.3)
+    renderOutcomeCard(ws, activity);
+
+    // Activity Timeline Card (P0.3)
+    renderActivityCard(ws, activity);
+
+    // Outbox Card
+    renderOutboxCard(ws);
+  }
+
+  function renderOutcomeCard(ws, activity) {
+    const outcome = (activity && activity.outcome) ? activity.outcome : {
+      branch: ws.branch || ws.name,
+      baseBranch: 'main',
+      commitsAhead: Number(ws.gitSummary?.commitsAhead) || 0,
+      uncommittedCount: Number(ws.gitSummary?.uncommittedCount) || 0,
+      hasUnpushedCommits: Boolean(ws.gitSummary?.hasUnpushedCommits),
+      recentCommits: [],
+      changedFiles: [],
+      changedFilesTruncated: false,
+      pr: ws.pr || null,
+      listeningPorts: Array.isArray(ws.listeningPorts) ? ws.listeningPorts : []
+    };
+
+    if (!hasOutcomeEvidence(outcome)) {
+      els.taskOutcomeCard.hidden = true;
+      return;
+    }
+
+    els.taskOutcomeCard.hidden = false;
+    const isCompleteOutcome = Boolean(
+      (outcome.pr && outcome.pr.state === 'MERGED') ||
+      (ws.agentState === 'idle' && (outcome.commitsAhead > 0 || outcome.pr))
+    );
+    els.taskOutcomeCard.classList.toggle('complete', isCompleteOutcome);
+
+    // Right-hand outcome badge
+    if (outcome.pr && outcome.pr.state === 'MERGED') {
+      els.taskOutcomeBadge.textContent = 'Merged';
+    } else if (ws.agentState === 'idle' && (outcome.commitsAhead > 0 || outcome.uncommittedCount > 0)) {
+      els.taskOutcomeBadge.textContent = 'Ready to verify';
+    } else if (ws.agentState === 'working') {
+      els.taskOutcomeBadge.textContent = 'In progress';
+    } else {
+      els.taskOutcomeBadge.textContent = outcome.baseBranch ? `vs ${outcome.baseBranch}` : '';
+    }
+
+    // Stats row
+    els.taskOutcomeStats.replaceChildren();
+    const commitsAhead = Number(outcome.commitsAhead) || 0;
+    const uncommittedCount = Number(outcome.uncommittedCount) || 0;
+
+    if (commitsAhead > 0) {
+      const pill = document.createElement('span');
+      pill.className = 'outcome-stat-pill';
+      pill.textContent = `${commitsAhead} commit${commitsAhead === 1 ? '' : 's'} ahead`;
+      els.taskOutcomeStats.appendChild(pill);
+    }
+
+    if (uncommittedCount > 0) {
+      const pill = document.createElement('span');
+      pill.className = 'outcome-stat-pill warn';
+      pill.textContent = `${uncommittedCount} uncommitted file${uncommittedCount === 1 ? '' : 's'}`;
+      els.taskOutcomeStats.appendChild(pill);
+    }
+
+    if (outcome.hasUnpushedCommits) {
+      const pill = document.createElement('span');
+      pill.className = 'outcome-stat-pill';
+      pill.textContent = 'Unpushed commits';
+      els.taskOutcomeStats.appendChild(pill);
+    }
+
+    if (outcome.pr && outcome.pr.hasConflicts) {
+      const pill = document.createElement('span');
+      pill.className = 'outcome-stat-pill danger';
+      pill.textContent = 'Merge conflicts';
+      els.taskOutcomeStats.appendChild(pill);
+    }
+
+    // Evidence links row (PR, CI checks, GitHub branch, local preview ports)
+    els.taskOutcomeLinks.replaceChildren();
+    let linkCount = 0;
+
+    if (outcome.pr && outcome.pr.number) {
+      const pr = outcome.pr;
+      const prState = pr.state === 'MERGED' ? 'Merged' : (pr.isDraft ? 'Draft' : (pr.state === 'CLOSED' ? 'Closed' : 'Open'));
+      const safePrUrl = sanitizeGitHostUrl(pr.url);
+      if (safePrUrl) {
+        const a = document.createElement('a');
+        a.className = 'evidence-link-btn';
+        a.href = safePrUrl;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.textContent = `PR #${pr.number} · ${prState} ↗`;
+        els.taskOutcomeLinks.appendChild(a);
+        linkCount += 1;
+      }
+
+      const checks = formatChecksBadge(pr);
+      if (checks) {
+        const badge = document.createElement('span');
+        badge.className = `checks-badge ${checks.tone}`;
+        const dot = document.createElement('span');
+        dot.className = 'dot';
+        dot.setAttribute('aria-hidden', 'true');
+        badge.appendChild(dot);
+        badge.appendChild(document.createTextNode(checks.label));
+        els.taskOutcomeLinks.appendChild(badge);
+        linkCount += 1;
+      }
+    }
+
+    const safeBranchUrl = sanitizeGitHostUrl(outcome.githubBranchUrl);
+    if (safeBranchUrl) {
+      const a = document.createElement('a');
+      a.className = 'evidence-link-btn secondary';
+      a.href = safeBranchUrl;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = 'GitHub branch ↗';
+      els.taskOutcomeLinks.appendChild(a);
+      linkCount += 1;
+    }
+
+    if (Array.isArray(outcome.listeningPorts)) {
+      for (const port of outcome.listeningPorts) {
+        const portNum = parseInt(port, 10);
+        if (portNum > 0 && portNum <= 65535) {
+          const a = document.createElement('a');
+          a.className = 'evidence-link-btn secondary';
+          a.href = `http://${window.location.hostname}:${portNum}`;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          a.textContent = `Preview :${portNum} ↗`;
+          els.taskOutcomeLinks.appendChild(a);
+          linkCount += 1;
+        }
+      }
+    }
+
+    els.taskOutcomeLinks.hidden = linkCount === 0;
+
+    // Progressive disclosure for recent commits & modified files
+    const recentCommits = Array.isArray(outcome.recentCommits) ? outcome.recentCommits : [];
+    const changedFiles = Array.isArray(outcome.changedFiles) ? outcome.changedFiles : [];
+    if (recentCommits.length === 0 && changedFiles.length === 0) {
+      els.taskOutcomeDisclosureWrap.hidden = true;
+      return;
+    }
+
+    els.taskOutcomeDisclosureWrap.hidden = false;
+    const summaryParts = [];
+    if (recentCommits.length > 0) summaryParts.push(`${recentCommits.length} commit${recentCommits.length === 1 ? '' : 's'}`);
+    if (changedFiles.length > 0) summaryParts.push(`${uncommittedCount || changedFiles.length} file${(uncommittedCount || changedFiles.length) === 1 ? '' : 's'}`);
+    els.outcomeDisclosureLabel.textContent = `Inspect ${summaryParts.join(' & ')}`;
+    els.btnToggleOutcomeDetails.setAttribute('aria-expanded', String(state.outcomeDetailsExpanded));
+    els.taskOutcomeDetails.hidden = !state.outcomeDetailsExpanded;
+
+    if (state.outcomeDetailsExpanded) {
+      els.taskOutcomeDetails.replaceChildren();
+
+      if (recentCommits.length > 0) {
+        const block = document.createElement('div');
+        const subhead = document.createElement('div');
+        subhead.className = 'outcome-subhead';
+        subhead.textContent = 'Recent commits';
+        block.appendChild(subhead);
+
+        const ul = document.createElement('ul');
+        ul.className = 'outcome-list';
+        for (const c of recentCommits) {
+          const li = document.createElement('li');
+          li.className = 'outcome-commit-row';
+          const hash = document.createElement('span');
+          hash.className = 'commit-hash';
+          hash.textContent = c.hash || '';
+          const subj = document.createElement('span');
+          subj.className = 'commit-subject';
+          subj.textContent = c.subject || '';
+          li.appendChild(hash);
+          li.appendChild(subj);
+          ul.appendChild(li);
+        }
+        block.appendChild(ul);
+        els.taskOutcomeDetails.appendChild(block);
+      }
+
+      if (changedFiles.length > 0) {
+        const block = document.createElement('div');
+        const subhead = document.createElement('div');
+        subhead.className = 'outcome-subhead';
+        subhead.textContent = 'Uncommitted changes';
+        block.appendChild(subhead);
+
+        const ul = document.createElement('ul');
+        ul.className = 'outcome-list';
+        for (const f of changedFiles) {
+          const li = document.createElement('li');
+          li.className = 'outcome-file-row';
+          const tag = document.createElement('span');
+          const status = f.status === 'untracked' ? 'untracked' : 'modified';
+          tag.className = `file-status-tag ${status}`;
+          tag.textContent = status === 'untracked' ? 'NEW' : 'MOD';
+          const filePath = document.createElement('span');
+          filePath.className = 'file-path-text';
+          filePath.textContent = f.path || '';
+          li.appendChild(tag);
+          li.appendChild(filePath);
+          ul.appendChild(li);
+        }
+        block.appendChild(ul);
+        if (outcome.changedFilesTruncated && uncommittedCount > changedFiles.length) {
+          const more = document.createElement('div');
+          more.className = 'outcome-truncated-note';
+          more.textContent = `+${uncommittedCount - changedFiles.length} more files on disk`;
+          block.appendChild(more);
+        }
+        els.taskOutcomeDetails.appendChild(block);
+      }
+    }
+  }
+
+  function renderActivityCard(ws, activity) {
+    const isRaw = state.activityMode === 'raw';
+    els.btnActivityTimeline.classList.toggle('active', !isRaw);
+    els.btnActivityTimeline.setAttribute('aria-selected', String(!isRaw));
+    els.btnActivityRaw.classList.toggle('active', isRaw);
+    els.btnActivityRaw.setAttribute('aria-selected', String(isRaw));
+
+    els.taskTimelineList.hidden = isRaw;
+    els.taskActivityBody.hidden = !isRaw;
+
+    const truthNote = resolveProviderTruthNote(ws, activity && activity.providerDetail);
+    if (truthNote) {
+      els.taskProviderTruthNote.textContent = truthNote;
+      els.taskProviderTruthNote.hidden = false;
+    } else {
+      els.taskProviderTruthNote.hidden = true;
+    }
+
+    els.taskTimelineList.replaceChildren();
+    els.taskActivityBody.replaceChildren();
+    els.taskActivityBody.classList.remove('muted');
+
+    if (!activity) {
+      els.taskActivityTime.textContent = '';
+      els.taskTimelineMeta.textContent = '';
+      const msg = ws.tmuxActive === false
+        ? 'No live activity while session is offline.'
+        : 'Fetching latest activity…';
+      if (isRaw) {
+        els.taskActivityBody.classList.add('muted');
+        els.taskActivityBody.textContent = msg;
+      } else {
+        const li = document.createElement('li');
+        li.className = 'timeline-empty';
+        li.textContent = msg;
+        els.taskTimelineList.appendChild(li);
+      }
+      return;
+    }
+
+    els.taskActivityTime.textContent = activity.capturedAt ? formatRelativeTime(activity.capturedAt) : '';
+
+    if (activity.tmuxActive === false) {
+      els.taskTimelineMeta.textContent = 'Session offline';
+      const msg = 'Session is currently offline on your Mac.';
+      if (isRaw) {
+        els.taskActivityBody.classList.add('muted');
+        els.taskActivityBody.textContent = msg;
+      } else {
+        const li = document.createElement('li');
+        li.className = 'timeline-empty';
+        li.textContent = msg;
+        els.taskTimelineList.appendChild(li);
+      }
+      return;
+    }
+
+    // Populate raw lines panel
+    const lines = Array.isArray(activity.lines) ? activity.lines : [];
+    if (lines.length === 0) {
+      els.taskActivityBody.classList.add('muted');
+      els.taskActivityBody.textContent = 'No recent output lines yet.';
+    } else {
+      for (const line of lines) {
+        const div = document.createElement('div');
+        div.className = 'activity-line';
+        div.textContent = line;
+        els.taskActivityBody.appendChild(div);
+      }
+      els.taskActivityBody.scrollTop = els.taskActivityBody.scrollHeight;
+    }
+
+    // Populate grouped milestone timeline
+    const milestones = Array.isArray(activity.milestones) ? activity.milestones : [];
+    const groupedNoise = Number(activity.groupedNoiseCount) || 0;
+
+    if (milestones.length === 0) {
+      els.taskTimelineMeta.textContent = '';
+      const li = document.createElement('li');
+      li.className = 'timeline-empty';
+      li.textContent = lines.length > 0
+        ? 'No major milestones yet — switch to Raw to view recent lines.'
+        : 'Waiting for agent activity…';
+      els.taskTimelineList.appendChild(li);
+      return;
+    }
+
+    const metaParts = [`${milestones.length} milestone${milestones.length === 1 ? '' : 's'}`];
+    if (groupedNoise > 0) {
+      metaParts.push(`${groupedNoise} verbose line${groupedNoise === 1 ? '' : 's'} grouped`);
+    }
+    els.taskTimelineMeta.textContent = metaParts.join(' · ');
+
+    for (const item of milestones) {
+      const meta = milestoneKindMeta(item.kind);
+      const li = document.createElement('li');
+      li.className = `timeline-item ${meta.tone}`;
+
+      const rail = document.createElement('div');
+      rail.className = 'timeline-rail';
+      rail.setAttribute('aria-hidden', 'true');
+      const dot = document.createElement('span');
+      dot.className = 'timeline-dot';
+      const connector = document.createElement('span');
+      connector.className = 'timeline-line';
+      rail.appendChild(dot);
+      rail.appendChild(connector);
+
+      const content = document.createElement('div');
+      content.className = 'timeline-content';
+
+      const topRow = document.createElement('div');
+      topRow.className = 'timeline-top-row';
+      const kindTag = document.createElement('span');
+      kindTag.className = 'timeline-kind-tag';
+      kindTag.textContent = meta.label;
+      topRow.appendChild(kindTag);
+
+      const grouped = Number(item.groupedCount) || 1;
+      if (grouped > 1) {
+        const gPill = document.createElement('span');
+        gPill.className = 'timeline-grouped-pill';
+        gPill.textContent = `×${grouped} grouped`;
+        topRow.appendChild(gPill);
+      }
+
+      const headline = document.createElement('div');
+      headline.className = 'timeline-headline';
+      headline.textContent = item.title || '';
+
+      content.appendChild(topRow);
+      content.appendChild(headline);
+
+      if (item.detail && item.detail !== item.title) {
+        const detail = document.createElement('div');
+        detail.className = 'timeline-detail';
+        detail.textContent = item.detail;
+        content.appendChild(detail);
+      }
+
+      li.appendChild(rail);
+      li.appendChild(content);
+      els.taskTimelineList.appendChild(li);
+    }
+  }
+
+  function renderOutboxCard(ws) {
+    const entries = state.outboxByWorkstream.get(ws.id) || [];
+    if (entries.length === 0) {
+      els.taskOutboxCard.hidden = true;
+      return;
+    }
+
+    // Upgrade delivered entries to 'resumed' when agent transitioned to working after delivery
+    let mutated = false;
+    const stateUpdatedMs = parseTimestampMs(ws.agentStateUpdatedAt);
+    for (const entry of entries) {
+      if (entry.status === 'delivered' && ws.agentState === 'working') {
+        const deliveredMs = parseTimestampMs(entry.deliveredAt) || entry.createdAt;
+        if (!stateUpdatedMs || stateUpdatedMs >= deliveredMs - 2000) {
+          entry.status = 'resumed';
+          mutated = true;
+        }
+      }
+    }
+    if (mutated) saveOutbox();
+
+    els.taskOutboxCard.hidden = false;
+    els.taskOutboxList.replaceChildren();
+
+    // Newest first
+    const recent = entries.slice().reverse();
+    for (const entry of recent) {
+      const li = document.createElement('li');
+      li.className = `outbox-item ${entry.status === 'failed' ? 'failed' : ''}`;
+
+      const textDiv = document.createElement('div');
+      textDiv.className = 'outbox-item-text';
+      textDiv.textContent = entry.label;
+      li.appendChild(textDiv);
+
+      const footer = document.createElement('div');
+      footer.className = 'outbox-item-footer';
+
+      const statusSpan = document.createElement('span');
+      statusSpan.className = `outbox-status ${entry.status}`;
+      if (entry.status === 'pending') {
+        statusSpan.textContent = 'Sending to Mac…';
+      } else if (entry.status === 'resumed') {
+        statusSpan.textContent = `Accepted · agent working (${formatRelativeTime(entry.deliveredAt || entry.createdAt)})`;
+      } else if (entry.status === 'delivered') {
+        const dupNote = entry.duplicate ? ' (already delivered)' : '';
+        statusSpan.textContent = `Delivered to session${dupNote} · ${formatRelativeTime(entry.deliveredAt || entry.createdAt)}`;
+      } else {
+        statusSpan.textContent = entry.error || 'Delivery failed';
+      }
+      footer.appendChild(statusSpan);
+
+      if (entry.status === 'failed' && entry.retryPayload) {
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'outbox-retry-btn';
+        retryBtn.textContent = 'Retry';
+        retryBtn.addEventListener('click', () => {
+          retryOutboxEntry(ws.id, entry.clientMessageId);
+        });
+        footer.appendChild(retryBtn);
+      }
+
+      li.appendChild(footer);
+      els.taskOutboxList.appendChild(li);
+    }
+  }
+
+  function renderComposerState() {
+    const found = findWorkstream(state.selectedWorkstreamId);
+    const ws = found ? found.workstream : null;
+    const isOffline = !ws || ws.tmuxActive === false;
+    const hasText = els.promptInput.value.trim().length > 0;
+    const hasReadyAttachment = Boolean(state.pendingAttachment && state.pendingAttachment.status === 'ready');
+    const isUploading = Boolean(state.pendingAttachment && state.pendingAttachment.status === 'uploading');
+
+    if (ws && ws.agentState === 'waiting' && ws.tmuxActive !== false) {
+      els.promptInput.placeholder = 'Reply to agent…';
+    } else if (isOffline) {
+      els.promptInput.placeholder = 'Offline — draft saved…';
+    } else {
+      els.promptInput.placeholder = 'Message agent…';
+    }
+
+    els.sendBtn.disabled = state.isSendingReply || isUploading || (!hasText && !hasReadyAttachment);
+
+    if (state.isSendingReply) {
+      els.sendBtn.replaceChildren();
+      const spinner = document.createElement('span');
+      spinner.className = 'btn-spinner';
+      spinner.setAttribute('aria-hidden', 'true');
+      els.sendBtn.appendChild(spinner);
+    } else {
+      els.sendBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>';
+    }
+
+    // Composer inline banner
+    const banner = state.failedSendInfo;
+    if (banner && banner.workstreamId === state.selectedWorkstreamId) {
+      els.composerStatusBanner.hidden = false;
+      els.composerStatusBanner.className = `composer-status-banner ${banner.type || 'error'}`;
+      els.composerStatusText.textContent = banner.message;
+      els.composerRetryBtn.hidden = !banner.canRetry;
+    } else {
+      els.composerStatusBanner.hidden = true;
+    }
+
+    // Attachment preview strip
+    const att = state.pendingAttachment;
+    if (att) {
+      els.attachmentStrip.hidden = false;
+      els.attachmentStrip.className = `attachment-strip ${att.status}`;
+      if (att.previewUrl && els.attachmentThumb.src !== att.previewUrl) {
+        els.attachmentThumb.src = att.previewUrl;
+      }
+      els.attachmentName.textContent = att.name || 'Photo';
+      if (att.status === 'uploading') {
+        els.attachmentState.textContent = 'Uploading to Mac…';
+        els.attachmentRetryBtn.hidden = true;
+      } else if (att.status === 'ready') {
+        els.attachmentState.textContent = 'Attached · ready to send';
+        els.attachmentRetryBtn.hidden = true;
+      } else {
+        els.attachmentState.textContent = att.error || 'Upload failed';
+        els.attachmentRetryBtn.hidden = false;
+      }
+    } else {
+      els.attachmentStrip.hidden = true;
+    }
+  }
+
+  function renderSidebar() {
+    els.drawerContent.replaceChildren();
+
+    if (!state.projects || state.projects.length === 0) {
+      const emptyMsg = document.createElement('div');
+      emptyMsg.className = 'empty-projects-msg';
+      emptyMsg.textContent = 'No active projects found';
+      els.drawerContent.appendChild(emptyMsg);
+      return;
+    }
+
+    for (const proj of state.projects) {
+      const groupEl = document.createElement('div');
+      groupEl.className = 'project-group';
+
+      const headerEl = document.createElement('div');
+      headerEl.className = 'project-header';
+
+      const titleEl = document.createElement('div');
+      titleEl.className = 'project-title';
+      titleEl.textContent = proj.name || 'Untitled';
+      headerEl.appendChild(titleEl);
+
+      const addBtn = document.createElement('button');
+      addBtn.type = 'button';
+      addBtn.className = 'add-ws-btn';
+      addBtn.title = `New workstream in ${proj.name}`;
+      addBtn.setAttribute('aria-label', `New workstream in ${proj.name}`);
+      addBtn.textContent = '+';
+      addBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openNewWorkstreamModal(proj, addBtn);
+      });
+
+      headerEl.appendChild(addBtn);
+      groupEl.appendChild(headerEl);
+
+      for (const ws of (proj.workstreams || [])) {
+        const isSelected = state.view === 'task' && ws.id === state.selectedWorkstreamId;
+        const copy = resolveStatusCopy(ws);
+
+        const row = document.createElement('div');
+        row.className = 'drawer-ws-row';
+
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = `workstream-card ${isSelected ? 'selected' : ''}`;
+        card.dataset.id = ws.id;
+
+        const rowTop = document.createElement('div');
+        rowTop.className = 'ws-row-top';
+
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'ws-name';
+        nameSpan.textContent = workstreamDisplayTitle(ws);
+
+        const badge = document.createElement('span');
+        badge.className = `status-pill ${copy.pillClass}`;
+        const dot = document.createElement('span');
+        dot.className = 'dot';
+        dot.setAttribute('aria-hidden', 'true');
+        badge.appendChild(dot);
+        badge.appendChild(document.createTextNode(copy.pillLabel));
+
+        rowTop.appendChild(nameSpan);
+        rowTop.appendChild(badge);
+        card.appendChild(rowTop);
+
+        const branchEl = document.createElement('div');
+        branchEl.className = 'ws-branch';
+        branchEl.textContent = ws.branch || ws.name || '';
+        card.appendChild(branchEl);
+
+        card.addEventListener('click', () => {
+          openTask(ws.id, { tab: 'overview' });
+        });
+
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'close-ws-btn';
+        closeBtn.title = `Archive ${ws.name}`;
+        closeBtn.setAttribute('aria-label', `Archive ${ws.name}`);
+        closeBtn.textContent = '✕';
+        closeBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          openArchiveModal(proj, ws, closeBtn);
+        });
+
+        row.appendChild(card);
+        row.appendChild(closeBtn);
+        groupEl.appendChild(row);
+      }
+
+      els.drawerContent.appendChild(groupEl);
+    }
+  }
+
+  function remainingHealthClass(val) {
+    if (val === null || val === undefined) return '';
+    if (val <= 10) return 'danger';
+    if (val <= 20) return 'warning';
+    return 'healthy';
+  }
+
+  function formatResetTime(isoStr) {
+    if (!isoStr) return '';
+    try {
+      const d = new Date(isoStr);
+      if (isNaN(d.getTime())) return isoStr;
+      return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' ' + d.toLocaleDateString([], { weekday: 'short' });
+    } catch (_) {
+      return isoStr;
+    }
+  }
+
+  async function triggerUsageRefresh() {
+    try {
+      await apiFetch('/api/usage/refresh', { method: 'POST' });
+    } catch (_) {
+      // Ignore network errors
+    }
+  }
+
+  function renderModelUsage() {
+    if (!els.modelUsageStrip) return;
+    els.modelUsageStrip.replaceChildren();
+
+    const usageList = state.modelUsage || [];
+    if (!usageList.length) {
+      els.modelUsageStrip.hidden = true;
+      return;
+    }
+
+    els.modelUsageStrip.hidden = false;
+
+    for (const item of usageList) {
+      const providerKey = (item.provider || '').toLowerCase();
+      const pill = document.createElement('button');
+      pill.type = 'button';
+      pill.className = 'model-usage-pill';
+      pill.setAttribute('data-provider', providerKey);
+
+      const fiveHourText = (item.fiveHourRemaining !== undefined && item.fiveHourRemaining !== null)
+        ? `${item.fiveHourRemaining}%`
+        : '--';
+      const weeklyText = (item.weeklyRemaining !== undefined && item.weeklyRemaining !== null)
+        ? `${item.weeklyRemaining}%`
+        : '--';
+
+      const summaryLabel = `${item.name || providerKey}: ${fiveHourText} 5-hour remaining, ${weeklyText} weekly remaining`;
+      pill.title = summaryLabel;
+      pill.setAttribute('aria-label', summaryLabel);
+
+      pill.appendChild(createProviderIconSpan(providerKey));
+
+      const numbersDiv = document.createElement('span');
+      numbersDiv.className = 'model-usage-numbers';
+
+      const hSpan = document.createElement('span');
+      hSpan.className = `model-usage-val ${remainingHealthClass(item.fiveHourRemaining)}`;
+      hSpan.textContent = fiveHourText;
+
+      const wSpan = document.createElement('span');
+      wSpan.className = `model-usage-val ${remainingHealthClass(item.weeklyRemaining)}`;
+      wSpan.textContent = weeklyText;
+
+      numbersDiv.appendChild(hSpan);
+      numbersDiv.appendChild(wSpan);
+      pill.appendChild(numbersDiv);
+
+      pill.addEventListener('click', (e) => {
+        e.stopPropagation();
+        let details = `${item.name || providerKey}\n5h remaining: ${fiveHourText}\nWeekly remaining: ${weeklyText}`;
+        if (item.resetsAt5h) details += `\n5h resets: ${formatResetTime(item.resetsAt5h)}`;
+        if (item.resetsAtWeekly) details += `\nWeekly resets: ${formatResetTime(item.resetsAtWeekly)}`;
+        showToast(details);
+        triggerUsageRefresh();
+      });
+
+      els.modelUsageStrip.appendChild(pill);
+    }
+  }
+
+  // =========================================================================
+  // Reliable Idempotent Reply & Action Loop (P0.2)
+  // =========================================================================
+
+  function recordOutboxEntry(wsId, entry) {
+    if (!wsId || !UUID_REGEX.test(wsId)) return;
+    let list = state.outboxByWorkstream.get(wsId);
+    if (!Array.isArray(list)) {
+      list = [];
+      state.outboxByWorkstream.set(wsId, list);
+    }
+    const existingIdx = list.findIndex(item => item.clientMessageId === entry.clientMessageId);
+    if (existingIdx >= 0) {
+      list[existingIdx] = Object.assign({}, list[existingIdx], entry);
+    } else {
+      list.push(entry);
+    }
+    saveOutbox();
+    if (state.view === 'task' && state.selectedWorkstreamId === wsId) {
+      const found = findWorkstream(wsId);
+      if (found) renderOutboxCard(found.workstream);
+    }
+  }
+
+  function friendlyDeliveryError(status, json, networkErr) {
+    if (networkErr) {
+      return 'Connection lost — message was not confirmed. Your draft is safe; tap Retry when back online.';
+    }
+    const reason = json && json.reason;
+    if (reason === 'session_offline' || status === 409) {
+      return 'Agent session is offline on your Mac. Open this workstream on Mac, then tap Retry.';
+    }
+    if (reason === 'workstream_not_found' || status === 404) {
+      return 'This workstream was removed on your Mac.';
+    }
+    if (reason === 'delivery_failed' || status === 502) {
+      return 'Your Mac could not deliver input to the terminal pane. Tap Retry.';
+    }
+    return (json && json.error) || `Delivery failed (HTTP ${status}). Your draft is preserved.`;
+  }
+
+  function composeReplyPayload() {
+    const rawText = els.promptInput.value.trim();
+    const attPath = (state.pendingAttachment && state.pendingAttachment.status === 'ready')
+      ? state.pendingAttachment.path
+      : null;
+
+    if (!rawText && !attPath) return null;
+
+    let combinedText = rawText;
+    if (attPath) {
+      combinedText = rawText ? `${rawText} ${attPath}` : attPath;
+    }
+
+    const displayLabel = attPath
+      ? (rawText ? `${rawText} [Photo attached]` : '[Photo attached]')
+      : rawText;
+
+    return { text: combinedText, label: displayLabel };
+  }
+
+  async function sendPrompt() {
+    const wsId = state.selectedWorkstreamId;
+    if (!wsId || state.isSendingReply) return;
+
+    const payload = composeReplyPayload();
+    if (!payload) return;
+
+    const found = findWorkstream(wsId);
+    if (found && found.workstream.tmuxActive === false) {
+      state.failedSendInfo = {
+        workstreamId: wsId,
+        type: 'error',
+        message: 'Agent session is offline on your Mac. Your draft is saved — reconnect the session on Mac, then tap Retry.',
+        canRetry: true
+      };
+      renderComposerState();
+      return;
+    }
+
+    const clientMessageId = replyIdTracker.getOrCreateId(wsId, payload.text);
+    state.isSendingReply = true;
+    state.failedSendInfo = {
+      workstreamId: wsId,
+      type: 'info',
+      message: 'Sending reply to your Mac…',
+      canRetry: false
+    };
+    renderComposerState();
+
+    recordOutboxEntry(wsId, {
+      clientMessageId,
+      label: payload.label,
+      status: 'pending',
+      createdAt: Date.now(),
+      retryPayload: { type: 'input', text: payload.text }
+    });
+
+    try {
+      const safeId = validateWorkstreamId(wsId);
+      const res = await apiFetch(`/api/workstreams/${safeId}/input`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Idempotency-Key': clientMessageId
+        },
+        body: JSON.stringify({
+          text: payload.text,
+          pressEnter: true,
+          clientMessageId
+        })
+      });
+
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.delivered) {
+        replyIdTracker.clear(wsId);
+        // Clear draft & attachment ONLY after confirmed delivery
+        if (state.selectedWorkstreamId === wsId) {
+          els.promptInput.value = '';
+          saveDraftForWorkstream(wsId, '');
+          autoResizeTextarea();
+          clearAttachment(false);
+        }
+        recordOutboxEntry(wsId, {
+          clientMessageId,
+          label: payload.label,
+          status: 'delivered',
+          duplicate: Boolean(json.duplicate),
+          deliveredAt: json.deliveredAt || new Date().toISOString(),
+          retryPayload: null
+        });
+        state.failedSendInfo = {
+          workstreamId: wsId,
+          type: 'success',
+          message: json.duplicate ? 'Already delivered to session.' : 'Delivered to agent session.',
+          canRetry: false
+        };
+        announce('Reply delivered to agent session');
+        schedulePostActionRefresh(wsId);
+        setTimeout(() => {
+          if (state.failedSendInfo && state.failedSendInfo.type === 'success' && state.failedSendInfo.workstreamId === wsId) {
+            state.failedSendInfo = null;
+            renderComposerState();
+          }
+        }, 2600);
+      } else {
+        const errMsg = friendlyDeliveryError(res.status, json, false);
+        recordOutboxEntry(wsId, {
+          clientMessageId,
+          label: payload.label,
+          status: 'failed',
+          error: errMsg,
+          retryPayload: { type: 'input', text: payload.text }
+        });
+        state.failedSendInfo = {
+          workstreamId: wsId,
+          type: 'error',
+          message: errMsg,
+          canRetry: res.status !== 404
+        };
+        announce(errMsg);
+      }
+    } catch (err) {
+      if (err && err.code === 'unauthorized') {
+        state.failedSendInfo = null;
+      } else {
+        const errMsg = friendlyDeliveryError(0, null, err);
+        recordOutboxEntry(wsId, {
+          clientMessageId,
+          label: payload.label,
+          status: 'failed',
+          error: errMsg,
+          retryPayload: { type: 'input', text: payload.text }
+        });
+        state.failedSendInfo = {
+          workstreamId: wsId,
+          type: 'error',
+          message: errMsg,
+          canRetry: true
+        };
+        announce(errMsg);
+      }
+    } finally {
+      state.isSendingReply = false;
+      renderComposerState();
+    }
+  }
+
+  async function retryOutboxEntry(wsId, clientMessageId) {
+    const entries = state.outboxByWorkstream.get(wsId) || [];
+    const entry = entries.find(item => item.clientMessageId === clientMessageId);
+    if (!entry || !entry.retryPayload) return;
+
+    if (entry.retryPayload.type === 'action') {
+      await sendAction(entry.retryPayload.action, clientMessageId);
+      return;
+    }
+
+    // Re-send exact text with the exact same clientMessageId
+    recordOutboxEntry(wsId, {
+      clientMessageId,
+      status: 'pending',
+      error: null
+    });
+
+    try {
+      const safeId = validateWorkstreamId(wsId);
+      const res = await apiFetch(`/api/workstreams/${safeId}/input`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Idempotency-Key': clientMessageId
+        },
+        body: JSON.stringify({
+          text: entry.retryPayload.text,
+          pressEnter: true,
+          clientMessageId
+        })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.delivered) {
+        if (replyIdTracker.peek(wsId)?.clientMessageId === clientMessageId) {
+          replyIdTracker.clear(wsId);
+          if (state.selectedWorkstreamId === wsId) {
+            els.promptInput.value = '';
+            saveDraftForWorkstream(wsId, '');
+            autoResizeTextarea();
+            clearAttachment(false);
+            state.failedSendInfo = null;
+          }
+        }
+        recordOutboxEntry(wsId, {
+          clientMessageId,
+          status: 'delivered',
+          duplicate: Boolean(json.duplicate),
+          deliveredAt: json.deliveredAt || new Date().toISOString(),
+          error: null,
+          retryPayload: null
+        });
+        schedulePostActionRefresh(wsId);
+      } else {
+        recordOutboxEntry(wsId, {
+          clientMessageId,
+          status: 'failed',
+          error: friendlyDeliveryError(res.status, json, false)
+        });
+      }
+    } catch (err) {
+      recordOutboxEntry(wsId, {
+        clientMessageId,
+        status: 'failed',
+        error: friendlyDeliveryError(0, null, err)
+      });
+    } finally {
+      renderComposerState();
+    }
+  }
+
+  async function sendAction(action, explicitMessageId = null) {
+    const wsId = state.selectedWorkstreamId;
+    if (!wsId || state.isSendingAction) return;
+
+    const safeAction = validateAction(action);
+    const found = findWorkstream(wsId);
+    const turnSig = (found && attentionSignature(found.workstream)) || 'turn';
+    const clientMessageId = explicitMessageId || actionIdTracker.getOrCreateId(wsId, `${safeAction}:${turnSig}`);
+
+    const actionLabels = {
+      approve: 'Approved (y)',
+      deny: 'Denied (n)',
+      interrupt: 'Sent interrupt (Ctrl+C)'
+    };
+
+    state.isSendingAction = true;
+    renderTaskOverview();
+
+    recordOutboxEntry(wsId, {
+      clientMessageId,
+      label: actionLabels[safeAction],
+      status: 'pending',
+      createdAt: Date.now(),
+      retryPayload: { type: 'action', action: safeAction }
+    });
+
+    try {
+      const safeId = validateWorkstreamId(wsId);
+      const res = await apiFetch(`/api/workstreams/${safeId}/${safeAction}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Idempotency-Key': clientMessageId
+        },
+        body: JSON.stringify({ clientMessageId })
+      });
+      const json = await res.json().catch(() => ({}));
+
+      if (res.ok && json.delivered) {
+        actionIdTracker.clear(wsId);
+        state.interruptArmedUntil = 0;
+        recordOutboxEntry(wsId, {
+          clientMessageId,
+          label: actionLabels[safeAction],
+          status: 'delivered',
+          duplicate: Boolean(json.duplicate),
+          deliveredAt: json.deliveredAt || new Date().toISOString(),
+          retryPayload: null
+        });
+        showToast(json.duplicate ? `${actionLabels[safeAction]} (already delivered)` : actionLabels[safeAction]);
+        schedulePostActionRefresh(wsId);
+      } else {
+        const errMsg = friendlyDeliveryError(res.status, json, false);
+        recordOutboxEntry(wsId, {
+          clientMessageId,
+          label: actionLabels[safeAction],
+          status: 'failed',
+          error: errMsg,
+          retryPayload: { type: 'action', action: safeAction }
+        });
+        showToast(errMsg);
+      }
+    } catch (err) {
+      if (!err || err.code !== 'unauthorized') {
+        const errMsg = friendlyDeliveryError(0, null, err);
+        recordOutboxEntry(wsId, {
+          clientMessageId,
+          label: actionLabels[safeAction],
+          status: 'failed',
+          error: errMsg,
+          retryPayload: { type: 'action', action: safeAction }
+        });
+        showToast(errMsg);
+      }
+    } finally {
+      state.isSendingAction = false;
+      renderTaskOverview();
+    }
+  }
+
+  async function sendRawKey(key) {
+    if (!state.selectedWorkstreamId) return;
+    try {
+      const wsId = validateWorkstreamId(state.selectedWorkstreamId);
+      const res = await apiFetch(`/api/workstreams/${wsId}/input`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: key, pressEnter: false })
+      });
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        showToast(friendlyDeliveryError(res.status, json, false));
+      } else {
+        scheduleFastTerminalUpdates();
+      }
+    } catch (err) {
+      if (!err || err.code !== 'unauthorized') {
+        showToast('Could not send key — check connection.');
+      }
+    }
+  }
+
+  function schedulePostActionRefresh(wsId) {
+    fetchStatusSilently();
+    fetchWorkstreamActivity(wsId);
+    setTimeout(() => {
+      fetchStatusSilently();
+      fetchWorkstreamActivity(wsId);
+    }, 350);
+    setTimeout(() => {
+      fetchStatusSilently();
+      fetchWorkstreamActivity(wsId);
+    }, 1000);
+    if (state.taskTab === 'terminal') {
+      scheduleFastTerminalUpdates();
+    }
+  }
+
+  // =========================================================================
+  // Photo / Image Upload Attachment Chip (P0.2)
+  // =========================================================================
+
+  function clearAttachment(revoke = true) {
+    if (state.pendingAttachment && state.pendingAttachment.previewUrl && revoke) {
+      URL.revokeObjectURL(state.pendingAttachment.previewUrl);
+    }
+    state.pendingAttachment = null;
+    if (els.imageInput) els.imageInput.value = '';
+    if (els.imageBtn) {
+      els.imageBtn.classList.remove('uploading');
+      els.imageBtn.disabled = false;
+    }
+    renderComposerState();
+  }
+
+  async function downscaleImageIfNeeded(file) {
+    if (!file || !file.type || !file.type.startsWith('image/')) {
+      return { blob: file, type: file?.type || 'image/png' };
+    }
+
+    return new Promise((resolve) => {
+      const img = new Image();
+      const objectUrl = URL.createObjectURL(file);
+
+      img.onload = () => {
+        URL.revokeObjectURL(objectUrl);
+        const MAX_DIM = 2048;
+        let { width, height } = img;
+
+        if (width <= MAX_DIM && height <= MAX_DIM) {
+          resolve({ blob: file, type: file.type || 'image/png' });
+          return;
+        }
+
+        if (width > height) {
+          height = Math.round((height * MAX_DIM) / width);
+          width = MAX_DIM;
+        } else {
+          width = Math.round((width * MAX_DIM) / height);
+          height = MAX_DIM;
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve({ blob: file, type: file.type || 'image/png' });
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+
+        const mime = (file.type === 'image/jpeg' || file.type === 'image/webp') ? file.type : 'image/png';
+        canvas.toBlob((blob) => {
+          resolve(blob ? { blob, type: mime } : { blob: file, type: file.type || 'image/png' });
+        }, mime, 0.85);
+      };
+
+      img.onerror = () => {
+        URL.revokeObjectURL(objectUrl);
+        resolve({ blob: file, type: file.type || 'image/png' });
+      };
+
+      img.src = objectUrl;
+    });
+  }
+
+  async function uploadImageFile(file) {
+    if (!state.selectedWorkstreamId || !file || !file.type || !file.type.startsWith('image/')) {
+      return;
+    }
+
+    if (state.pendingAttachment && state.pendingAttachment.previewUrl) {
+      URL.revokeObjectURL(state.pendingAttachment.previewUrl);
+    }
+
+    const previewUrl = URL.createObjectURL(file);
+    state.pendingAttachment = {
+      file,
+      name: file.name || 'Screenshot.png',
+      previewUrl,
+      status: 'uploading',
+      path: null,
+      error: null
+    };
+    els.imageBtn.classList.add('uploading');
+    els.imageBtn.disabled = true;
+    renderComposerState();
+
+    try {
+      const wsId = validateWorkstreamId(state.selectedWorkstreamId);
+      const { blob, type } = await downscaleImageIfNeeded(file);
+
+      const res = await apiFetch(`/api/workstreams/${wsId}/image`, {
+        method: 'POST',
+        headers: { 'Content-Type': type },
+        body: blob
+      });
+
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.ok || !json.path) {
+        throw new Error(json.error || `Upload failed (HTTP ${res.status})`);
+      }
+
+      if (state.pendingAttachment && state.pendingAttachment.file === file) {
+        state.pendingAttachment.status = 'ready';
+        state.pendingAttachment.path = json.path;
+        state.pendingAttachment.error = null;
+      }
+      announce('Photo attached and ready to send');
+    } catch (err) {
+      if (state.pendingAttachment && state.pendingAttachment.file === file) {
+        state.pendingAttachment.status = 'error';
+        state.pendingAttachment.error = (err && err.message) || 'Upload failed — tap Retry';
+      }
+    } finally {
+      els.imageBtn.classList.remove('uploading');
+      els.imageBtn.disabled = false;
+      if (els.imageInput) els.imageInput.value = '';
+      renderComposerState();
+    }
+  }
+
+  function handlePaste(e) {
+    if (state.view !== 'task' || e.defaultPrevented) return;
+    const items = (e.clipboardData || e.originalEvent?.clipboardData)?.items;
+    if (!items) return;
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.type && item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) {
+          e.preventDefault();
+          uploadImageFile(file);
+          return;
+        }
+      }
+    }
+  }
+
+  // =========================================================================
+  // Server Fetching: Status, Activity Excerpts, Terminal Mirror
+  // =========================================================================
+
+  function applySnapshot(data) {
+    state.projects = Array.isArray(data.projects) ? data.projects : [];
+    if (data.host) state.host = data.host;
+    if (Array.isArray(data.modelUsage)) state.modelUsage = data.modelUsage;
+    if (data.generatedAt) state.serverGeneratedAt = data.generatedAt;
+    state.lastConfirmedAt = Date.now();
+    state.connected = true;
+    if (state.wsState === 'offline' || state.wsState === 'unauthorized' || state.wsState === 'connecting') {
+      state.wsState = 'connected';
+    }
+
+    // If viewing a task that was removed, return gracefully to Inbox
+    if (state.view === 'task' && state.selectedWorkstreamId && !findWorkstream(state.selectedWorkstreamId)) {
+      showToast('That workstream was closed on your Mac.');
+      navigateToHome(true);
+      return;
+    }
+
+    // If currently looking at a waiting task, keep its current signature marked seen
+    if (state.view === 'task' && state.selectedWorkstreamId) {
+      const found = findWorkstream(state.selectedWorkstreamId);
+      if (found && isWorkstreamUnread(found.workstream, state.seenAttention)) {
+        state.seenAttention = markAttentionSeen(found.workstream, state.seenAttention);
+        saveSeenAttention();
+      }
+    }
+
+    renderAll();
+  }
+
+  async function fetchInitialStatus() {
+    try {
+      const res = await apiFetch('/api/status');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      applySnapshot(data);
+
+      // Restore task from URL hash if present & valid
+      const hashTaskId = parseTaskIdFromHash();
+      if (hashTaskId && findWorkstream(hashTaskId)) {
+        openTask(hashTaskId, { tab: 'overview', updateHash: false });
+      } else {
+        navigateToHome(false);
+        fetchWaitingPreviews();
+      }
+    } catch (err) {
+      if (!err || err.code !== 'unauthorized') {
+        state.connected = false;
+        state.wsState = 'offline';
+        renderConnectionUI();
+      }
+    }
+  }
+
+  let isFetchingStatus = false;
+  async function fetchStatusSilently() {
+    if (isFetchingStatus || document.visibilityState !== 'visible') return;
+    isFetchingStatus = true;
+    try {
+      const res = await apiFetch('/api/status');
+      if (res.ok) {
+        const data = await res.json();
+        applySnapshot(data);
+      }
+    } catch (err) {
+      if (!err || err.code !== 'unauthorized') {
+        if (state.wsState !== 'live') {
+          state.connected = false;
+          state.wsState = 'offline';
+          renderConnectionUI();
+        }
+      }
+    } finally {
+      isFetchingStatus = false;
+    }
+  }
+
+  const inFlightActivity = new Set();
+  async function fetchWorkstreamActivity(wsId) {
+    if (!wsId || inFlightActivity.has(wsId) || document.visibilityState !== 'visible') return;
+    inFlightActivity.add(wsId);
+    try {
+      const safeId = validateWorkstreamId(wsId);
+      const res = await apiFetch(`/api/workstreams/${safeId}/activity?lines=14`);
+      if (res.ok) {
+        const data = await res.json();
+        state.activityByWorkstream.set(safeId, Object.assign({}, data, { fetchedAt: Date.now() }));
+        if (state.view === 'home') {
+          renderHomeInbox();
+        } else if (state.view === 'task' && state.selectedWorkstreamId === wsId) {
+          renderTaskOverview();
+        }
+      }
+    } catch (_) {
+      // Ignore transient activity poll failures
+    } finally {
+      inFlightActivity.delete(wsId);
+    }
+  }
+
+  function fetchWaitingPreviews() {
+    const now = Date.now();
+    for (const proj of state.projects) {
+      for (const ws of (proj.workstreams || [])) {
+        if (ws.agentState === 'waiting' && ws.tmuxActive !== false) {
+          const cached = state.activityByWorkstream.get(ws.id);
+          if (!cached || now - cached.fetchedAt > 3500) {
+            fetchWorkstreamActivity(ws.id);
+          }
+        }
+      }
+    }
+  }
+
+  let isFetchingTerminal = false;
+  async function fetchCurrentTerminal() {
+    if (!state.selectedWorkstreamId || isFetchingTerminal) return;
+    if (state.view !== 'task' || state.taskTab !== 'terminal') return;
+    if (document.visibilityState !== 'visible') return;
+    isFetchingTerminal = true;
+    try {
+      const wsId = validateWorkstreamId(state.selectedWorkstreamId);
+      const res = await apiFetch(`/api/workstreams/${wsId}/terminal?lines=150`);
+      if (res.ok) {
+        const text = await res.text();
+        renderTerminal(text);
+      }
+    } catch (err) {
+      console.error('Failed to fetch terminal:', err);
+    } finally {
+      isFetchingTerminal = false;
+    }
+  }
+
+  function scheduleFastTerminalUpdates() {
+    fetchCurrentTerminal();
+    setTimeout(fetchCurrentTerminal, 160);
+    setTimeout(fetchCurrentTerminal, 450);
+    setTimeout(fetchCurrentTerminal, 950);
   }
 
   function renderTerminal(text) {
@@ -1234,17 +3019,345 @@
     }
   }
 
-  function escapeHtml(str) {
-    return str
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#039;');
+  function scrollToBottom() {
+    els.terminalMirror.scrollTop = els.terminalMirror.scrollHeight;
   }
 
+  function updateTerminalViewMode() {
+    if (state.wrapMode) {
+      els.terminalMirror.classList.add('wrap-mode');
+      els.terminalMirror.classList.remove('raw-mode');
+      if (els.btnToggleWrap) {
+        els.btnToggleWrap.textContent = 'Wrap ↩';
+        els.btnToggleWrap.classList.add('active');
+      }
+    } else {
+      els.terminalMirror.classList.remove('wrap-mode');
+      els.terminalMirror.classList.add('raw-mode');
+      if (els.btnToggleWrap) {
+        els.btnToggleWrap.textContent = 'Scroll ⇄';
+        els.btnToggleWrap.classList.remove('active');
+      }
+    }
+    els.terminalMirror.style.fontSize = `${state.fontSize}px`;
+    if (els.btnFontSize) {
+      els.btnFontSize.textContent = `Aa ${state.fontSize}px`;
+    }
+  }
+
+  function toggleWrapMode() {
+    state.wrapMode = !state.wrapMode;
+    safeStorageSet(localStorage, 'dockyard_term_wrap', state.wrapMode ? 'true' : 'false');
+    updateTerminalViewMode();
+  }
+
+  function cycleFontSize() {
+    const sizes = [10.5, 11.5, 13];
+    let currentIndex = sizes.indexOf(state.fontSize);
+    if (currentIndex === -1) currentIndex = 1;
+    state.fontSize = sizes[(currentIndex + 1) % sizes.length];
+    safeStorageSet(localStorage, 'dockyard_term_fontsize', state.fontSize.toString());
+    updateTerminalViewMode();
+  }
+
+  // =========================================================================
+  // Accessible Drawer & Modals (PR #290 compliant + zero native dialogs)
+  // =========================================================================
+
+  function openSidebar(triggerEl = els.menuBtn) {
+    state.lastDrawerTrigger = triggerEl || els.menuBtn;
+    els.sidebarDrawer.inert = false;
+    els.sidebarDrawer.setAttribute('aria-hidden', 'false');
+    els.menuBtn.setAttribute('aria-expanded', 'true');
+    els.sidebarDrawer.classList.add('open');
+    els.sidebarOverlay.classList.add('open');
+    els.drawerCloseBtn.focus();
+  }
+
+  function closeSidebar() {
+    const wasOpen = els.sidebarDrawer.classList.contains('open');
+    els.sidebarDrawer.classList.remove('open');
+    els.sidebarOverlay.classList.remove('open');
+    els.sidebarDrawer.inert = true;
+    els.sidebarDrawer.setAttribute('aria-hidden', 'true');
+    els.menuBtn.setAttribute('aria-expanded', 'false');
+    if (wasOpen) {
+      const target = (state.lastDrawerTrigger && !state.lastDrawerTrigger.hidden)
+        ? state.lastDrawerTrigger
+        : (!els.menuBtn.hidden ? els.menuBtn : els.backInboxBtn);
+      if (target) target.focus();
+    }
+  }
+
+  function updateModalDefaultsText() {
+    const agentMap = {
+      claude: 'Claude Code',
+      codex: 'Codex',
+      agy: 'Antigravity CLI',
+      opencode: 'OpenCode',
+      pi: 'Pi'
+    };
+    const host = state.host || {};
+    const agentName = agentMap[host.defaultAgent] || (host.defaultAgent ? host.defaultAgent : 'Default agent');
+    const bypassText = host.defaultBypass ? 'YOLO permissions' : 'Default permissions';
+    els.modalDefaultsText.textContent = `${agentName} • ${bypassText}`;
+  }
+
+  function openNewWorkstreamModal(proj, triggerEl) {
+    const targetProject = proj || state.projects[0];
+    if (!targetProject) return;
+
+    state.lastModalTrigger = triggerEl || document.activeElement;
+    state.activeNewWsProjectId = targetProject.id;
+    els.newWsError.hidden = true;
+
+    if (!proj && state.projects.length > 1) {
+      els.modalProjectSelectWrap.hidden = false;
+      els.modalProjectName.hidden = true;
+      els.wsProjectSelect.replaceChildren();
+      for (const p of state.projects) {
+        const opt = document.createElement('option');
+        opt.value = p.id;
+        opt.textContent = p.name || 'Untitled Project';
+        els.wsProjectSelect.appendChild(opt);
+      }
+      els.wsProjectSelect.value = targetProject.id;
+    } else {
+      els.modalProjectSelectWrap.hidden = true;
+      els.modalProjectName.hidden = false;
+      els.modalProjectName.textContent = targetProject.name || 'Untitled Project';
+    }
+
+    const suggested = generateRandomWorkstreamName();
+    els.wsNameInput.value = suggested;
+    els.wsNameInput.placeholder = suggested;
+    updateModalDefaultsText();
+    els.newWsModal.hidden = false;
+    setTimeout(() => {
+      els.wsNameInput.focus();
+      els.wsNameInput.select();
+    }, 40);
+  }
+
+  function closeNewWorkstreamModal() {
+    const wasOpen = !els.newWsModal.hidden;
+    state.activeNewWsProjectId = null;
+    els.newWsModal.hidden = true;
+    els.newWsError.hidden = true;
+    els.modalSubmitBtn.disabled = false;
+    els.modalSubmitBtn.textContent = 'Create';
+    if (wasOpen && state.lastModalTrigger && typeof state.lastModalTrigger.focus === 'function') {
+      state.lastModalTrigger.focus();
+    }
+  }
+
+  async function handleNewWorkstreamSubmit(e) {
+    if (e) e.preventDefault();
+    const projectId = (!els.modalProjectSelectWrap.hidden && els.wsProjectSelect.value)
+      ? els.wsProjectSelect.value
+      : state.activeNewWsProjectId;
+    if (!projectId || els.modalSubmitBtn.disabled) return;
+
+    const requestedName = (els.wsNameInput.value || '').trim();
+    els.modalSubmitBtn.disabled = true;
+    els.modalSubmitBtn.textContent = 'Creating…';
+    els.newWsError.hidden = true;
+
+    try {
+      const projId = validateProjectId(projectId);
+      const res = await apiFetch(`/api/projects/${projId}/workstreams`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(requestedName ? { name: requestedName } : {})
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok && data.workstream) {
+        const proj = state.projects.find(p => p.id === projId);
+        if (proj && !findWorkstream(data.workstream.id)) {
+          if (!proj.workstreams) proj.workstreams = [];
+          proj.workstreams.push({
+            id: data.workstream.id,
+            name: data.workstream.name,
+            branch: data.workstream.branch,
+            agentState: 'idle',
+            tmuxActive: true,
+            hasLiveAgent: false,
+            activeSubagents: 0,
+            subagents: [],
+            listeningPorts: [],
+            lastAccessedAt: new Date().toISOString()
+          });
+        }
+        closeNewWorkstreamModal();
+        openTask(data.workstream.id, { tab: 'overview' });
+        fetchStatusSilently();
+      } else {
+        els.newWsError.textContent = data.error || 'Could not create workstream.';
+        els.newWsError.hidden = false;
+        els.modalSubmitBtn.disabled = false;
+        els.modalSubmitBtn.textContent = 'Create';
+      }
+    } catch (err) {
+      els.newWsError.textContent = (err && err.message) || 'Network error while creating workstream.';
+      els.newWsError.hidden = false;
+      els.modalSubmitBtn.disabled = false;
+      els.modalSubmitBtn.textContent = 'Create';
+    }
+  }
+
+  function openArchiveModal(proj, ws, triggerEl) {
+    state.lastModalTrigger = triggerEl || document.activeElement;
+    state.pendingArchiveTarget = { project: proj, workstream: ws };
+    els.confirmModalTitle.textContent = `Archive "${ws.name}"?`;
+    els.confirmModalBody.textContent = 'This stops the workstream session and removes it from your active list. Your git worktree and branch remain safely on disk.';
+    els.confirmModalError.hidden = true;
+    els.confirmOkBtn.disabled = false;
+    els.confirmOkBtn.textContent = 'Archive';
+    els.confirmModal.hidden = false;
+    els.confirmCancelBtn.focus();
+  }
+
+  function closeArchiveModal() {
+    const wasOpen = !els.confirmModal.hidden;
+    state.pendingArchiveTarget = null;
+    els.confirmModal.hidden = true;
+    els.confirmModalError.hidden = true;
+    if (wasOpen && state.lastModalTrigger && typeof state.lastModalTrigger.focus === 'function') {
+      state.lastModalTrigger.focus();
+    }
+  }
+
+  async function confirmArchiveWorkstream() {
+    const target = state.pendingArchiveTarget;
+    if (!target || els.confirmOkBtn.disabled) return;
+
+    els.confirmOkBtn.disabled = true;
+    els.confirmOkBtn.textContent = 'Archiving…';
+    els.confirmModalError.hidden = true;
+
+    try {
+      const wsId = validateWorkstreamId(target.workstream.id);
+      const res = await apiFetch(`/api/workstreams/${wsId}/close`, { method: 'POST' });
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        throw new Error(json.error || `Archive failed (HTTP ${res.status})`);
+      }
+
+      if (target.project.workstreams) {
+        target.project.workstreams = target.project.workstreams.filter(w => w.id !== wsId);
+      }
+      const wasSelected = state.selectedWorkstreamId === wsId;
+      closeArchiveModal();
+      if (wasSelected) {
+        state.selectedWorkstreamId = null;
+        navigateToHome(true);
+      } else {
+        renderAll();
+      }
+      showToast(`Archived ${target.workstream.name}`);
+    } catch (err) {
+      els.confirmModalError.textContent = (err && err.message) || 'Could not archive workstream.';
+      els.confirmModalError.hidden = false;
+      els.confirmOkBtn.disabled = false;
+      els.confirmOkBtn.textContent = 'Archive';
+    }
+  }
+
+  function openTokenModal() {
+    if (!els.tokenModal.hidden) return;
+    state.lastModalTrigger = document.activeElement;
+    els.tokenInput.value = authToken || '';
+    els.tokenError.hidden = true;
+    els.tokenModal.hidden = false;
+    setTimeout(() => els.tokenInput.focus(), 40);
+  }
+
+  function closeTokenModal() {
+    els.tokenModal.hidden = true;
+    els.tokenError.hidden = true;
+    if (state.lastModalTrigger && typeof state.lastModalTrigger.focus === 'function') {
+      state.lastModalTrigger.focus();
+    }
+  }
+
+  function openConnectionModal() {
+    state.lastModalTrigger = document.activeElement;
+    els.connectionDetailsList.replaceChildren();
+
+    const rows = [
+      ['Host', state.host?.name || 'Not connected'],
+      ['Link', state.wsState === 'live' ? 'Live WebSocket' : (state.connected ? 'Polling' : 'Disconnected')],
+      ['Last confirmed', state.lastConfirmedAt ? formatRelativeTime(state.lastConfirmedAt) : 'Never'],
+      ['Tmux sessions', state.host ? (state.host.tmuxInstalled ? (state.host.tmuxEnabled ? 'Enabled' : 'Disabled in Settings') : 'Not installed') : 'Unknown']
+    ];
+
+    for (const [label, value] of rows) {
+      const dt = document.createElement('dt');
+      dt.textContent = label;
+      const dd = document.createElement('dd');
+      dd.textContent = value;
+      els.connectionDetailsList.appendChild(dt);
+      els.connectionDetailsList.appendChild(dd);
+    }
+
+    els.connectionModal.hidden = false;
+    els.connectionRefreshBtn.focus();
+  }
+
+  function closeConnectionModal() {
+    els.connectionModal.hidden = true;
+    if (state.lastModalTrigger && typeof state.lastModalTrigger.focus === 'function') {
+      state.lastModalTrigger.focus();
+    }
+  }
+
+  function closeAnyOpenModal() {
+    if (!els.newWsModal.hidden) { closeNewWorkstreamModal(); return true; }
+    if (!els.confirmModal.hidden) { closeArchiveModal(); return true; }
+    if (!els.tokenModal.hidden) { closeTokenModal(); return true; }
+    if (!els.connectionModal.hidden) { closeConnectionModal(); return true; }
+    return false;
+  }
+
+  // =========================================================================
+  // Composer Textarea Helpers
+  // =========================================================================
+
+  function autoResizeTextarea() {
+    const ta = els.promptInput;
+    if (!ta) return;
+    ta.style.height = 'auto';
+    ta.style.height = `${Math.min(124, Math.max(44, ta.scrollHeight))}px`;
+  }
+
+  function onComposerInputChanged() {
+    autoResizeTextarea();
+    if (state.selectedWorkstreamId) {
+      saveDraftForWorkstream(state.selectedWorkstreamId, els.promptInput.value);
+    }
+    if (state.failedSendInfo && state.failedSendInfo.type === 'error') {
+      // Editing text after an error clears stale failure banner while keeping draft
+      state.failedSendInfo = null;
+    }
+    renderComposerState();
+  }
+
+  // =========================================================================
   // WebSocket Connection
+  // =========================================================================
+
+  let activeSocket = null;
+  let wsReconnectTimer = null;
+
   function setupWebSocket() {
+    if (wsReconnectTimer) {
+      clearTimeout(wsReconnectTimer);
+      wsReconnectTimer = null;
+    }
+    if (activeSocket && (activeSocket.readyState === WebSocket.OPEN || activeSocket.readyState === WebSocket.CONNECTING)) {
+      return;
+    }
+
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const wsUrl = `${protocol}//${window.location.host}/ws?token=${encodeURIComponent(authToken)}`;
 
@@ -1252,13 +3365,16 @@
     let pingTimer = null;
     try {
       ws = new WebSocket(wsUrl);
-    } catch (e) {
-      setTimeout(setupWebSocket, 1500);
+      activeSocket = ws;
+    } catch (_) {
+      wsReconnectTimer = setTimeout(setupWebSocket, 1800);
       return;
     }
 
     ws.onopen = () => {
-      setConnectionStatus(true, 'Live');
+      state.wsState = 'live';
+      state.connected = true;
+      renderConnectionUI();
       pingTimer = setInterval(() => {
         if (ws && ws.readyState === WebSocket.OPEN) {
           ws.send('ping');
@@ -1267,46 +3383,25 @@
     };
 
     ws.onmessage = (event) => {
+      if (event.data === 'pong') return;
       try {
         const msg = JSON.parse(event.data);
         if (msg.type === 'snapshot') {
-          state.projects = msg.projects || [];
-          if (msg.host) state.host = msg.host;
-          if (msg.modelUsage) {
-            state.modelUsage = msg.modelUsage;
-            renderModelUsage();
-          }
-          if (state.selectedWorkstreamId && !findWorkstream(state.selectedWorkstreamId)) {
-            let nextWs = null;
-            for (const p of state.projects) {
-              for (const w of (p.workstreams || [])) {
-                nextWs = w;
-                break;
-              }
-              if (nextWs) break;
-            }
-            if (nextWs) {
-              selectWorkstream(nextWs.id);
-            } else {
-              state.selectedWorkstreamId = null;
-              els.terminalMirror.replaceChildren();
-            }
-          }
-          renderSidebar();
-          updateCurrentWorkstreamHeader();
+          applySnapshot(msg);
+          if (state.view === 'home') fetchWaitingPreviews();
         } else if (msg.type === 'state_change') {
           for (const proj of state.projects) {
-            for (const ws of (proj.workstreams || [])) {
-              if (ws.id === msg.workstreamId) {
-                ws.agentState = msg.state;
-                if (msg.subagents !== undefined) ws.activeSubagents = msg.subagents;
+            for (const wsItem of (proj.workstreams || [])) {
+              if (wsItem.id === msg.workstreamId) {
+                wsItem.agentState = msg.state;
+                if (msg.subagents !== undefined) wsItem.activeSubagents = msg.subagents;
               }
             }
           }
-          renderSidebar();
-          updateCurrentWorkstreamHeader();
+          state.lastConfirmedAt = Date.now();
+          renderAll();
         } else if (msg.type === 'terminal_chunk') {
-          if (msg.workstreamId === state.selectedWorkstreamId && msg.text) {
+          if (state.view === 'task' && state.taskTab === 'terminal' && msg.workstreamId === state.selectedWorkstreamId && msg.text) {
             renderTerminal(msg.text);
           }
         }
@@ -1317,8 +3412,13 @@
 
     ws.onclose = () => {
       if (pingTimer) clearInterval(pingTimer);
-      setConnectionStatus(false, 'Reconnecting...');
-      setTimeout(setupWebSocket, 1500);
+      if (activeSocket === ws) activeSocket = null;
+      if (state.wsState !== 'unauthorized') {
+        state.connected = false;
+        state.wsState = 'reconnecting';
+        renderConnectionUI();
+        wsReconnectTimer = setTimeout(setupWebSocket, 1800);
+      }
     };
 
     ws.onerror = () => {
@@ -1327,36 +3427,282 @@
     };
   }
 
-  // Fast 850ms terminal polling for real-time responsiveness
-  setInterval(() => {
-    if (document.visibilityState === 'visible' && state.selectedWorkstreamId) {
-      fetchCurrentTerminal();
-    }
-  }, 850);
+  // =========================================================================
+  // Event Listeners
+  // =========================================================================
 
-  // Fast 1500ms status refresh to keep workstreams and agent badges live
-  setInterval(() => {
-    if (document.visibilityState === 'visible') {
+  els.menuBtn.addEventListener('click', () => openSidebar(els.menuBtn));
+  els.drawerCloseBtn.addEventListener('click', closeSidebar);
+  els.sidebarOverlay.addEventListener('click', closeSidebar);
+  els.drawerInboxBtn.addEventListener('click', () => navigateToHome(true));
+  els.backInboxBtn.addEventListener('click', () => navigateToHome(true));
+
+  els.connectionPill.addEventListener('click', openConnectionModal);
+  els.btnReconnect.addEventListener('click', () => {
+    if (state.wsState === 'unauthorized') {
+      openTokenModal();
+    } else {
       fetchStatusSilently();
+      setupWebSocket();
     }
-  }, 1500);
+  });
 
-  // Instant refresh when unlocking phone or switching back to app
+  // Home filters & create
+  els.homeFilters.querySelectorAll('.filter-pill').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.homeFilter = btn.dataset.filter || 'all';
+      renderHomeInbox();
+    });
+  });
+
+  els.homeNewWsBtn.addEventListener('click', () => openNewWorkstreamModal(null, els.homeNewWsBtn));
+  els.emptyStateAction.addEventListener('click', () => openNewWorkstreamModal(null, els.emptyStateAction));
+
+  // Task view tabs & controls
+  els.tabOverview.addEventListener('click', () => setTaskTab('overview'));
+  els.tabTerminal.addEventListener('click', () => setTaskTab('terminal'));
+  els.btnOpenTerminal.addEventListener('click', () => setTaskTab('terminal'));
+  els.btnActivityTimeline.addEventListener('click', () => {
+    state.activityMode = 'timeline';
+    if (state.view === 'task') renderTaskOverview();
+  });
+  els.btnActivityRaw.addEventListener('click', () => {
+    state.activityMode = 'raw';
+    if (state.view === 'task') renderTaskOverview();
+  });
+  els.btnToggleOutcomeDetails.addEventListener('click', () => {
+    state.outcomeDetailsExpanded = !state.outcomeDetailsExpanded;
+    if (state.view === 'task') renderTaskOverview();
+  });
+  els.btnRefreshActivity.addEventListener('click', () => {
+    if (state.selectedWorkstreamId) {
+      fetchWorkstreamActivity(state.selectedWorkstreamId);
+    }
+  });
+
+  els.taskArchiveBtn.addEventListener('click', () => {
+    const found = findWorkstream(state.selectedWorkstreamId);
+    if (found) openArchiveModal(found.project, found.workstream, els.taskArchiveBtn);
+  });
+
+  els.btnApprove.addEventListener('click', () => sendAction('approve'));
+  els.btnDeny.addEventListener('click', () => sendAction('deny'));
+  els.btnFocusReply.addEventListener('click', () => {
+    els.promptInput.focus();
+  });
+
+  els.btnInterruptSafe.addEventListener('click', () => {
+    const now = Date.now();
+    if (now < state.interruptArmedUntil) {
+      state.interruptArmedUntil = 0;
+      sendAction('interrupt');
+    } else {
+      state.interruptArmedUntil = now + 4000;
+      renderTaskOverview();
+      setTimeout(() => {
+        if (Date.now() >= state.interruptArmedUntil) {
+          state.interruptArmedUntil = 0;
+          if (state.view === 'task') renderTaskOverview();
+        }
+      }, 4100);
+    }
+  });
+
+  // Composer events
+  els.promptInput.addEventListener('input', onComposerInputChanged);
+  els.promptInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      sendPrompt();
+    }
+  });
+  els.sendBtn.addEventListener('click', sendPrompt);
+  els.micBtn.addEventListener('click', toggleVoiceDictation);
+
+  els.composerRetryBtn.addEventListener('click', sendPrompt);
+  els.composerDismissBtn.addEventListener('click', () => {
+    state.failedSendInfo = null;
+    renderComposerState();
+  });
+
+  els.imageBtn.addEventListener('click', () => els.imageInput.click());
+  els.imageInput.addEventListener('change', () => {
+    const file = els.imageInput.files && els.imageInput.files[0];
+    if (file) uploadImageFile(file);
+  });
+  els.attachmentRetryBtn.addEventListener('click', () => {
+    if (state.pendingAttachment && state.pendingAttachment.file) {
+      uploadImageFile(state.pendingAttachment.file);
+    }
+  });
+  els.attachmentRemoveBtn.addEventListener('click', () => clearAttachment(true));
+
+  els.promptInput.addEventListener('paste', handlePaste);
+  document.addEventListener('paste', handlePaste);
+
+  // Terminal quick keys & scroll
+  document.querySelectorAll('.key-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.dataset.key;
+      if (key === 'ctrl-c') sendAction('interrupt');
+      else if (key === 'enter') sendRawKey('\n');
+      else if (key === 'tab') sendRawKey('\t');
+      else if (key === 'esc') sendRawKey('\x1b');
+      else if (key === 'clear') els.terminalMirror.replaceChildren();
+      else if (key === 'wrap') toggleWrapMode();
+      else if (key === 'font-size') cycleFontSize();
+    });
+  });
+
+  els.terminalMirror.addEventListener('scroll', () => {
+    const threshold = 40;
+    const isAtBottom = els.terminalMirror.scrollHeight - els.terminalMirror.scrollTop - els.terminalMirror.clientHeight <= threshold;
+    state.autoScroll = isAtBottom;
+    els.scrollBottomBtn.classList.toggle('visible', !isAtBottom);
+  });
+
+  els.scrollBottomBtn.addEventListener('click', () => {
+    scrollToBottom();
+    state.autoScroll = true;
+    els.scrollBottomBtn.classList.remove('visible');
+  });
+
+  // Modals
+  els.newWsModal.addEventListener('click', (e) => { if (e.target === els.newWsModal) closeNewWorkstreamModal(); });
+  els.modalCloseBtn.addEventListener('click', closeNewWorkstreamModal);
+  els.modalCancelBtn.addEventListener('click', closeNewWorkstreamModal);
+  els.newWsForm.addEventListener('submit', handleNewWorkstreamSubmit);
+  els.wsDiceBtn.addEventListener('click', () => {
+    els.wsNameInput.value = generateRandomWorkstreamName();
+    els.wsNameInput.focus();
+    els.wsNameInput.select();
+  });
+
+  els.confirmModal.addEventListener('click', (e) => { if (e.target === els.confirmModal) closeArchiveModal(); });
+  els.confirmCloseBtn.addEventListener('click', closeArchiveModal);
+  els.confirmCancelBtn.addEventListener('click', closeArchiveModal);
+  els.confirmOkBtn.addEventListener('click', confirmArchiveWorkstream);
+
+  els.tokenModal.addEventListener('click', (e) => { if (e.target === els.tokenModal) closeTokenModal(); });
+  els.tokenCloseBtn.addEventListener('click', closeTokenModal);
+  els.tokenCancelBtn.addEventListener('click', closeTokenModal);
+  els.tokenForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const candidate = (els.tokenInput.value || '').trim();
+    if (!isValidToken(candidate)) {
+      els.tokenError.textContent = 'Enter a valid pairing token (letters, numbers, underscores or hyphens).';
+      els.tokenError.hidden = false;
+      return;
+    }
+    authToken = candidate;
+    safeStorageSet(localStorage, 'dockyard_token', authToken);
+    closeTokenModal();
+    state.wsState = 'connecting';
+    fetchInitialStatus().then(() => setupWebSocket());
+  });
+
+  els.connectionModal.addEventListener('click', (e) => { if (e.target === els.connectionModal) closeConnectionModal(); });
+  els.connectionCloseBtn.addEventListener('click', closeConnectionModal);
+  els.connectionTokenBtn.addEventListener('click', () => {
+    closeConnectionModal();
+    openTokenModal();
+  });
+  els.connectionRefreshBtn.addEventListener('click', () => {
+    closeConnectionModal();
+    fetchStatusSilently();
+    setupWebSocket();
+  });
+
+  // Global keyboard shortcuts (Escape closes modal or drawer)
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      if (closeAnyOpenModal()) return;
+      if (els.sidebarDrawer.classList.contains('open')) {
+        closeSidebar();
+      }
+    }
+  });
+
+  // Browser back/forward hash sync
+  window.addEventListener('hashchange', () => {
+    const hashId = parseTaskIdFromHash();
+    if (hashId && findWorkstream(hashId)) {
+      if (state.view !== 'task' || state.selectedWorkstreamId !== hashId) {
+        openTask(hashId, { tab: state.taskTab, updateHash: false });
+      }
+    } else if (state.view !== 'home') {
+      navigateToHome(false);
+    }
+  });
+
+  // Network & visibility lifecycle
+  window.addEventListener('offline', () => {
+    state.connected = false;
+    state.wsState = 'offline';
+    renderConnectionUI();
+  });
+
+  window.addEventListener('online', () => {
+    fetchStatusSilently();
+    setupWebSocket();
+  });
+
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       fetchStatusSilently();
-      fetchCurrentTerminal();
+      if (state.view === 'task' && state.selectedWorkstreamId) {
+        fetchWorkstreamActivity(state.selectedWorkstreamId);
+        if (state.taskTab === 'terminal') fetchCurrentTerminal();
+      } else {
+        fetchWaitingPreviews();
+      }
     }
   });
+
   window.addEventListener('focus', () => {
     fetchStatusSilently();
-    fetchCurrentTerminal();
+    if (state.view === 'task' && state.selectedWorkstreamId) {
+      fetchWorkstreamActivity(state.selectedWorkstreamId);
+    }
   });
 
-  // Initial load
+  // Timers: terminal only when viewing Terminal, activity when viewing Overview/Home, freshness every 5s
+  setInterval(() => {
+    if (document.visibilityState === 'visible' && state.view === 'task' && state.taskTab === 'terminal' && state.selectedWorkstreamId) {
+      fetchCurrentTerminal();
+    }
+  }, 900);
+
+  setInterval(() => {
+    if (document.visibilityState !== 'visible') return;
+    if (state.view === 'task' && state.taskTab === 'overview' && state.selectedWorkstreamId) {
+      fetchWorkstreamActivity(state.selectedWorkstreamId);
+    } else if (state.view === 'home') {
+      fetchWaitingPreviews();
+    }
+  }, 2500);
+
+  setInterval(() => {
+    if (document.visibilityState === 'visible') {
+      fetchStatusSilently();
+    }
+  }, 2000);
+
+  setInterval(() => {
+    if (document.visibilityState === 'visible') {
+      renderConnectionUI();
+      renderHeaderBadges();
+      if (state.view === 'home') {
+        renderHomeInbox();
+      } else if (state.view === 'task') {
+        renderTaskOverview();
+      }
+    }
+  }, 5000);
+
+  // Boot
   updateTerminalViewMode();
   fetchInitialStatus().then(() => {
     setupWebSocket();
-    fetchCurrentTerminal();
   });
-})();
+})(typeof window !== 'undefined' ? window : globalThis);

@@ -266,16 +266,22 @@ enum TmuxSession {
         }
     }
 
-    /// Send keys or text to a tmux session pane.
-    static func sendKeys(tmuxPath: String, sessionName: String, text: String, pressEnter: Bool = true, socket: String = socketName) {
+    /// Send keys or text to a tmux session pane. Returns true only when tmux exits with status 0.
+    @discardableResult
+    static func sendKeys(tmuxPath: String, sessionName: String, text: String, pressEnter: Bool = true, socket: String = socketName) -> Bool {
         if !text.isEmpty {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: tmuxPath)
             process.arguments = ["-L", socket, "send-keys", "-t", sessionName, "-l", text]
             process.standardOutput = FileHandle.nullDevice
             process.standardError = FileHandle.nullDevice
-            try? process.run()
-            process.waitUntilExit()
+            do {
+                try process.run()
+                process.waitUntilExit()
+                guard process.terminationStatus == 0 else { return false }
+            } catch {
+                return false
+            }
         }
         if pressEnter {
             let enterProcess = Process()
@@ -283,20 +289,32 @@ enum TmuxSession {
             enterProcess.arguments = ["-L", socket, "send-keys", "-t", sessionName, "Enter"]
             enterProcess.standardOutput = FileHandle.nullDevice
             enterProcess.standardError = FileHandle.nullDevice
-            try? enterProcess.run()
-            enterProcess.waitUntilExit()
+            do {
+                try enterProcess.run()
+                enterProcess.waitUntilExit()
+                guard enterProcess.terminationStatus == 0 else { return false }
+            } catch {
+                return false
+            }
         }
+        return true
     }
 
-    /// Send a control interrupt (Ctrl+C) to a tmux session pane.
-    static func sendInterrupt(tmuxPath: String, sessionName: String, socket: String = socketName) {
+    /// Send a control interrupt (Ctrl+C) to a tmux session pane. Returns true only when tmux exits with status 0.
+    @discardableResult
+    static func sendInterrupt(tmuxPath: String, sessionName: String, socket: String = socketName) -> Bool {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: tmuxPath)
         process.arguments = ["-L", socket, "send-keys", "-t", sessionName, "C-c"]
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
-        try? process.run()
-        process.waitUntilExit()
+        do {
+            try process.run()
+            process.waitUntilExit()
+            return process.terminationStatus == 0
+        } catch {
+            return false
+        }
     }
 
     static func sanitize(_ name: String) -> String {
