@@ -45,6 +45,42 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
         let hasApprovalPrompt: Bool
     }
 
+    enum ActivityMilestoneKind: String, Equatable {
+        case prompt
+        case error
+        case success
+        case edit
+        case command
+        case progress
+    }
+
+    struct ActivityMilestone: Equatable {
+        let kind: ActivityMilestoneKind
+        let title: String
+        let detail: String?
+        let groupedCount: Int
+    }
+
+    struct ActivityTimeline: Equatable {
+        let milestones: [ActivityMilestone]
+        let totalCleanLines: Int
+        let groupedNoiseCount: Int
+    }
+
+    struct WorkstreamOutcomeSnapshot {
+        let branch: String
+        let baseBranch: String
+        let commitsAhead: Int
+        let uncommittedCount: Int
+        let hasUnpushedCommits: Bool
+        let recentCommits: [GitOperations.RecentCommit]
+        let changedFiles: [UncommittedFileChange]
+        let githubBranchURL: String?
+        let pr: GitHubPR?
+        let requiredChecks: [GitHubCheck]?
+        let listeningPorts: [Int]
+    }
+
     final class DeliveryLedger: @unchecked Sendable {
         static let maxEntries = 256
         static let ttl: TimeInterval = 600
@@ -115,6 +151,12 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
     private var serverTask: Task<Void, Never>?
     private var netService: NetService?
     private var cancellables = Set<AnyCancellable>()
+    @MainActor private weak var attachedAppEnvironment: AppEnvironment?
+
+    @MainActor
+    func attachAppEnvironment(_ environment: AppEnvironment) {
+        attachedAppEnvironment = environment
+    }
 
     private static let clientsLock = NSLock()
     private nonisolated(unsafe) static var clientContinuations: [UUID: AsyncStream<WSMessage>.Continuation] = [:]
@@ -412,7 +454,7 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
             }
 
             await server.appendRoute("GET /api/workstreams/:id/activity") { request in
-                handleWorkstreamActivity(request: request)
+                await handleWorkstreamActivity(request: request)
             }
 
             await server.appendRoute("POST /api/workstreams/:id/input") { request in
@@ -979,7 +1021,7 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
         return nil
     }
 
-    static func handleWorkstreamActivity(request: HTTPRequest) -> HTTPResponse {
+    static func handleWorkstreamActivity(request: HTTPRequest) async -> HTTPResponse {
         guard isAuthorized(request) else {
             return HTTPResponse(
                 statusCode: .unauthorized,
@@ -996,8 +1038,14 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
         }
 
         let projects = ProjectStore.load()
-        let exists = projects.contains { $0.workstreams.contains { $0.id == id } }
-        guard exists else {
+        var matchedPair: (project: Project, workstream: Workstream)?
+        for project in projects {
+            if let ws = project.workstreams.first(where: { $0.id == id }) {
+                matchedPair = (project, ws)
+                break
+            }
+        }
+        guard let (project, workstream) = matchedPair else {
             return HTTPResponse(
                 statusCode: .notFound,
                 headers: [.contentType: "application/json"],
@@ -1006,28 +1054,83 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
         }
 
         let maxLines = max(1, min(30, Int(request.query["lines"] ?? "") ?? 14))
-        let isoNow = ISO8601DateFormatter().string(from: Date())
+        let maxEvents = max(1, min(20, Int(request.query["events"] ?? "") ?? 10))
+        let now = Date()
+        let isoNow = ISO8601DateFormatter().string(from: now)
+        let workDir = workstream.workingDirectory(projectDirectory: project.directory)
 
-        guard let captured = captureWorkstreamTerminal(workstreamID: id, lines: 80) else {
+        let defaultAgentRaw = UserDefaults.standard.string(forKey: "dockyard.codingCLI") ?? ""
+        let cli = resolveCodingCLI(workstreamRaw: workstream.codingCLI, globalRaw: defaultAgentRaw)
+        let caps = cli.capabilities
+
+        let (subagentSnapshots, cachedPR, requiredChecks, githubBranchURL) = await MainActor.run {
+            let env = CompanionServer.shared.attachedAppEnvironment
+            let subs = caps.reportsSubagentState ? AgentStateStore.shared.activeSubagents(for: id) : []
+            let branchForLookup = env?.branchName(for: workstream.worktreePath)
+                ?? GitOperations.currentBranch(at: workDir)
+                ?? workstream.name
+            let pr = env?.githubPR(for: project.directory, branch: branchForLookup)
+            let reqChecks = pr.flatMap { env?.requiredChecks(for: $0) }
+            let ghURL = env?.githubURL(for: project.directory, branch: branchForLookup)?.absoluteString
+            return (subs, pr, reqChecks, ghURL)
+        }
+
+        let outcomeSnapshot = await Task.detached(priority: .utility) {
+            collectWorkstreamOutcome(
+                workstream: workstream,
+                projectDirectory: project.directory,
+                cachedPR: cachedPR,
+                requiredChecks: requiredChecks,
+                githubBranchURL: githubBranchURL
+            )
+        }.value
+
+        let outcomeDict = buildOutcomeDict(from: outcomeSnapshot, now: now)
+        let providerDetail = buildProviderDetailDict(cli: cli, subagents: subagentSnapshots)
+
+        guard let captured = captureWorkstreamTerminal(workstreamID: id, lines: 120) else {
             let payload: [String: Any] = [
                 "workstreamId": id.uuidString.lowercased(),
                 "capturedAt": isoNow,
                 "tmuxActive": false,
                 "lines": [String](),
+                "milestones": [[String: Any]](),
+                "totalCleanLines": 0,
+                "groupedNoiseCount": 0,
                 "hasApprovalPrompt": false,
                 "reason": "session_offline",
+                "outcome": outcomeDict,
+                "providerDetail": providerDetail,
             ]
             let data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{}".utf8)
             return HTTPResponse(statusCode: .ok, headers: [.contentType: "application/json; charset=utf-8"], body: data)
         }
 
         let excerpt = extractActivityExcerpt(from: captured, maxLines: maxLines)
+        let timeline = extractActivityTimeline(from: captured, maxEvents: maxEvents)
+        let milestoneDicts: [[String: Any]] = timeline.milestones.map { item in
+            var dict: [String: Any] = [
+                "kind": item.kind.rawValue,
+                "title": item.title,
+                "groupedCount": item.groupedCount,
+            ]
+            if let detail = item.detail {
+                dict["detail"] = detail
+            }
+            return dict
+        }
+
         var payload: [String: Any] = [
             "workstreamId": id.uuidString.lowercased(),
             "capturedAt": isoNow,
             "tmuxActive": true,
             "lines": excerpt.lines,
+            "milestones": milestoneDicts,
+            "totalCleanLines": timeline.totalCleanLines,
+            "groupedNoiseCount": timeline.groupedNoiseCount,
             "hasApprovalPrompt": excerpt.hasApprovalPrompt,
+            "outcome": outcomeDict,
+            "providerDetail": providerDetail,
         ]
         if let summaryLine = excerpt.summaryLine {
             payload["summaryLine"] = summaryLine
@@ -1306,6 +1409,263 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
         return String(text[..<idx]).trimmingCharacters(in: .whitespaces) + "…"
     }
 
+    // MARK: - Activity Timeline & Outcome Summary (P0.3)
+
+    private static func cleanTerminalLines(from rawPane: String) -> [String] {
+        let stripped = stripANSI(rawPane)
+        let rawLines = stripped.components(separatedBy: "\n")
+        var cleaned: [String] = []
+        cleaned.reserveCapacity(min(rawLines.count, 128))
+
+        for rawLine in rawLines {
+            let normalized = rawLine
+                .replacingOccurrences(of: "\t", with: "  ")
+                .unicodeScalars
+                .filter { $0 == "\n" || !CharacterSet.controlCharacters.contains($0) }
+                .map(String.init)
+                .joined()
+                .trimmingCharacters(in: .whitespaces)
+
+            guard !normalized.isEmpty else { continue }
+            if isTerminalNoiseLine(normalized) { continue }
+            if cleaned.last == normalized { continue }
+            cleaned.append(normalized)
+        }
+        return cleaned
+    }
+
+    private static let errorPatterns: [String] = [
+        "error:", "fatal:", "test failed", "build failed", "failed (", "assertion failed",
+        "command exited with code", "traceback", "exception:", "✗", "❌", "panic:",
+    ]
+
+    private static let successPatterns: [String] = [
+        "✓", "✔", "✅", "build succeeded", "test succeeded", "tests passed", "all tests passed",
+        "0 failures", "passed (", "created pull request", "pushed to", "committed", "completed successfully",
+    ]
+
+    private static let editPrefixes: [String] = [
+        "edit ", "edited ", "write ", "wrote ", "update ", "updated ", "create ", "created ",
+        "modified ", "patched ", "deleted ", "read ", "reading ", "writing ", "editing ",
+        "applied ", "made 1 replacement", "made ",
+    ]
+
+    private static let commandPrefixes: [String] = [
+        "$ ", "bash:", "bash ", "run ", "running ", "git ", "swift ", "xcodebuild",
+        "npm ", "pnpm ", "bun ", "yarn ", "pytest", "python3 ", "node ", "cargo ", "go test",
+        "gh ", "./scripts/",
+    ]
+
+    static func classifyMilestoneLine(_ line: String, isNearTail: Bool) -> ActivityMilestoneKind {
+        if matchesApprovalPrompt(line) {
+            return .prompt
+        }
+        let lower = line.lowercased()
+        if isNearTail, line.hasSuffix("?"), line.count >= 12 {
+            return .prompt
+        }
+        if errorPatterns.contains(where: { lower.contains($0) }) {
+            // Avoid classifying "0 failures" or "exit code 0" as error
+            if lower.contains("0 failures") || lower.contains("exit code 0") || lower.contains("exited with code 0") {
+                return .success
+            }
+            return .error
+        }
+        if successPatterns.contains(where: { lower.contains($0) }) {
+            return .success
+        }
+        if editPrefixes.contains(where: { lower.hasPrefix($0) }) {
+            return .edit
+        }
+        if commandPrefixes.contains(where: { lower.hasPrefix($0) }) {
+            return .command
+        }
+        return .progress
+    }
+
+    static func extractActivityTimeline(from rawPane: String, maxEvents: Int = 10) -> ActivityTimeline {
+        let cleaned = cleanTerminalLines(from: rawPane)
+        guard !cleaned.isEmpty else {
+            return ActivityTimeline(milestones: [], totalCleanLines: 0, groupedNoiseCount: 0)
+        }
+
+        let tailCutoff = max(0, cleaned.count - 6)
+        var milestones: [ActivityMilestone] = []
+        var groupedNoiseCount = 0
+
+        for (index, line) in cleaned.enumerated() {
+            let alphaCount = line.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.count
+            guard alphaCount >= 4 else {
+                groupedNoiseCount += 1
+                continue
+            }
+
+            let kind = classifyMilestoneLine(line, isNearTail: index >= tailCutoff)
+            let headline = truncatePreview(line, maxLength: 140)
+
+            // Group consecutive noisy/intermediate events (progress, command, edit)
+            let canGroup = (kind == .progress || kind == .command || kind == .edit)
+            if canGroup, let last = milestones.last, last.kind == kind {
+                let nextCount = last.groupedCount + 1
+                let detailText = truncatePreview(last.detail ?? last.title, maxLength: 160)
+                milestones[milestones.count - 1] = ActivityMilestone(
+                    kind: kind,
+                    title: headline,
+                    detail: detailText == headline ? nil : detailText,
+                    groupedCount: nextCount
+                )
+                groupedNoiseCount += 1
+            } else {
+                milestones.append(ActivityMilestone(
+                    kind: kind,
+                    title: headline,
+                    detail: nil,
+                    groupedCount: 1
+                ))
+            }
+        }
+
+        let boundedMax = max(1, min(maxEvents, 20))
+        let visible = Array(milestones.suffix(boundedMax))
+        return ActivityTimeline(
+            milestones: visible,
+            totalCleanLines: cleaned.count,
+            groupedNoiseCount: groupedNoiseCount
+        )
+    }
+
+    static func buildProviderDetailDict(cli: CodingCLI, subagents: [AgentSubagentSnapshot]) -> [String: Any] {
+        let caps = cli.capabilities
+        let isoFormatter = ISO8601DateFormatter()
+        let verifiedSubs: [[String: Any]] = caps.reportsSubagentState ? subagents.map { sub in
+            [
+                "id": sub.agentID,
+                "type": sub.agentType,
+                "updatedAt": isoFormatter.string(from: sub.updatedAt),
+            ]
+        } : []
+
+        return [
+            "codingCLI": cli.rawValue,
+            "codingCLIName": cli.displayName,
+            "stateReporting": caps.reportsMainAgentState ? "hooks" : "unavailable",
+            "subagentReporting": caps.reportsSubagentState ? "verified" : "unavailable",
+            "subagents": verifiedSubs,
+        ]
+    }
+
+    static func prSummaryDict(
+        from pr: GitHubPR,
+        requiredChecks: [GitHubCheck]? = nil,
+        now: Date = Date()
+    ) -> [String: Any] {
+        let effectiveChecks = requiredChecks ?? pr.checks
+        let summary = GitHubCheck.summary(effectiveChecks)
+        let passedCount = effectiveChecks?.filter { $0.state == .passed }.count ?? 0
+        let failedCount = effectiveChecks?.filter { $0.state == .failed || $0.state == .cancelled }.count ?? 0
+        let pendingCount = effectiveChecks?.filter { $0.state == .pending }.count ?? 0
+        let totalCount = effectiveChecks?.count ?? 0
+
+        let reviewStatusStr: String
+        switch pr.reviewStatus {
+        case .draft: reviewStatusStr = "draft"
+        case .changesRequested: reviewStatusStr = "changes_requested"
+        case .awaitingReview: reviewStatusStr = "awaiting_review"
+        case .approved: reviewStatusStr = "approved"
+        case .none: reviewStatusStr = "none"
+        }
+
+        return [
+            "number": pr.number,
+            "title": pr.title,
+            "state": pr.state,
+            "url": pr.url,
+            "isDraft": pr.isDraft,
+            "hasConflicts": pr.hasConflicts,
+            "reviewStatus": reviewStatusStr,
+            "checksSummary": summary.rawValue,
+            "checksPassed": passedCount,
+            "checksFailed": failedCount,
+            "checksPending": pendingCount,
+            "checksTotal": totalCount,
+            "checksStale": pr.checksAreStale(at: now),
+        ]
+    }
+
+    static func collectWorkstreamOutcome(
+        workstream: Workstream,
+        projectDirectory: String,
+        cachedPR: GitHubPR?,
+        requiredChecks: [GitHubCheck]?,
+        githubBranchURL: String?
+    ) -> WorkstreamOutcomeSnapshot {
+        let workDir = workstream.workingDirectory(projectDirectory: projectDirectory)
+        let branch = GitOperations.currentBranch(at: workDir) ?? workstream.name
+        let baseBranch = GitOperations.defaultBranch(at: projectDirectory)
+        let commitsAhead = GitOperations.commitsAhead(at: workDir, projectPath: projectDirectory)
+        let changedFiles = GitOperations.uncommittedFileChanges(at: workDir)
+        let hasUnpushed = GitOperations.hasUnpushedCommits(at: workDir)
+        let recentCommits = commitsAhead > 0
+            ? GitOperations.recentBranchCommits(at: workDir, baseBranch: baseBranch, limit: 5)
+            : []
+        let runSnapshot = RunStateStore.loadValidated(for: workstream.id)
+        let ports = runSnapshot?.detectedPorts ?? []
+
+        return WorkstreamOutcomeSnapshot(
+            branch: branch,
+            baseBranch: baseBranch,
+            commitsAhead: commitsAhead,
+            uncommittedCount: changedFiles.count,
+            hasUnpushedCommits: hasUnpushed,
+            recentCommits: recentCommits,
+            changedFiles: changedFiles,
+            githubBranchURL: githubBranchURL,
+            pr: cachedPR,
+            requiredChecks: requiredChecks,
+            listeningPorts: ports
+        )
+    }
+
+    static func buildOutcomeDict(from snapshot: WorkstreamOutcomeSnapshot, now: Date = Date()) -> [String: Any] {
+        let isoFormatter = ISO8601DateFormatter()
+        let maxListedFiles = 12
+        let listedFiles: [[String: Any]] = snapshot.changedFiles.prefix(maxListedFiles).map { change in
+            [
+                "path": change.path,
+                "status": change.status == .untracked ? "untracked" : "modified",
+            ]
+        }
+        let commitDicts: [[String: Any]] = snapshot.recentCommits.map { commit in
+            var dict: [String: Any] = [
+                "hash": commit.shortHash,
+                "subject": commit.subject,
+            ]
+            if let authoredAt = commit.authoredAt {
+                dict["authoredAt"] = isoFormatter.string(from: authoredAt)
+            }
+            return dict
+        }
+
+        var dict: [String: Any] = [
+            "branch": snapshot.branch,
+            "baseBranch": snapshot.baseBranch,
+            "commitsAhead": snapshot.commitsAhead,
+            "uncommittedCount": snapshot.uncommittedCount,
+            "hasUnpushedCommits": snapshot.hasUnpushedCommits,
+            "recentCommits": commitDicts,
+            "changedFiles": listedFiles,
+            "changedFilesTruncated": snapshot.changedFiles.count > maxListedFiles,
+            "listeningPorts": snapshot.listeningPorts,
+        ]
+        if let branchURL = snapshot.githubBranchURL {
+            dict["githubBranchUrl"] = branchURL
+        }
+        if let pr = snapshot.pr {
+            dict["pr"] = prSummaryDict(from: pr, requiredChecks: snapshot.requiredChecks, now: now)
+        }
+        return dict
+    }
+
     static func resolveCodingCLI(workstreamRaw: String?, globalRaw: String) -> CodingCLI {
         let effective = effectiveCodingCLIRaw(workstream: workstreamRaw, global: globalRaw)
         let normalized = effective == "gemini" ? CodingCLI.agy.rawValue : effective
@@ -1381,8 +1741,38 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
     @MainActor
     static func buildStatusJSON() -> Data {
         let (tmuxPath, activeSessions) = activeTmuxSessionSet()
+        let projects = ProjectStore.load()
+        let env = CompanionServer.shared.attachedAppEnvironment
+        var prByWorkstreamID: [UUID: [String: Any]] = [:]
+        var gitSummaryByWorkstreamID: [UUID: [String: Any]] = [:]
+
+        if let env {
+            let now = Date()
+            for p in projects {
+                for ws in p.workstreams {
+                    let workDir = ws.workingDirectory(projectDirectory: p.directory)
+                    let branch = env.branchName(for: ws.worktreePath) ?? ws.name
+                    if let pr = env.githubPR(for: p.directory, branch: branch) {
+                        prByWorkstreamID[ws.id] = prSummaryDict(
+                            from: pr,
+                            requiredChecks: env.requiredChecks(for: pr),
+                            now: now
+                        )
+                    }
+                    let wt = env.worktreeState(for: workDir)
+                    if wt.commitsAhead > 0 || wt.uncommittedCount > 0 || wt.hasUnpushedCommits {
+                        gitSummaryByWorkstreamID[ws.id] = [
+                            "commitsAhead": wt.commitsAhead,
+                            "uncommittedCount": wt.uncommittedCount,
+                            "hasUnpushedCommits": wt.hasUnpushedCommits,
+                        ]
+                    }
+                }
+            }
+        }
+
         return buildStatusJSON(
-            projects: ProjectStore.load(),
+            projects: projects,
             agentStates: AgentStateStore.shared.states,
             stateUpdatedAt: AgentStateStore.shared.stateUpdatedAt,
             activeSubagentsByWorkstreamID: AgentStateStore.shared.activeSubagentsByWorkstreamID,
@@ -1393,6 +1783,8 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
             defaultAgentRaw: UserDefaults.standard.string(forKey: "dockyard.codingCLI") ?? "",
             defaultBypass: UserDefaults.standard.bool(forKey: "dockyard.bypassPermissions") || UserDefaults.standard.bool(forKey: "dockyard.defaultBypassPermissions"),
             modelUsage: buildModelUsageList(),
+            prByWorkstreamID: prByWorkstreamID,
+            gitSummaryByWorkstreamID: gitSummaryByWorkstreamID,
             now: Date()
         )
     }
@@ -1409,6 +1801,8 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
         defaultAgentRaw: String,
         defaultBypass: Bool,
         modelUsage: [[String: Any]],
+        prByWorkstreamID: [UUID: [String: Any]] = [:],
+        gitSummaryByWorkstreamID: [UUID: [String: Any]] = [:],
         now: Date = Date()
     ) -> Data {
         let isoFormatter = ISO8601DateFormatter()
@@ -1466,6 +1860,12 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
                 }
                 if let promptPreview = firstLinePreview(ws.initialAgentPrompt) {
                     wsDict["initialPromptPreview"] = promptPreview
+                }
+                if let prDict = prByWorkstreamID[ws.id] {
+                    wsDict["pr"] = prDict
+                }
+                if let gitDict = gitSummaryByWorkstreamID[ws.id] {
+                    wsDict["gitSummary"] = gitDict
                 }
                 wsDicts.append(wsDict)
             }

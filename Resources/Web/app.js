@@ -445,6 +445,88 @@
     return html;
   }
 
+  function isSafeExternalUrl(url) {
+    if (typeof url !== 'string' || !url.trim()) return false;
+    try {
+      const parsed = new URL(url.trim());
+      return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function formatChecksBadge(pr) {
+    if (!pr || typeof pr !== 'object') return null;
+    const summary = pr.checksSummary || 'unknown';
+    const passed = Number(pr.checksPassed) || 0;
+    const failed = Number(pr.checksFailed) || 0;
+    const pending = Number(pr.checksPending) || 0;
+    const total = Number(pr.checksTotal) || 0;
+
+    if (summary === 'passed') {
+      return {
+        tone: 'passed',
+        label: total > 0 ? `Checks ${passed}/${total}` : 'Checks passed'
+      };
+    }
+    if (summary === 'failed' || summary === 'cancelled') {
+      return {
+        tone: 'failed',
+        label: failed > 0 ? `${failed} check${failed === 1 ? '' : 's'} failed` : 'Checks failed'
+      };
+    }
+    if (summary === 'pending') {
+      return {
+        tone: 'pending',
+        label: pending > 0 ? `${pending} check${pending === 1 ? '' : 's'} running` : 'Checks running'
+      };
+    }
+    if (summary === 'skipped') {
+      return { tone: 'skipped', label: 'Checks skipped' };
+    }
+    return { tone: 'unknown', label: 'Checks unavailable' };
+  }
+
+  function hasOutcomeEvidence(outcome) {
+    if (!outcome || typeof outcome !== 'object') return false;
+    return (
+      (Number(outcome.commitsAhead) || 0) > 0 ||
+      (Number(outcome.uncommittedCount) || 0) > 0 ||
+      Boolean(outcome.pr) ||
+      isSafeExternalUrl(outcome.githubBranchUrl) ||
+      (Array.isArray(outcome.listeningPorts) && outcome.listeningPorts.length > 0)
+    );
+  }
+
+  function resolveProviderTruthNote(ws, providerDetail) {
+    const cliName = (providerDetail && providerDetail.codingCLIName) || (ws && ws.codingCLIName) || 'This agent';
+    const stateRep = providerDetail
+      ? providerDetail.stateReporting
+      : (ws && ws.capabilities && ws.capabilities.reportsMainAgentState ? 'hooks' : 'unavailable');
+    const subRep = providerDetail
+      ? providerDetail.subagentReporting
+      : (ws && ws.capabilities && ws.capabilities.reportsSubagentState ? 'verified' : 'unavailable');
+
+    if (stateRep === 'unavailable') {
+      return `${cliName} does not report lifecycle or helper hooks — milestones below are extracted from terminal output.`;
+    }
+    if (subRep === 'unavailable' && ws && (ws.agentState === 'working' || ws.agentState === 'waiting')) {
+      return `Subagent breakdown is unavailable for ${cliName} — showing main session milestones.`;
+    }
+    return null;
+  }
+
+  function milestoneKindMeta(kind) {
+    switch (kind) {
+      case 'prompt': return { label: 'Needs input', tone: 'prompt' };
+      case 'error': return { label: 'Issue', tone: 'error' };
+      case 'success': return { label: 'Milestone', tone: 'success' };
+      case 'edit': return { label: 'File activity', tone: 'edit' };
+      case 'command': return { label: 'Command', tone: 'command' };
+      default: return { label: 'Update', tone: 'progress' };
+    }
+  }
+
   const CompanionCore = {
     validateWorkstreamId,
     validateProjectId,
@@ -463,7 +545,12 @@
     formatRelativeTime,
     isSnapshotStale,
     escapeHtml,
-    ansiToHtml
+    ansiToHtml,
+    isSafeExternalUrl,
+    formatChecksBadge,
+    hasOutcomeEvidence,
+    resolveProviderTruthNote,
+    milestoneKindMeta
   };
 
   if (typeof module !== 'undefined' && module.exports) {
@@ -501,6 +588,8 @@
   const state = {
     view: 'home', // 'home' | 'task'
     taskTab: 'overview', // 'overview' | 'terminal'
+    activityMode: 'timeline', // 'timeline' | 'raw'
+    outcomeDetailsExpanded: false,
     homeFilter: 'all', // 'all' | 'needs_you' | 'working'
     hasAnimatedHome: false,
     connected: false,
@@ -674,12 +763,25 @@
     btnInterruptSafe: document.getElementById('btn-interrupt-safe'),
     taskOfflineNotice: document.getElementById('task-offline-notice'),
     taskOfflineText: document.getElementById('task-offline-text'),
+    taskOutcomeCard: document.getElementById('task-outcome-card'),
+    taskOutcomeBadge: document.getElementById('task-outcome-badge'),
+    taskOutcomeStats: document.getElementById('task-outcome-stats'),
+    taskOutcomeLinks: document.getElementById('task-outcome-links'),
+    taskOutcomeDisclosureWrap: document.getElementById('task-outcome-disclosure-wrap'),
+    btnToggleOutcomeDetails: document.getElementById('btn-toggle-outcome-details'),
+    outcomeDisclosureLabel: document.getElementById('outcome-disclosure-label'),
+    taskOutcomeDetails: document.getElementById('task-outcome-details'),
     taskHelpersCard: document.getElementById('task-helpers-card'),
     taskHelpersCount: document.getElementById('task-helpers-count'),
     taskHelpersList: document.getElementById('task-helpers-list'),
+    btnActivityTimeline: document.getElementById('btn-activity-timeline'),
+    btnActivityRaw: document.getElementById('btn-activity-raw'),
     taskActivityTime: document.getElementById('task-activity-time'),
     btnRefreshActivity: document.getElementById('btn-refresh-activity'),
+    taskProviderTruthNote: document.getElementById('task-provider-truth-note'),
+    taskTimelineList: document.getElementById('task-timeline-list'),
     taskActivityBody: document.getElementById('task-activity-body'),
+    taskTimelineMeta: document.getElementById('task-timeline-meta'),
     btnOpenTerminal: document.getElementById('btn-open-terminal'),
     taskOutboxCard: document.getElementById('task-outbox-card'),
     taskOutboxList: document.getElementById('task-outbox-list'),
@@ -1007,6 +1109,7 @@
 
     if (switchingTask) {
       state.failedSendInfo = null;
+      state.outcomeDetailsExpanded = false;
       clearAttachment(false);
       els.promptInput.value = loadDraftForWorkstream(found.workstream.id);
       autoResizeTextarea();
@@ -1319,6 +1422,35 @@
       tags.appendChild(branchPill);
     }
 
+    if (ws.pr && ws.pr.number) {
+      const checks = formatChecksBadge(ws.pr);
+      const prTone = checks
+        ? (checks.tone === 'passed' ? 'pr-passed' : (checks.tone === 'failed' ? 'pr-failed' : (checks.tone === 'pending' ? 'pr-pending' : 'pr-neutral')))
+        : 'pr-neutral';
+      const prPill = document.createElement('span');
+      prPill.className = `meta-pill ${prTone}`;
+      const prStateText = ws.pr.state === 'MERGED' ? 'merged' : (ws.pr.isDraft ? 'draft' : (checks && checks.tone !== 'unknown' ? checks.label.toLowerCase() : 'open'));
+      prPill.textContent = `PR #${ws.pr.number} · ${prStateText}`;
+      tags.appendChild(prPill);
+    }
+
+    if (ws.gitSummary) {
+      const ahead = Number(ws.gitSummary.commitsAhead) || 0;
+      const dirty = Number(ws.gitSummary.uncommittedCount) || 0;
+      if (ahead > 0) {
+        const cPill = document.createElement('span');
+        cPill.className = 'meta-pill';
+        cPill.textContent = `${ahead} commit${ahead === 1 ? '' : 's'}`;
+        tags.appendChild(cPill);
+      }
+      if (dirty > 0) {
+        const dPill = document.createElement('span');
+        dPill.className = 'meta-pill';
+        dPill.textContent = `±${dirty} file${dirty === 1 ? '' : 's'}`;
+        tags.appendChild(dPill);
+      }
+    }
+
     if (ws.capabilities?.reportsSubagentState && ws.activeSubagents > 0) {
       const subPill = document.createElement('span');
       subPill.className = 'meta-pill helper';
@@ -1420,21 +1552,6 @@
       els.taskMetaChips.appendChild(chromeChip);
     }
 
-    if (Array.isArray(ws.listeningPorts)) {
-      for (const port of ws.listeningPorts) {
-        const portNum = parseInt(port, 10);
-        if (portNum > 0 && portNum <= 65535) {
-          const portLink = document.createElement('a');
-          portLink.className = 'meta-pill port';
-          portLink.target = '_blank';
-          portLink.rel = 'noopener noreferrer';
-          portLink.textContent = `Preview :${portNum} ↗`;
-          portLink.href = `http://${window.location.hostname}:${portNum}`;
-          els.taskMetaChips.appendChild(portLink);
-        }
-      }
-    }
-
     // Truthful Approval Controls (P0.2)
     const showApproval = canShowApprovalControls(ws, activity);
     els.taskApprovalBar.hidden = !showApproval;
@@ -1496,48 +1613,371 @@
       els.taskHelpersCard.hidden = true;
     }
 
-    // Latest Activity Card
+    // Outcome & Evidence Summary Card (P0.3)
+    renderOutcomeCard(ws, activity);
+
+    // Activity Timeline Card (P0.3)
     renderActivityCard(ws, activity);
 
     // Outbox Card
     renderOutboxCard(ws);
   }
 
+  function renderOutcomeCard(ws, activity) {
+    const outcome = (activity && activity.outcome) ? activity.outcome : {
+      branch: ws.branch || ws.name,
+      baseBranch: 'main',
+      commitsAhead: Number(ws.gitSummary?.commitsAhead) || 0,
+      uncommittedCount: Number(ws.gitSummary?.uncommittedCount) || 0,
+      hasUnpushedCommits: Boolean(ws.gitSummary?.hasUnpushedCommits),
+      recentCommits: [],
+      changedFiles: [],
+      changedFilesTruncated: false,
+      pr: ws.pr || null,
+      listeningPorts: Array.isArray(ws.listeningPorts) ? ws.listeningPorts : []
+    };
+
+    if (!hasOutcomeEvidence(outcome)) {
+      els.taskOutcomeCard.hidden = true;
+      return;
+    }
+
+    els.taskOutcomeCard.hidden = false;
+    const isCompleteOutcome = Boolean(
+      (outcome.pr && outcome.pr.state === 'MERGED') ||
+      (ws.agentState === 'idle' && (outcome.commitsAhead > 0 || outcome.pr))
+    );
+    els.taskOutcomeCard.classList.toggle('complete', isCompleteOutcome);
+
+    // Right-hand outcome badge
+    if (outcome.pr && outcome.pr.state === 'MERGED') {
+      els.taskOutcomeBadge.textContent = 'Merged';
+    } else if (ws.agentState === 'idle' && (outcome.commitsAhead > 0 || outcome.uncommittedCount > 0)) {
+      els.taskOutcomeBadge.textContent = 'Ready to verify';
+    } else if (ws.agentState === 'working') {
+      els.taskOutcomeBadge.textContent = 'In progress';
+    } else {
+      els.taskOutcomeBadge.textContent = outcome.baseBranch ? `vs ${outcome.baseBranch}` : '';
+    }
+
+    // Stats row
+    els.taskOutcomeStats.replaceChildren();
+    const commitsAhead = Number(outcome.commitsAhead) || 0;
+    const uncommittedCount = Number(outcome.uncommittedCount) || 0;
+
+    if (commitsAhead > 0) {
+      const pill = document.createElement('span');
+      pill.className = 'outcome-stat-pill';
+      pill.textContent = `${commitsAhead} commit${commitsAhead === 1 ? '' : 's'} ahead`;
+      els.taskOutcomeStats.appendChild(pill);
+    }
+
+    if (uncommittedCount > 0) {
+      const pill = document.createElement('span');
+      pill.className = 'outcome-stat-pill warn';
+      pill.textContent = `${uncommittedCount} uncommitted file${uncommittedCount === 1 ? '' : 's'}`;
+      els.taskOutcomeStats.appendChild(pill);
+    }
+
+    if (outcome.hasUnpushedCommits) {
+      const pill = document.createElement('span');
+      pill.className = 'outcome-stat-pill';
+      pill.textContent = 'Unpushed commits';
+      els.taskOutcomeStats.appendChild(pill);
+    }
+
+    if (outcome.pr && outcome.pr.hasConflicts) {
+      const pill = document.createElement('span');
+      pill.className = 'outcome-stat-pill danger';
+      pill.textContent = 'Merge conflicts';
+      els.taskOutcomeStats.appendChild(pill);
+    }
+
+    // Evidence links row (PR, CI checks, GitHub branch, local preview ports)
+    els.taskOutcomeLinks.replaceChildren();
+    let linkCount = 0;
+
+    if (outcome.pr && outcome.pr.number) {
+      const pr = outcome.pr;
+      const prState = pr.state === 'MERGED' ? 'Merged' : (pr.isDraft ? 'Draft' : (pr.state === 'CLOSED' ? 'Closed' : 'Open'));
+      if (isSafeExternalUrl(pr.url)) {
+        const a = document.createElement('a');
+        a.className = 'evidence-link-btn';
+        a.href = pr.url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.textContent = `PR #${pr.number} · ${prState} ↗`;
+        els.taskOutcomeLinks.appendChild(a);
+        linkCount += 1;
+      }
+
+      const checks = formatChecksBadge(pr);
+      if (checks) {
+        const badge = document.createElement('span');
+        badge.className = `checks-badge ${checks.tone}`;
+        const dot = document.createElement('span');
+        dot.className = 'dot';
+        dot.setAttribute('aria-hidden', 'true');
+        badge.appendChild(dot);
+        badge.appendChild(document.createTextNode(checks.label));
+        els.taskOutcomeLinks.appendChild(badge);
+        linkCount += 1;
+      }
+    }
+
+    if (isSafeExternalUrl(outcome.githubBranchUrl)) {
+      const a = document.createElement('a');
+      a.className = 'evidence-link-btn secondary';
+      a.href = outcome.githubBranchUrl;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = 'GitHub branch ↗';
+      els.taskOutcomeLinks.appendChild(a);
+      linkCount += 1;
+    }
+
+    if (Array.isArray(outcome.listeningPorts)) {
+      for (const port of outcome.listeningPorts) {
+        const portNum = parseInt(port, 10);
+        if (portNum > 0 && portNum <= 65535) {
+          const a = document.createElement('a');
+          a.className = 'evidence-link-btn secondary';
+          a.href = `http://${window.location.hostname}:${portNum}`;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          a.textContent = `Preview :${portNum} ↗`;
+          els.taskOutcomeLinks.appendChild(a);
+          linkCount += 1;
+        }
+      }
+    }
+
+    els.taskOutcomeLinks.hidden = linkCount === 0;
+
+    // Progressive disclosure for recent commits & modified files
+    const recentCommits = Array.isArray(outcome.recentCommits) ? outcome.recentCommits : [];
+    const changedFiles = Array.isArray(outcome.changedFiles) ? outcome.changedFiles : [];
+    if (recentCommits.length === 0 && changedFiles.length === 0) {
+      els.taskOutcomeDisclosureWrap.hidden = true;
+      return;
+    }
+
+    els.taskOutcomeDisclosureWrap.hidden = false;
+    const summaryParts = [];
+    if (recentCommits.length > 0) summaryParts.push(`${recentCommits.length} commit${recentCommits.length === 1 ? '' : 's'}`);
+    if (changedFiles.length > 0) summaryParts.push(`${uncommittedCount || changedFiles.length} file${(uncommittedCount || changedFiles.length) === 1 ? '' : 's'}`);
+    els.outcomeDisclosureLabel.textContent = `Inspect ${summaryParts.join(' & ')}`;
+    els.btnToggleOutcomeDetails.setAttribute('aria-expanded', String(state.outcomeDetailsExpanded));
+    els.taskOutcomeDetails.hidden = !state.outcomeDetailsExpanded;
+
+    if (state.outcomeDetailsExpanded) {
+      els.taskOutcomeDetails.replaceChildren();
+
+      if (recentCommits.length > 0) {
+        const block = document.createElement('div');
+        const subhead = document.createElement('div');
+        subhead.className = 'outcome-subhead';
+        subhead.textContent = 'Recent commits';
+        block.appendChild(subhead);
+
+        const ul = document.createElement('ul');
+        ul.className = 'outcome-list';
+        for (const c of recentCommits) {
+          const li = document.createElement('li');
+          li.className = 'outcome-commit-row';
+          const hash = document.createElement('span');
+          hash.className = 'commit-hash';
+          hash.textContent = c.hash || '';
+          const subj = document.createElement('span');
+          subj.className = 'commit-subject';
+          subj.textContent = c.subject || '';
+          li.appendChild(hash);
+          li.appendChild(subj);
+          ul.appendChild(li);
+        }
+        block.appendChild(ul);
+        els.taskOutcomeDetails.appendChild(block);
+      }
+
+      if (changedFiles.length > 0) {
+        const block = document.createElement('div');
+        const subhead = document.createElement('div');
+        subhead.className = 'outcome-subhead';
+        subhead.textContent = 'Uncommitted changes';
+        block.appendChild(subhead);
+
+        const ul = document.createElement('ul');
+        ul.className = 'outcome-list';
+        for (const f of changedFiles) {
+          const li = document.createElement('li');
+          li.className = 'outcome-file-row';
+          const tag = document.createElement('span');
+          const status = f.status === 'untracked' ? 'untracked' : 'modified';
+          tag.className = `file-status-tag ${status}`;
+          tag.textContent = status === 'untracked' ? 'NEW' : 'MOD';
+          const filePath = document.createElement('span');
+          filePath.className = 'file-path-text';
+          filePath.textContent = f.path || '';
+          li.appendChild(tag);
+          li.appendChild(filePath);
+          ul.appendChild(li);
+        }
+        block.appendChild(ul);
+        if (outcome.changedFilesTruncated && uncommittedCount > changedFiles.length) {
+          const more = document.createElement('div');
+          more.className = 'outcome-truncated-note';
+          more.textContent = `+${uncommittedCount - changedFiles.length} more files on disk`;
+          block.appendChild(more);
+        }
+        els.taskOutcomeDetails.appendChild(block);
+      }
+    }
+  }
+
   function renderActivityCard(ws, activity) {
+    const isRaw = state.activityMode === 'raw';
+    els.btnActivityTimeline.classList.toggle('active', !isRaw);
+    els.btnActivityTimeline.setAttribute('aria-selected', String(!isRaw));
+    els.btnActivityRaw.classList.toggle('active', isRaw);
+    els.btnActivityRaw.setAttribute('aria-selected', String(isRaw));
+
+    els.taskTimelineList.hidden = isRaw;
+    els.taskActivityBody.hidden = !isRaw;
+
+    const truthNote = resolveProviderTruthNote(ws, activity && activity.providerDetail);
+    if (truthNote) {
+      els.taskProviderTruthNote.textContent = truthNote;
+      els.taskProviderTruthNote.hidden = false;
+    } else {
+      els.taskProviderTruthNote.hidden = true;
+    }
+
+    els.taskTimelineList.replaceChildren();
     els.taskActivityBody.replaceChildren();
     els.taskActivityBody.classList.remove('muted');
 
     if (!activity) {
       els.taskActivityTime.textContent = '';
-      els.taskActivityBody.classList.add('muted');
-      els.taskActivityBody.textContent = ws.tmuxActive === false
-        ? 'No live output available while session is offline.'
-        : 'Fetching latest output…';
+      els.taskTimelineMeta.textContent = '';
+      const msg = ws.tmuxActive === false
+        ? 'No live activity while session is offline.'
+        : 'Fetching latest activity…';
+      if (isRaw) {
+        els.taskActivityBody.classList.add('muted');
+        els.taskActivityBody.textContent = msg;
+      } else {
+        const li = document.createElement('li');
+        li.className = 'timeline-empty';
+        li.textContent = msg;
+        els.taskTimelineList.appendChild(li);
+      }
       return;
     }
 
     els.taskActivityTime.textContent = activity.capturedAt ? formatRelativeTime(activity.capturedAt) : '';
 
     if (activity.tmuxActive === false) {
-      els.taskActivityBody.classList.add('muted');
-      els.taskActivityBody.textContent = 'Session is currently offline on your Mac.';
+      els.taskTimelineMeta.textContent = 'Session offline';
+      const msg = 'Session is currently offline on your Mac.';
+      if (isRaw) {
+        els.taskActivityBody.classList.add('muted');
+        els.taskActivityBody.textContent = msg;
+      } else {
+        const li = document.createElement('li');
+        li.className = 'timeline-empty';
+        li.textContent = msg;
+        els.taskTimelineList.appendChild(li);
+      }
       return;
     }
 
+    // Populate raw lines panel
     const lines = Array.isArray(activity.lines) ? activity.lines : [];
     if (lines.length === 0) {
       els.taskActivityBody.classList.add('muted');
       els.taskActivityBody.textContent = 'No recent output lines yet.';
+    } else {
+      for (const line of lines) {
+        const div = document.createElement('div');
+        div.className = 'activity-line';
+        div.textContent = line;
+        els.taskActivityBody.appendChild(div);
+      }
+      els.taskActivityBody.scrollTop = els.taskActivityBody.scrollHeight;
+    }
+
+    // Populate grouped milestone timeline
+    const milestones = Array.isArray(activity.milestones) ? activity.milestones : [];
+    const groupedNoise = Number(activity.groupedNoiseCount) || 0;
+
+    if (milestones.length === 0) {
+      els.taskTimelineMeta.textContent = '';
+      const li = document.createElement('li');
+      li.className = 'timeline-empty';
+      li.textContent = lines.length > 0
+        ? 'No major milestones yet — switch to Raw to view recent lines.'
+        : 'Waiting for agent activity…';
+      els.taskTimelineList.appendChild(li);
       return;
     }
 
-    for (const line of lines) {
-      const div = document.createElement('div');
-      div.className = 'activity-line';
-      div.textContent = line;
-      els.taskActivityBody.appendChild(div);
+    const metaParts = [`${milestones.length} milestone${milestones.length === 1 ? '' : 's'}`];
+    if (groupedNoise > 0) {
+      metaParts.push(`${groupedNoise} verbose line${groupedNoise === 1 ? '' : 's'} grouped`);
     }
-    els.taskActivityBody.scrollTop = els.taskActivityBody.scrollHeight;
+    els.taskTimelineMeta.textContent = metaParts.join(' · ');
+
+    for (const item of milestones) {
+      const meta = milestoneKindMeta(item.kind);
+      const li = document.createElement('li');
+      li.className = `timeline-item ${meta.tone}`;
+
+      const rail = document.createElement('div');
+      rail.className = 'timeline-rail';
+      rail.setAttribute('aria-hidden', 'true');
+      const dot = document.createElement('span');
+      dot.className = 'timeline-dot';
+      const connector = document.createElement('span');
+      connector.className = 'timeline-line';
+      rail.appendChild(dot);
+      rail.appendChild(connector);
+
+      const content = document.createElement('div');
+      content.className = 'timeline-content';
+
+      const topRow = document.createElement('div');
+      topRow.className = 'timeline-top-row';
+      const kindTag = document.createElement('span');
+      kindTag.className = 'timeline-kind-tag';
+      kindTag.textContent = meta.label;
+      topRow.appendChild(kindTag);
+
+      const grouped = Number(item.groupedCount) || 1;
+      if (grouped > 1) {
+        const gPill = document.createElement('span');
+        gPill.className = 'timeline-grouped-pill';
+        gPill.textContent = `×${grouped} grouped`;
+        topRow.appendChild(gPill);
+      }
+
+      const headline = document.createElement('div');
+      headline.className = 'timeline-headline';
+      headline.textContent = item.title || '';
+
+      content.appendChild(topRow);
+      content.appendChild(headline);
+
+      if (item.detail && item.detail !== item.title) {
+        const detail = document.createElement('div');
+        detail.className = 'timeline-detail';
+        detail.textContent = item.detail;
+        content.appendChild(detail);
+      }
+
+      li.appendChild(rail);
+      li.appendChild(content);
+      els.taskTimelineList.appendChild(li);
+    }
   }
 
   function renderOutboxCard(ws) {
@@ -2966,6 +3406,18 @@
   els.tabOverview.addEventListener('click', () => setTaskTab('overview'));
   els.tabTerminal.addEventListener('click', () => setTaskTab('terminal'));
   els.btnOpenTerminal.addEventListener('click', () => setTaskTab('terminal'));
+  els.btnActivityTimeline.addEventListener('click', () => {
+    state.activityMode = 'timeline';
+    if (state.view === 'task') renderTaskOverview();
+  });
+  els.btnActivityRaw.addEventListener('click', () => {
+    state.activityMode = 'raw';
+    if (state.view === 'task') renderTaskOverview();
+  });
+  els.btnToggleOutcomeDetails.addEventListener('click', () => {
+    state.outcomeDetailsExpanded = !state.outcomeDetailsExpanded;
+    if (state.view === 'task') renderTaskOverview();
+  });
   els.btnRefreshActivity.addEventListener('click', () => {
     if (state.selectedWorkstreamId) {
       fetchWorkstreamActivity(state.selectedWorkstreamId);

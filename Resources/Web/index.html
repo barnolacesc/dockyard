@@ -11,7 +11,7 @@
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
   <link rel="apple-touch-icon" href="/icon.svg">
-  <link rel="stylesheet" href="/app.css?v=4">
+  <link rel="stylesheet" href="/app.css?v=5">
 </head>
 <body>
   <div id="app" data-view="home">
@@ -174,6 +174,27 @@
             </div>
           </article>
 
+          <!-- Outcome & Evidence Summary Card (P0.3) -->
+          <article id="task-outcome-card" class="surface-card outcome-card" hidden>
+            <div class="card-section-header">
+              <h2 class="card-section-title">Changes &amp; outcome</h2>
+              <span id="task-outcome-badge" class="outcome-summary-meta"></span>
+            </div>
+
+            <div id="task-outcome-stats" class="outcome-stats-row"></div>
+            <div id="task-outcome-links" class="outcome-links-row" hidden></div>
+
+            <div id="task-outcome-disclosure-wrap" class="outcome-disclosure-wrap" hidden>
+              <button id="btn-toggle-outcome-details" class="disclosure-btn" type="button" aria-expanded="false" aria-controls="task-outcome-details">
+                <span id="outcome-disclosure-label">Commits &amp; changed files</span>
+                <svg class="disclosure-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="6 9 12 15 18 9"></polyline>
+                </svg>
+              </button>
+              <div id="task-outcome-details" class="outcome-details" hidden></div>
+            </div>
+          </article>
+
           <!-- Verified Helpers Card (only when provider exposes real subagent events) -->
           <article id="task-helpers-card" class="surface-card" hidden>
             <div class="card-section-header">
@@ -183,13 +204,17 @@
             <ul id="task-helpers-list" class="helpers-list"></ul>
           </article>
 
-          <!-- Latest Readable Activity Card -->
+          <!-- Readable Activity Timeline Card (P0.3) -->
           <article id="task-activity-card" class="surface-card">
             <div class="card-section-header">
-              <h2 class="card-section-title">Latest output</h2>
+              <h2 class="card-section-title">Activity timeline</h2>
               <div class="card-header-actions">
+                <div class="mini-segmented" role="tablist" aria-label="Activity detail mode">
+                  <button id="btn-activity-timeline" class="mini-seg-btn active" type="button" role="tab" aria-selected="true" data-mode="timeline">Timeline</button>
+                  <button id="btn-activity-raw" class="mini-seg-btn" type="button" role="tab" aria-selected="false" data-mode="raw">Raw</button>
+                </div>
                 <span id="task-activity-time" class="card-section-meta"></span>
-                <button id="btn-refresh-activity" class="mini-icon-btn" type="button" aria-label="Refresh latest output" title="Refresh">
+                <button id="btn-refresh-activity" class="mini-icon-btn" type="button" aria-label="Refresh activity" title="Refresh">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <polyline points="23 4 23 10 17 10"></polyline>
                     <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
@@ -197,8 +222,14 @@
                 </button>
               </div>
             </div>
-            <div id="task-activity-body" class="activity-excerpt">Loading latest activity…</div>
-            <div class="card-footer-row">
+
+            <div id="task-provider-truth-note" class="provider-truth-note" hidden></div>
+
+            <ol id="task-timeline-list" class="timeline-list"></ol>
+            <div id="task-activity-body" class="activity-excerpt" hidden>Loading latest activity…</div>
+
+            <div class="card-footer-row between">
+              <span id="task-timeline-meta" class="timeline-footer-meta"></span>
               <button id="btn-open-terminal" class="text-link-btn" type="button">
                 <span>Open full terminal</span>
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -411,6 +442,6 @@
     <div id="live-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
   </div>
 
-  <script src="/app.js?v=4"></script>
+  <script src="/app.js?v=5"></script>
 </body>
 </html>
