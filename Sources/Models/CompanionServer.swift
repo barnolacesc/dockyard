@@ -139,13 +139,177 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
         }
     }
 
+    struct PairingCodeSnapshot: Equatable {
+        let code: String
+        let expiresAt: Date
+        let lockedUntil: Date?
+
+        var formattedCode: String {
+            guard code.count == PairingCodeStore.codeLength else { return code }
+            let split = code.index(code.startIndex, offsetBy: 3)
+            return "\(code[..<split]) \(code[split...])"
+        }
+    }
+
+    enum PairingRedeemResult: Equatable {
+        case matched
+        case invalidFormat
+        case invalidOrExpired(remainingAttempts: Int)
+        case rateLimited(retryAfterSeconds: Int)
+    }
+
+    final class PairingCodeStore: @unchecked Sendable {
+        static let codeLength = 6
+        static let defaultTTL: TimeInterval = 300
+        static let maxFailedAttempts = 5
+        static let lockoutDuration: TimeInterval = 30
+
+        private let lock = NSLock()
+        private let ttl: TimeInterval
+        private let maxFailedAttempts: Int
+        private let lockoutDuration: TimeInterval
+        private let codeGenerator: @Sendable () -> String
+
+        private var activeCode: String?
+        private var expiresAt: Date?
+        private var failedAttempts: Int = 0
+        private var lockedUntil: Date?
+
+        init(
+            ttl: TimeInterval = defaultTTL,
+            maxFailedAttempts: Int = maxFailedAttempts,
+            lockoutDuration: TimeInterval = lockoutDuration,
+            codeGenerator: @escaping @Sendable () -> String = PairingCodeStore.generateSixDigitCode
+        ) {
+            self.ttl = ttl
+            self.maxFailedAttempts = maxFailedAttempts
+            self.lockoutDuration = lockoutDuration
+            self.codeGenerator = codeGenerator
+        }
+
+        static func generateSixDigitCode() -> String {
+            String(format: "%06d", Int.random(in: 0 ..< 1_000_000))
+        }
+
+        static func normalizeCode(_ raw: String?) -> String? {
+            guard let raw else { return nil }
+            let stripped = raw.unicodeScalars.filter { scalar in
+                !CharacterSet.whitespacesAndNewlines.contains(scalar) && scalar != "-"
+            }
+            let normalized = String(String.UnicodeScalarView(stripped))
+            guard normalized.count == codeLength,
+                  normalized.unicodeScalars.allSatisfy({ $0.value >= 48 && $0.value <= 57 })
+            else {
+                return nil
+            }
+            return normalized
+        }
+
+        private static func constantTimeEquals(_ lhs: String, _ rhs: String) -> Bool {
+            let a = Array(lhs.utf8)
+            let b = Array(rhs.utf8)
+            guard a.count == b.count else { return false }
+            var diff: UInt8 = 0
+            for idx in 0 ..< a.count {
+                diff |= a[idx] ^ b[idx]
+            }
+            return diff == 0
+        }
+
+        @discardableResult
+        func currentOrRefresh(now: Date = Date()) -> PairingCodeSnapshot {
+            lock.lock()
+            defer { lock.unlock() }
+            if let lockedUntil, now >= lockedUntil {
+                self.lockedUntil = nil
+                failedAttempts = 0
+            }
+            if let code = activeCode, let expiresAt, now < expiresAt {
+                return PairingCodeSnapshot(code: code, expiresAt: expiresAt, lockedUntil: lockedUntil)
+            }
+            return issueLocked(now: now)
+        }
+
+        @discardableResult
+        func rotate(now: Date = Date()) -> PairingCodeSnapshot {
+            lock.lock()
+            defer { lock.unlock() }
+            failedAttempts = 0
+            lockedUntil = nil
+            return issueLocked(now: now)
+        }
+
+        func clear() {
+            lock.lock()
+            activeCode = nil
+            expiresAt = nil
+            failedAttempts = 0
+            lockedUntil = nil
+            lock.unlock()
+        }
+
+        func redeem(_ rawCode: String?, now: Date = Date()) -> (result: PairingRedeemResult, nextSnapshot: PairingCodeSnapshot?) {
+            guard let candidate = Self.normalizeCode(rawCode) else {
+                return (.invalidFormat, nil)
+            }
+
+            lock.lock()
+            defer { lock.unlock() }
+
+            if let lockedUntil {
+                if now < lockedUntil {
+                    let retryAfter = max(1, Int(ceil(lockedUntil.timeIntervalSince(now))))
+                    return (.rateLimited(retryAfterSeconds: retryAfter), nil)
+                }
+                self.lockedUntil = nil
+                failedAttempts = 0
+            }
+
+            guard let expected = activeCode, let expiresAt, now < expiresAt else {
+                return (.invalidOrExpired(remainingAttempts: max(0, maxFailedAttempts - failedAttempts)), nil)
+            }
+
+            if Self.constantTimeEquals(candidate, expected) {
+                failedAttempts = 0
+                lockedUntil = nil
+                let next = issueLocked(now: now)
+                return (.matched, next)
+            }
+
+            failedAttempts += 1
+            if failedAttempts >= maxFailedAttempts {
+                let until = now.addingTimeInterval(lockoutDuration)
+                lockedUntil = until
+                let next = issueLocked(now: now)
+                let retryAfter = max(1, Int(ceil(lockoutDuration)))
+                return (.rateLimited(retryAfterSeconds: retryAfter), next)
+            }
+
+            return (.invalidOrExpired(remainingAttempts: maxFailedAttempts - failedAttempts), nil)
+        }
+
+        private func issueLocked(now: Date) -> PairingCodeSnapshot {
+            var next = codeGenerator()
+            if let prev = activeCode, next == prev {
+                next = codeGenerator()
+            }
+            let exp = now.addingTimeInterval(ttl)
+            activeCode = next
+            expiresAt = exp
+            return PairingCodeSnapshot(code: next, expiresAt: exp, lockedUntil: lockedUntil)
+        }
+    }
+
     static let sharedDeliveryLedger = DeliveryLedger()
+    static let sharedPairingCodes = PairingCodeStore()
 
     @Published private(set) var isRunning: Bool = false
     @Published private(set) var connectedClientsCount: Int = 0
     @Published private(set) var localIP: String?
     @Published private(set) var tailscaleIP: String?
     @Published private(set) var currentPort: Int = defaultPort
+    @Published private(set) var pairingCode: String = ""
+    @Published private(set) var pairingCodeExpiresAt: Date?
 
     private var server: HTTPServer?
     private var serverTask: Task<Void, Never>?
@@ -224,9 +388,14 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
         } else {
             UserDefaults.standard.set(trimmed, forKey: Self.tokenStorageKey)
             Self.disconnectAllClients()
+            let nextPairing = isRunning ? Self.sharedPairingCodes.rotate() : nil
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.connectedClientsCount = 0
+                if let nextPairing {
+                    self.pairingCode = nextPairing.code
+                    self.pairingCodeExpiresAt = nextPairing.expiresAt
+                }
                 self.objectWillChange.send()
             }
         }
@@ -236,10 +405,48 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
         let newToken = Self.generateToken()
         UserDefaults.standard.set(newToken, forKey: Self.tokenStorageKey)
         Self.disconnectAllClients()
+        let nextPairing = isRunning ? Self.sharedPairingCodes.rotate() : nil
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.connectedClientsCount = 0
+            if let nextPairing {
+                self.pairingCode = nextPairing.code
+                self.pairingCodeExpiresAt = nextPairing.expiresAt
+            }
             self.objectWillChange.send()
+        }
+    }
+
+    var formattedPairingCode: String {
+        guard pairingCode.count == PairingCodeStore.codeLength else { return pairingCode }
+        let split = pairingCode.index(pairingCode.startIndex, offsetBy: 3)
+        return "\(pairingCode[..<split]) \(pairingCode[split...])"
+    }
+
+    @discardableResult
+    func ensureActivePairingCode(now: Date = Date()) -> PairingCodeSnapshot {
+        let snapshot = Self.sharedPairingCodes.currentOrRefresh(now: now)
+        publishPairingSnapshot(snapshot)
+        return snapshot
+    }
+
+    @discardableResult
+    func rotatePairingCode(now: Date = Date()) -> PairingCodeSnapshot {
+        let snapshot = Self.sharedPairingCodes.rotate(now: now)
+        publishPairingSnapshot(snapshot)
+        return snapshot
+    }
+
+    private func publishPairingSnapshot(_ snapshot: PairingCodeSnapshot) {
+        let apply = { [weak self] in
+            guard let self else { return }
+            self.pairingCode = snapshot.code
+            self.pairingCodeExpiresAt = snapshot.expiresAt
+        }
+        if Thread.isMainThread {
+            apply()
+        } else {
+            DispatchQueue.main.async(execute: apply)
         }
     }
 
@@ -356,6 +563,7 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
         }
 
         publishBonjour(port: targetPort)
+        rotatePairingCode()
         isRunning = true
 
         Task { @MainActor in
@@ -369,6 +577,7 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
         UserDefaults.standard.set(false, forKey: Self.enabledStorageKey)
         stopBonjour()
         Self.disconnectAllClients()
+        Self.sharedPairingCodes.clear()
 
         if let server {
             Task {
@@ -381,6 +590,8 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
         serverTask = nil
         isRunning = false
         connectedClientsCount = 0
+        pairingCode = ""
+        pairingCodeExpiresAt = nil
     }
 
     // MARK: - Route Configuration
@@ -428,6 +639,10 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
             }
 
             // REST API
+            await server.appendRoute("POST /api/pair") { request in
+                await handlePairWithCode(request: request)
+            }
+
             await server.appendRoute("GET /api/status") { request in
                 guard isAuthorized(request) else {
                     return HTTPResponse(statusCode: .unauthorized, headers: [.contentType: "application/json"], body: Data("{\"error\":\"unauthorized\"}".utf8))
@@ -872,6 +1087,79 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
     }
 
     private static let uuidRegex: NSRegularExpression = try! NSRegularExpression(pattern: "^[0-9A-Fa-f\\-]{36}$")
+
+    static func handlePairWithCode(
+        request: HTTPRequest,
+        store: PairingCodeStore = sharedPairingCodes,
+        tokenProvider: () -> String = currentToken,
+        now: Date = Date(),
+        onRotated: ((PairingCodeSnapshot) -> Void)? = nil
+    ) async -> HTTPResponse {
+        struct PairRequestPayload: Codable {
+            let code: String?
+        }
+
+        let body = try? await request.bodyData
+        let payload = body.flatMap { try? JSONDecoder().decode(PairRequestPayload.self, from: $0) }
+        let (result, nextSnapshot) = store.redeem(payload?.code, now: now)
+
+        if let nextSnapshot {
+            if let onRotated {
+                onRotated(nextSnapshot)
+            } else {
+                CompanionServer.shared.publishPairingSnapshot(nextSnapshot)
+            }
+        }
+
+        let baseHeaders: HTTPHeaders = [
+            .contentType: "application/json; charset=utf-8",
+            .cacheControl: "no-store",
+        ]
+
+        switch result {
+        case .matched:
+            let token = tokenProvider()
+            var headers = baseHeaders
+            headers[.setCookie] = "dockyard_token=\(token); Path=/; SameSite=Lax; Max-Age=31536000"
+            let responsePayload: [String: Any] = [
+                "ok": true,
+                "token": token,
+            ]
+            let data = (try? JSONSerialization.data(withJSONObject: responsePayload)) ?? Data("{\"ok\":true}".utf8)
+            return HTTPResponse(statusCode: .ok, headers: headers, body: data)
+
+        case .invalidFormat:
+            let responsePayload: [String: Any] = [
+                "ok": false,
+                "reason": "invalid_format",
+                "error": "Enter the 6-digit pairing code shown in Dockyard on your Mac.",
+            ]
+            let data = (try? JSONSerialization.data(withJSONObject: responsePayload)) ?? Data("{\"ok\":false}".utf8)
+            return HTTPResponse(statusCode: .badRequest, headers: baseHeaders, body: data)
+
+        case let .invalidOrExpired(remainingAttempts):
+            let responsePayload: [String: Any] = [
+                "ok": false,
+                "reason": "invalid_code",
+                "remainingAttempts": remainingAttempts,
+                "error": "Code did not match or expired. Check Dockyard on your Mac.",
+            ]
+            let data = (try? JSONSerialization.data(withJSONObject: responsePayload)) ?? Data("{\"ok\":false}".utf8)
+            return HTTPResponse(statusCode: .unauthorized, headers: baseHeaders, body: data)
+
+        case let .rateLimited(retryAfterSeconds):
+            var headers = baseHeaders
+            headers[HTTPHeader("Retry-After")] = String(retryAfterSeconds)
+            let responsePayload: [String: Any] = [
+                "ok": false,
+                "reason": "rate_limited",
+                "retryAfter": retryAfterSeconds,
+                "error": "Too many failed attempts. Wait \(retryAfterSeconds)s and check Dockyard for a new code.",
+            ]
+            let data = (try? JSONSerialization.data(withJSONObject: responsePayload)) ?? Data("{\"ok\":false}".utf8)
+            return HTTPResponse(statusCode: .tooManyRequests, headers: headers, body: data)
+        }
+    }
 
     static func handleUploadImage(request: HTTPRequest) async -> HTTPResponse {
         guard isAuthorized(request) else {

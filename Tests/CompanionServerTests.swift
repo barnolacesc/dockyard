@@ -776,9 +776,9 @@ final class CompanionServerTests: XCTestCase {
 
     // MARK: - Quick Prompts Tests
 
-    func testQuickPromptStoreDefaultsSanitizationAndPersistence() {
+    func testQuickPromptStoreDefaultsSanitizationAndPersistence() throws {
         let suiteName = "dockyard.tests.quick-prompts.\(UUID().uuidString)"
-        let testDefaults = UserDefaults(suiteName: suiteName)!
+        let testDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { testDefaults.removePersistentDomain(forName: suiteName) }
 
         let defaultsList = CompanionQuickPromptStore.load(defaults: testDefaults)
@@ -1367,5 +1367,165 @@ final class CompanionServerTests: XCTestCase {
 
         // Flag-like base branch rejected safely
         XCTAssertTrue(GitOperations.recentBranchCommits(at: repoDir.path, baseBranch: "--all", limit: 5).isEmpty)
+    }
+
+    func testPairingCodeStoreGeneratesFormatsAndRedeemsOnce() {
+        let codes = LockedBox(["482917", "105392"])
+        let store = CompanionServer.PairingCodeStore(
+            ttl: 300,
+            maxFailedAttempts: 5,
+            lockoutDuration: 30,
+            codeGenerator: { codes.popFirst() ?? "999999" }
+        )
+
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let first = store.currentOrRefresh(now: t0)
+        XCTAssertEqual(first.code, "482917")
+        XCTAssertEqual(first.formattedCode, "482 917")
+
+        // Rejects bad formats without consuming attempts
+        let badFormat = store.redeem("48291", now: t0)
+        XCTAssertEqual(badFormat.result, .invalidFormat)
+        let alphaFormat = store.redeem("482abc", now: t0)
+        XCTAssertEqual(alphaFormat.result, .invalidFormat)
+
+        // Accepts spaced code and immediately rotates single-use code
+        let matched = store.redeem("482 917", now: t0.addingTimeInterval(10))
+        XCTAssertEqual(matched.result, .matched)
+        XCTAssertEqual(matched.nextSnapshot?.code, "105392")
+
+        // Replaying the redeemed code fails immediately
+        let replay = store.redeem("482917", now: t0.addingTimeInterval(11))
+        XCTAssertEqual(replay.result, .invalidOrExpired(remainingAttempts: 4))
+    }
+
+    func testPairingCodeStoreExpiresAndRateLimits() {
+        let codes = LockedBox(["111222", "333444", "555666"])
+        let store = CompanionServer.PairingCodeStore(
+            ttl: 60,
+            maxFailedAttempts: 3,
+            lockoutDuration: 30,
+            codeGenerator: { codes.popFirst() ?? "777888" }
+        )
+
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        _ = store.currentOrRefresh(now: t0)
+
+        // Expired code fails until refreshed
+        let expired = store.redeem("111222", now: t0.addingTimeInterval(61))
+        XCTAssertEqual(expired.result, .invalidOrExpired(remainingAttempts: 3))
+
+        let refreshed = store.currentOrRefresh(now: t0.addingTimeInterval(61))
+        XCTAssertEqual(refreshed.code, "333444")
+
+        // 3 wrong attempts trigger rate limit and rotate to a fresh code
+        let t1 = t0.addingTimeInterval(65)
+        XCTAssertEqual(store.redeem("000001", now: t1).result, .invalidOrExpired(remainingAttempts: 2))
+        XCTAssertEqual(store.redeem("000002", now: t1).result, .invalidOrExpired(remainingAttempts: 1))
+        let locked = store.redeem("000003", now: t1)
+        XCTAssertEqual(locked.result, .rateLimited(retryAfterSeconds: 30))
+        XCTAssertEqual(locked.nextSnapshot?.code, "555666")
+
+        // Even the newly rotated code is blocked during lockout
+        let duringLockout = store.redeem("555666", now: t1.addingTimeInterval(10))
+        XCTAssertEqual(duringLockout.result, .rateLimited(retryAfterSeconds: 20))
+
+        // After lockout expires, the rotated code succeeds
+        let afterLockout = store.redeem("555 666", now: t1.addingTimeInterval(31))
+        XCTAssertEqual(afterLockout.result, .matched)
+    }
+
+    func testHandlePairWithCodeHTTPResponses() async throws {
+        let codes = LockedBox(["654321", "987654", "112233"])
+        let store = CompanionServer.PairingCodeStore(
+            ttl: 300,
+            maxFailedAttempts: 2,
+            lockoutDuration: 30,
+            codeGenerator: { codes.popFirst() ?? "445566" }
+        )
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        _ = store.currentOrRefresh(now: now)
+
+        func makePairRequest(_ jsonBody: String) -> HTTPRequest {
+            HTTPRequest(
+                method: .POST,
+                version: .http11,
+                path: "/api/pair",
+                query: [],
+                headers: [.contentType: "application/json"],
+                body: Data(jsonBody.utf8)
+            )
+        }
+
+        // 1. Invalid format -> 400
+        let badResp = await CompanionServer.handlePairWithCode(
+            request: makePairRequest("{\"code\":\"123\"}"),
+            store: store,
+            tokenProvider: { "dy_testtoken1234567890abcdef12345678" },
+            now: now,
+            onRotated: { _ in }
+        )
+        XCTAssertEqual(badResp.statusCode, .badRequest)
+        XCTAssertEqual(badResp.headers[.cacheControl], "no-store")
+
+        // 2. Valid code -> 200 + token + Set-Cookie + rotated
+        let rotatedBox = LockedBox<CompanionServer.PairingCodeSnapshot>([])
+        let okResp = await CompanionServer.handlePairWithCode(
+            request: makePairRequest("{\"code\":\"654 321\"}"),
+            store: store,
+            tokenProvider: { "dy_testtoken1234567890abcdef12345678" },
+            now: now,
+            onRotated: { rotatedBox.append($0) }
+        )
+        XCTAssertEqual(okResp.statusCode, .ok)
+        XCTAssertEqual(okResp.headers[.cacheControl], "no-store")
+        XCTAssertTrue(okResp.headers[.setCookie]?.contains("dockyard_token=dy_testtoken1234567890abcdef12345678") == true)
+        let okBody = try await okResp.bodyData
+        let okJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: okBody) as? [String: Any])
+        XCTAssertEqual(okJSON["ok"] as? Bool, true)
+        XCTAssertEqual(okJSON["token"] as? String, "dy_testtoken1234567890abcdef12345678")
+        XCTAssertEqual(rotatedBox.popFirst()?.code, "987654")
+
+        // 3. Wrong code -> 401, then second wrong code -> 429 with Retry-After
+        let wrong1 = await CompanionServer.handlePairWithCode(
+            request: makePairRequest("{\"code\":\"000000\"}"),
+            store: store,
+            tokenProvider: { "dy_testtoken1234567890abcdef12345678" },
+            now: now,
+            onRotated: { _ in }
+        )
+        XCTAssertEqual(wrong1.statusCode, .unauthorized)
+
+        let wrong2 = await CompanionServer.handlePairWithCode(
+            request: makePairRequest("{\"code\":\"000001\"}"),
+            store: store,
+            tokenProvider: { "dy_testtoken1234567890abcdef12345678" },
+            now: now,
+            onRotated: { _ in }
+        )
+        XCTAssertEqual(wrong2.statusCode, .tooManyRequests)
+        XCTAssertEqual(wrong2.headers[HTTPHeader("Retry-After")], "30")
+    }
+}
+
+private final class LockedBox<Element>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [Element]
+
+    init(_ values: [Element]) {
+        self.values = values
+    }
+
+    func append(_ value: Element) {
+        lock.lock()
+        values.append(value)
+        lock.unlock()
+    }
+
+    func popFirst() -> Element? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !values.isEmpty else { return nil }
+        return values.removeFirst()
     }
 }
