@@ -23,6 +23,10 @@ enum TmuxSession {
         "\(AppConstants.appID)/\(workstreamID.uuidString.lowercased())/codex"
     }
 
+    static func agySessionName(workstreamID: UUID) -> String {
+        "\(AppConstants.appID)/\(workstreamID.uuidString.lowercased())/agy"
+    }
+
     /// Config strips all UI chrome (status bar, prefix key, keybindings) so tmux is
     /// invisible inside Dockyard, which manages the terminal directly.
     /// Sessions are still accessible from external terminals via:
@@ -34,20 +38,39 @@ enum TmuxSession {
         # Makes tmux act as a transparent session persistence wrapper.
         set -g status off
         set -g prefix None
-        unbind-key -a
-        set -g mouse off
+        unbind-key -q -a
+        set -g mouse on
+        set -g mode-keys emacs
+        set -s set-clipboard on
+        set -s copy-command "pbcopy"
         set -g history-limit 50000
         set -g escape-time 0
         set -g allow-passthrough on
         set -g extended-keys on
         set -g default-terminal "xterm-256color"
-        set -ga terminal-features ',*:extkeys'
-        set -ga terminal-overrides ',*:smcup@:rmcup@'
-        set -g alternate-screen off
+        set -s -u terminal-features
+        set -s terminal-features[0] "xterm*:clipboard:ccolour:cstyle:focus:title"
+        set -s terminal-features[1] "screen*:title"
+        set -s terminal-features[2] "rxvt*:ignorefkeys"
+        set -s terminal-features[3] "*:extkeys"
+        set -s -u terminal-overrides
+        set -s terminal-overrides[0] "linux*:AX@"
+        set -g alternate-screen on
         set -g aggressive-resize on
         set -g window-size latest
         set -g remain-on-exit on
         set -g remain-on-exit-format ""
+        # Scroll tmux's history buffer at 1 line per Ghostty scroll event,
+        # without trapping empty panes in copy-mode.
+        bind-key -T root WheelUpPane if-shell -F "#{||:#{alternate_on},#{pane_in_mode},#{mouse_any_flag}}" { send-keys -M } { if-shell -F "#{>:#{history_size},0}" { copy-mode -e ; send-keys -X -N 1 scroll-up } }
+        bind-key -T copy-mode WheelUpPane select-pane \\; send-keys -X -N 1 scroll-up
+        bind-key -T copy-mode WheelDownPane select-pane \\; send-keys -X -N 1 scroll-down
+        bind-key -T copy-mode-vi WheelUpPane select-pane \\; send-keys -X -N 1 scroll-up
+        bind-key -T copy-mode-vi WheelDownPane select-pane \\; send-keys -X -N 1 scroll-down
+        # Keep tmux invisible by suppressing its right-click context menu unless
+        # the inner application requested mouse events.
+        bind-key -T root MouseDown3Pane if-shell -F "#{mouse_any_flag}" { send-keys -M }
+        unbind-key -q -T root M-MouseDown3Pane
         """
     }
 
@@ -242,6 +265,7 @@ enum TmuxSession {
     static func killWorkstreamSessions(tmuxPath: String, project: String, workstream: String, workstreamID: UUID? = nil) {
         if let workstreamID {
             killSession(tmuxPath: tmuxPath, sessionName: codexSessionName(workstreamID: workstreamID))
+            killSession(tmuxPath: tmuxPath, sessionName: agySessionName(workstreamID: workstreamID))
         }
         let agentSession = sessionName(project: project, workstream: workstream, role: "agent")
         killSession(tmuxPath: tmuxPath, sessionName: agentSession)

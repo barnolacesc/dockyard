@@ -916,6 +916,17 @@ final class CompanionServerTests: XCTestCase {
         XCTAssertFalse(interruptResult)
     }
 
+    func testMatchTmuxSessionNameMatchesAgySessionByWorkstreamID() {
+        let agyWS = Workstream(name: "scroll-fix", codingCLI: CodingCLI.agy.rawValue)
+        let agySession = TmuxSession.agySessionName(workstreamID: agyWS.id)
+        let matched = CompanionServer.matchTmuxSessionName(
+            for: agyWS,
+            projectName: "Dockyard",
+            activeSessions: [agySession]
+        )
+        XCTAssertEqual(matched, agySession)
+    }
+
     func testBuildStatusJSONIncludesTruthfulStateCapabilitiesAndMetadata() throws {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("companion-status-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)

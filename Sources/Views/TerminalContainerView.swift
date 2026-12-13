@@ -1071,6 +1071,7 @@ struct TerminalContainerView: View {
                 CodexSession.terminateOwnedProcesses(for: workstreamID, beforeTermination: {
                     if let tmuxPath = appEnv.toolStatus.tmux.path {
                         TmuxSession.killSession(tmuxPath: tmuxPath, sessionName: TmuxSession.codexSessionName(workstreamID: workstreamID))
+                        TmuxSession.killSession(tmuxPath: tmuxPath, sessionName: TmuxSession.agySessionName(workstreamID: workstreamID))
                     }
                 })
                 surfaceCache.removeSurface(for: agentID)
@@ -1178,6 +1179,8 @@ struct TerminalContainerView: View {
         .onChange(of: splitTab) { _, newValue in
             surfaceCache.splitTabs[workstreamID] = newValue
             updateAgentNotificationVisibility()
+            guard isActive else { return }
+            surfaceCache.updateOcclusion(visibleSurfaceIDs: visibleSurfaceIDs)
         }
         .onDisappear {
             scriptApprovalNoticeTask?.cancel()

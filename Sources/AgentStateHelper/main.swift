@@ -51,6 +51,15 @@ if arguments.contains("--codex-register-process") {
     } catch { exit(1) }
 }
 
+if arguments.contains("--agy-resolve") {
+    guard let workingDirectory = value(for: "--working-directory") else { usage() }
+    let dbPath = value(for: "--agy-db-path")
+    if let conversationID = AgySession.latestConversationID(for: workingDirectory, dbPath: dbPath) {
+        FileHandle.standardOutput.write(Data(conversationID.utf8))
+    }
+    exit(0)
+}
+
 if arguments.contains("--codex-resolve") || arguments.contains("--codex-clear") {
     guard let workingDirectory = value(for: "--working-directory") else { usage() }
     if arguments.contains("--codex-clear") {

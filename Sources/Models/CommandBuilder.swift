@@ -2,9 +2,6 @@
 // ABOUTME: Replaces ad-hoc string concatenation for claude/tmux commands.
 
 import Foundation
-import SQLite3
-
-private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
 struct CommandBuilder {
     private var parts: [String] = []
@@ -337,7 +334,9 @@ enum CodingCLICommandBuilder {
             command = buildAgyAgentCommand(
                 cliPath: cliPath,
                 workingDirectory: workingDirectory,
+                workstreamID: workstreamID,
                 bypassPermissions: bypassPermissions,
+                hookInvocation: hookInvocation,
                 initialPrompt: initialPrompt
             )
         case .generic:
@@ -380,9 +379,15 @@ enum CodingCLICommandBuilder {
         }
 
         if useTmux, cli.capabilities.supportsDockyardTmuxPersistence, let tmuxPath {
-            let session = cli == .codex
-                ? TmuxSession.codexSessionName(workstreamID: workstreamID)
-                : TmuxSession.sessionName(project: projectName, workstream: workstreamName, role: "agent")
+            let session: String
+            switch cli {
+            case .codex:
+                session = TmuxSession.codexSessionName(workstreamID: workstreamID)
+            case .agy:
+                session = TmuxSession.agySessionName(workstreamID: workstreamID)
+            default:
+                session = TmuxSession.sessionName(project: projectName, workstream: workstreamName, role: "agent")
+            }
             let wrapped = TmuxSession.wrapCommand(
                 tmuxPath: tmuxPath,
                 sessionName: session,
@@ -542,80 +547,71 @@ enum CodingCLICommandBuilder {
     }
 
     /// Checks Antigravity CLI's SQLite metadata store (`conversation_summaries.db`) to determine
-    /// if a conversation has already been recorded for the given working directory.
-    ///
-    /// - Parameters:
-    ///   - workingDirectory: The filesystem path of the workspace / worktree.
-    ///   - dbPath: Optional custom path to `conversation_summaries.db` (used for testing).
-    /// - Returns: `true` if a matching conversation exists for this workspace; `false` otherwise.
+    /// if a top-level conversation exists whose primary workspace matches `workingDirectory` exactly.
     static func hasExistingAgyConversation(
         workingDirectory: String,
         dbPath: String? = nil
     ) -> Bool {
-        let path = dbPath ?? FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".gemini/antigravity-cli/conversation_summaries.db").path
-        guard FileManager.default.fileExists(atPath: path) else { return false }
-
-        var db: OpaquePointer?
-        guard sqlite3_open(path, &db) == SQLITE_OK else {
-            return false
-        }
-        defer { sqlite3_close(db) }
-
-        let standardPath = (workingDirectory as NSString).standardizingPath
-        var targetURI = URL(fileURLWithPath: standardPath).absoluteString
-        while targetURI.hasSuffix("/") {
-            targetURI.removeLast()
-        }
-
-        let query = "SELECT 1 FROM conversation_summaries WHERE workspace_uris LIKE ? LIMIT 1;"
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, query, -1, &stmt, nil) == SQLITE_OK else {
-            return false
-        }
-        defer { sqlite3_finalize(stmt) }
-
-        let pattern = "%\(targetURI)%"
-        sqlite3_bind_text(stmt, 1, pattern, -1, SQLITE_TRANSIENT)
-
-        return sqlite3_step(stmt) == SQLITE_ROW
+        AgySession.latestConversationID(for: workingDirectory, dbPath: dbPath) != nil
     }
 
     /// Builds the launch command for Antigravity CLI (`agy`).
     ///
-    /// If an existing conversation is detected for `workingDirectory`, attempts `agy --continue`
-    /// with fallback to a fresh session. If no conversation exists for the workspace, launches
-    /// fresh directly without `--continue` to avoid traversing up to `$HOME` and capturing stale sessions.
-    ///
-    /// - Parameters:
-    ///   - cliPath: Absolute path to the `agy` binary.
-    ///   - workingDirectory: The filesystem path of the workspace.
-    ///   - bypassPermissions: Whether to auto-approve tool execution (`--dangerously-skip-permissions`).
-    ///   - hasExistingConversation: Explicit override for whether an existing conversation exists (for testing).
-    ///   - initialPrompt: Optional initial prompt to autofill into interactive session.
-    /// - Returns: An `AgentLaunchCommand` configured for direct launch or continuation with fallback.
+    /// Never uses `agy --continue` (which can resume an unrelated conversation from `$HOME` or
+    /// another workstream). Instead, resolves the exact conversation ID owned by `workingDirectory`
+    /// and passes `agy --resume <conversation_id>`, falling back to a fresh session if none exists.
     static func buildAgyAgentCommand(
         cliPath: String,
         workingDirectory: String,
+        workstreamID: UUID = UUID(),
         bypassPermissions: Bool,
-        hasExistingConversation: Bool? = nil,
+        hookInvocation: AgentHookInvocation? = nil,
+        existingConversationID: String?? = nil,
         initialPrompt: String? = nil
     ) -> AgentLaunchCommand {
-        let shouldResume = hasExistingConversation ?? hasExistingAgyConversation(workingDirectory: workingDirectory)
         let normalizedPrompt = initialPrompt?.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        if shouldResume {
+        var fresh = CommandBuilder(cliPath)
+        applyAgyPermissionOptions(to: &fresh, bypassPermissions: bypassPermissions)
+        if let normalizedPrompt, !normalizedPrompt.isEmpty {
+            fresh.option("--prompt-interactive", normalizedPrompt)
+        }
+
+        if let helperPath = hookInvocation?.sessionHelperPath {
             var resume = CommandBuilder(cliPath)
-            resume.flag("--continue")
+            resume.flag("--resume")
+            resume.arg("\"$dockyard_agy_conversation\"")
             applyAgyPermissionOptions(to: &resume, bypassPermissions: bypassPermissions)
             if let normalizedPrompt, !normalizedPrompt.isEmpty {
                 resume.option("--prompt-interactive", normalizedPrompt)
             }
 
-            var fresh = CommandBuilder(cliPath)
-            applyAgyPermissionOptions(to: &fresh, bypassPermissions: bypassPermissions)
+            let finalCommand = AgySession.wrap(
+                fresh: fresh.command,
+                resume: resume.command,
+                helperPath: helperPath,
+                workstreamID: workstreamID,
+                workingDirectory: workingDirectory
+            )
+            return AgentLaunchCommand(
+                finalCommand: finalCommand,
+                intermediateCommands: [resume.command, fresh.command]
+            )
+        }
+
+        let resolvedConversationID: String?
+        if let existingConversationID {
+            resolvedConversationID = existingConversationID
+        } else {
+            resolvedConversationID = AgySession.latestConversationID(for: workingDirectory)
+        }
+
+        if let conversationID = resolvedConversationID, AgySession.isValidConversationID(conversationID) {
+            var resume = CommandBuilder(cliPath)
+            resume.option("--resume", conversationID)
+            applyAgyPermissionOptions(to: &resume, bypassPermissions: bypassPermissions)
             if let normalizedPrompt, !normalizedPrompt.isEmpty {
-                fresh.option("--prompt-interactive", normalizedPrompt)
+                resume.option("--prompt-interactive", normalizedPrompt)
             }
 
             let finalCommand = CommandBuilder.withFallback(
@@ -628,15 +624,9 @@ enum CodingCLICommandBuilder {
                 intermediateCommands: [resume.command, fresh.command, finalCommand]
             )
         } else {
-            var command = CommandBuilder(cliPath)
-            applyAgyPermissionOptions(to: &command, bypassPermissions: bypassPermissions)
-            if let normalizedPrompt, !normalizedPrompt.isEmpty {
-                command.option("--prompt-interactive", normalizedPrompt)
-            }
-
             return AgentLaunchCommand(
-                finalCommand: command.command,
-                intermediateCommands: [command.command]
+                finalCommand: fresh.command,
+                intermediateCommands: [fresh.command]
             )
         }
     }
@@ -811,6 +801,40 @@ extension CodexSession {
           fi
         fi
         exit "$dockyard_fresh_status"
+        """
+        return CommandBuilder.loginCommand(script, shell: shell)
+    }
+}
+
+extension AgySession {
+    /// Wraps `agy` so that every launch (including detached tmux respawns) resolves the exact
+    /// conversation owned by `workingDirectory` via `dy-agent-state --agy-resolve` and passes
+    /// `--resume <id>`, falling back to a fresh session only if none exists or resume fails.
+    static func wrap(
+        fresh: String,
+        resume: String,
+        helperPath: String,
+        workstreamID: UUID,
+        workingDirectory: String,
+        dbPath: String? = nil,
+        shell: String = CommandBuilder.userShell
+    ) -> String {
+        let quote: (String) -> String = { CommandBuilder.shellQuote($0) }
+        var helper = "\(quote(helperPath)) --workstream-id \(workstreamID.uuidString.lowercased()) --working-directory \(quote(workingDirectory))"
+        if let dbPath {
+            helper += " --agy-db-path \(quote(dbPath))"
+        }
+        let script = """
+        [ -d \(quote(workingDirectory)) ] || exit 1
+        dockyard_agy_conversation=$(\(helper) --agy-resolve) || exit $?
+        if [ -n "$dockyard_agy_conversation" ]; then
+          \(resume)
+          dockyard_agy_status=$?
+          if [ "$dockyard_agy_status" -eq 0 ] || [ "$dockyard_agy_status" -gt 128 ] || [ "$dockyard_agy_status" -eq 126 ] || [ "$dockyard_agy_status" -eq 127 ]; then
+            exit "$dockyard_agy_status"
+          fi
+        fi
+        \(fresh)
         """
         return CommandBuilder.loginCommand(script, shell: shell)
     }

@@ -594,18 +594,19 @@ final class CommandBuilderTests: XCTestCase {
         XCTAssertFalse(command.finalCommand.contains("--continue"))
     }
 
-    func testBuildAgentCommandForAgyExistingWorkspaceResumes() {
+    func testBuildAgentCommandForAgyExistingWorkspaceResumesByExactID() {
         let command = CodingCLICommandBuilder.buildAgyAgentCommand(
             cliPath: "/usr/local/bin/agy",
             workingDirectory: "/tmp/dockyard worktree",
             bypassPermissions: false,
-            hasExistingConversation: true
+            existingConversationID: .some("conv-abc-123")
         )
         XCTAssertEqual(command.intermediateCommands.count, 3)
-        XCTAssertEqual(command.intermediateCommands[0], "/usr/local/bin/agy --continue")
+        XCTAssertEqual(command.intermediateCommands[0], "/usr/local/bin/agy --resume conv-abc-123")
         XCTAssertEqual(command.intermediateCommands[1], "/usr/local/bin/agy")
-        XCTAssertTrue(command.finalCommand.contains("/usr/local/bin/agy --continue"))
+        XCTAssertTrue(command.finalCommand.contains("/usr/local/bin/agy --resume conv-abc-123"))
         XCTAssertTrue(command.finalCommand.contains("/usr/local/bin/agy"))
+        XCTAssertFalse(command.finalCommand.contains("--continue"))
     }
 
     func testBuildAgentCommandForAgyExistingWorkspaceResumesWithBypassPermissions() {
@@ -613,12 +614,44 @@ final class CommandBuilderTests: XCTestCase {
             cliPath: "/usr/local/bin/agy",
             workingDirectory: "/tmp/dockyard worktree",
             bypassPermissions: true,
-            hasExistingConversation: true
+            existingConversationID: .some("conv-abc-123")
         )
         XCTAssertEqual(command.intermediateCommands.count, 3)
-        XCTAssertEqual(command.intermediateCommands[0], "/usr/local/bin/agy --continue --dangerously-skip-permissions")
+        XCTAssertEqual(command.intermediateCommands[0], "/usr/local/bin/agy --resume conv-abc-123 --dangerously-skip-permissions")
         XCTAssertEqual(command.intermediateCommands[1], "/usr/local/bin/agy --dangerously-skip-permissions")
         XCTAssertTrue(command.finalCommand.contains("--dangerously-skip-permissions"))
+        XCTAssertFalse(command.finalCommand.contains("--continue"))
+    }
+
+    func testBuildAgentCommandForAgyWithHelperUsesDynamicResolverAndUUIDTmuxSession() throws {
+        let workstreamID = try XCTUnwrap(UUID(uuidString: "12345678-1234-1234-1234-123456789abc"))
+        let hookInvocation = AgentHookInvocation(
+            generatedConfigURL: nil,
+            commandConfigOverrides: [],
+            commandFlags: [],
+            sessionHelperPath: "/Applications/Dockyard.app/Contents/Helpers/dy-agent-state"
+        )
+        let command = CodingCLICommandBuilder.buildAgentCommand(
+            cli: .agy,
+            cliPath: "/usr/local/bin/agy",
+            workingDirectory: "/tmp/dockyard worktree",
+            projectName: "dockyard",
+            workstreamName: "scroll",
+            workstreamID: workstreamID,
+            tmuxPath: "/opt/homebrew/bin/tmux",
+            useTmux: true,
+            bypassPermissions: true,
+            allowOutsideWorktree: false,
+            autoRenameBranch: false,
+            envVars: [:],
+            supportsSessionName: false,
+            hookInvocation: hookInvocation
+        )
+
+        XCTAssertTrue(command.finalCommand.contains("--agy-resolve"))
+        XCTAssertTrue(command.finalCommand.contains("--resume"))
+        XCTAssertFalse(command.finalCommand.contains("--continue"))
+        XCTAssertTrue(command.finalCommand.contains(TmuxSession.agySessionName(workstreamID: workstreamID)))
     }
 
     func testHasExistingAgyConversationReturnsFalseWhenDBMissing() {
@@ -1030,14 +1063,15 @@ final class CommandBuilderTests: XCTestCase {
             cliPath: "/usr/local/bin/agy",
             workingDirectory: "/tmp/dockyard worktree",
             bypassPermissions: false,
-            hasExistingConversation: true,
+            existingConversationID: .some("conv-issue-42"),
             initialPrompt: prompt
         )
 
         let expectedQuoted = CommandBuilder.shellQuote(prompt)
         XCTAssertEqual(command.intermediateCommands.count, 3)
-        XCTAssertTrue(command.intermediateCommands[0].contains("--continue --prompt-interactive \(expectedQuoted)"))
+        XCTAssertTrue(command.intermediateCommands[0].contains("--resume conv-issue-42 --prompt-interactive \(expectedQuoted)"))
         XCTAssertTrue(command.intermediateCommands[1].contains("/usr/local/bin/agy --prompt-interactive \(expectedQuoted)"))
+        XCTAssertFalse(command.finalCommand.contains("--continue"))
         XCTAssertTrue(command.finalCommand.contains("--prompt-interactive"))
         XCTAssertTrue(command.finalCommand.contains("Implement GitHub issue #42: Fix crash"))
         try assertShellCanParse(command.finalCommand)

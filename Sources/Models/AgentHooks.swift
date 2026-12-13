@@ -80,13 +80,12 @@ enum AgentHooks {
         case .agyHooks:
             guard let workingDirectory else { return nil }
             ensureAgyWorkspaceTrusted(workingDirectory: workingDirectory)
-            guard let url = try writeAgyHooks(workingDirectory: workingDirectory, workstreamID: workstreamID, helperPath: helperPath) else {
-                return nil
-            }
+            let url = try writeAgyHooks(workingDirectory: workingDirectory, workstreamID: workstreamID, helperPath: helperPath)
             return AgentHookInvocation(
                 generatedConfigURL: url,
                 commandConfigOverrides: [],
-                commandFlags: []
+                commandFlags: [],
+                sessionHelperPath: helperPath
             )
         case .unavailable:
             return nil
