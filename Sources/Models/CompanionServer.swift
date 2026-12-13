@@ -1316,15 +1316,24 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
         let cli = resolveCodingCLI(workstreamRaw: workstream.codingCLI, globalRaw: defaultAgentRaw)
         let caps = cli.capabilities
 
+        let cachedBranch = await MainActor.run {
+            CompanionServer.shared.attachedAppEnvironment?.branchName(for: workstream.worktreePath)
+        }
+        let resolvedBranch: String
+        if let cachedBranch, !cachedBranch.isEmpty {
+            resolvedBranch = cachedBranch
+        } else {
+            resolvedBranch = await Task.detached(priority: .utility) {
+                GitOperations.currentBranch(at: workDir) ?? workstream.name
+            }.value
+        }
+
         let (subagentSnapshots, cachedPR, requiredChecks, githubBranchURL) = await MainActor.run {
             let env = CompanionServer.shared.attachedAppEnvironment
             let subs = caps.reportsSubagentState ? AgentStateStore.shared.activeSubagents(for: id) : []
-            let branchForLookup = env?.branchName(for: workstream.worktreePath)
-                ?? GitOperations.currentBranch(at: workDir)
-                ?? workstream.name
-            let pr = env?.githubPR(for: project.directory, branch: branchForLookup)
+            let pr = env?.githubPR(for: project.directory, branch: resolvedBranch)
             let reqChecks = pr.flatMap { env?.requiredChecks(for: $0) }
-            let ghURL = env?.githubURL(for: project.directory, branch: branchForLookup)?.absoluteString
+            let ghURL = env?.githubURL(for: project.directory, branch: resolvedBranch)?.absoluteString
             return (subs, pr, reqChecks, ghURL)
         }
 
