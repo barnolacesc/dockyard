@@ -279,6 +279,10 @@ final class SettingsSearchFilterTests: XCTestCase {
 
         let filterCatalan = SettingsFilter(query: "prompts ràpids")
         XCTAssertTrue(filterCatalan.matches(item: .mobileCompanionQuickPrompts))
+
+        let filterPush = SettingsFilter(query: "web push")
+        XCTAssertTrue(filterPush.matches(section: .mobileCompanion))
+        XCTAssertTrue(filterPush.matches(item: .mobileCompanionPush))
     }
 
     func testToolRowsMatchIndividualTools() {

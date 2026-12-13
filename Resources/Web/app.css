@@ -3497,3 +3497,141 @@ select:focus-visible {
   gap: 8px;
   margin-left: auto;
 }
+
+/* Mobile Push Notifications Header Button & Modal */
+.push-header-btn {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  touch-action: manipulation;
+  transition: transform 0.12s cubic-bezier(0.2, 0, 0, 1), background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.push-header-btn::before {
+  content: "";
+  position: absolute;
+  inset: -2px;
+}
+
+.push-header-btn:active {
+  transform: scale(0.96);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.push-header-btn.subscribed {
+  color: var(--text-main);
+  border-color: rgba(63, 185, 80, 0.4);
+  background: rgba(63, 185, 80, 0.12);
+}
+
+.push-btn-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-green);
+  box-shadow: 0 0 0 2px var(--bg-sidebar);
+}
+
+.push-status-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+}
+
+.push-status-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--text-dim);
+  margin-top: 4px;
+  flex-shrink: 0;
+}
+
+.push-status-card.active .push-status-dot {
+  background: var(--color-green);
+}
+
+.push-status-card.warning .push-status-dot {
+  background: var(--color-yellow);
+}
+
+.push-status-card.error .push-status-dot {
+  background: var(--color-red);
+}
+
+.push-status-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.push-status-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.push-status-subtitle {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.4;
+  text-wrap: pretty;
+}
+
+.push-ios-guide {
+  margin: 0;
+  padding: 10px 12px 10px 28px;
+  border-radius: 10px;
+  background: rgba(88, 166, 255, 0.08);
+  border: 1px solid rgba(88, 166, 255, 0.24);
+  color: var(--text-main);
+  font-size: 12.5px;
+  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.push-ios-guide[hidden] {
+  display: none;
+}
+
+.push-feedback {
+  font-size: 12px;
+  line-height: 1.4;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-muted);
+}
+
+.push-feedback.success {
+  background: rgba(63, 185, 80, 0.14);
+  color: var(--color-green);
+}
+
+.push-feedback.error {
+  background: rgba(248, 81, 73, 0.14);
+  color: var(--color-red);
+}
+
+.push-modal-actions {
+  flex-wrap: wrap;
+}

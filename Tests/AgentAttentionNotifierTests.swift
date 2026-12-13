@@ -566,6 +566,56 @@ final class AgentAttentionNotifierTests: XCTestCase {
             notifier.nextActionableWorkstreamID(in: [project], currentWorkstreamID: nil, agentStates: [:])
         )
     }
+
+    func testMobilePushFiresWhenBackgroundedOrWhenMacIsIdleEvenIfAgentFocused() {
+        var idleSeconds: TimeInterval = 5
+        var isActive = true
+        var pushed: [(title: String, workstreamID: UUID?, kind: DesktopNotificationKind)] = []
+
+        let ws = Workstream(name: "push-ws")
+        let project = Project(name: "Dockyard", directory: "/tmp/dockyard", workstreams: [ws])
+        let notifier = AgentAttentionNotifier(
+            notificationCenter: AgentNotificationCenterStub(),
+            bannerPresenter: FloatingBannerPresenterStub(),
+            projectsProvider: { [project] },
+            applicationIsActive: { isActive },
+            mainWindowIsVisible: { true },
+            defaults: defaults,
+            playSound: {},
+            requestUserAttention: {},
+            updateDockBadge: { _ in },
+            macIdleSecondsProvider: { idleSeconds },
+            sendMobilePush: { title, _, workstreamID, kind in
+                pushed.append((title, workstreamID, kind))
+            },
+            initialAuthorizationState: .authorized
+        )
+
+        notifier.setAgentVisible(true, for: ws.id)
+
+        // Actively sitting at Mac watching this agent (idle 5s < 45s) -> NO mobile push
+        notifier.notifyIfNeeded(
+            for: AgentActivityEvent(workstreamID: ws.id, kind: .waiting, occurredAt: Date(), previousState: .working)
+        )
+        XCTAssertTrue(pushed.isEmpty)
+
+        // Stepped away from desk (idle 60s >= 45s) while Dockyard stayed frontmost -> YES mobile push!
+        idleSeconds = 60
+        notifier.notifyIfNeeded(
+            for: AgentActivityEvent(workstreamID: ws.id, kind: .completed, occurredAt: Date(), previousState: .working)
+        )
+        XCTAssertEqual(pushed.count, 1)
+        XCTAssertEqual(pushed.first?.workstreamID, ws.id)
+        XCTAssertEqual(pushed.first?.kind, .completed)
+
+        // Muted workstream suppresses mobile push even when backgrounded
+        isActive = false
+        notifier.setMuted(true, for: ws.id)
+        notifier.notifyIfNeeded(
+            for: AgentActivityEvent(workstreamID: ws.id, kind: .waiting, occurredAt: Date(), previousState: .working)
+        )
+        XCTAssertEqual(pushed.count, 1)
+    }
 }
 
 @MainActor

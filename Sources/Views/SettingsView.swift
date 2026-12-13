@@ -727,6 +727,10 @@ struct SettingsView: View {
                     if filter.matches(item: .mobileCompanionQuickPrompts) {
                         CompanionQuickPromptsSettingsView()
                     }
+
+                    if filter.matches(item: .mobileCompanionPush) {
+                        CompanionMobilePushSettingsView()
+                    }
                 }
             }
 
@@ -1424,6 +1428,103 @@ struct AppInfo: Identifiable, @unchecked Sendable {
         ]
         return candidates.compactMap { name, id in
             isAppInstalled(id) ? AppInfo(name: name, bundleID: id) : nil
+        }
+    }
+}
+
+private struct CompanionMobilePushSettingsView: View {
+    @ObservedObject private var pushService = CompanionWebPushService.shared
+    @AppStorage(CompanionWebPushStore.enabledStorageKey) private var pushEnabled: Bool = true
+    @State private var isTesting = false
+    @State private var testFeedback: (message: String, isError: Bool)?
+
+    private var statusCaption: String {
+        let count = pushService.subscriptionCount
+        if count == 0 {
+            return NSLocalizedString(
+                "No phones subscribed yet. Open Dockyard Mobile over HTTPS, add it to your Home Screen, and tap the bell icon.",
+                comment: "Mobile push settings status when no devices subscribed"
+            )
+        }
+        if count == 1 {
+            return NSLocalizedString(
+                "1 device subscribed for lock-screen push notifications.",
+                comment: "Mobile push settings status for 1 device"
+            )
+        }
+        return String(
+            format: NSLocalizedString(
+                "%d devices subscribed for lock-screen push notifications.",
+                comment: "Mobile push settings status for multiple devices"
+            ),
+            count
+        )
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle("Send push notifications to paired phones", isOn: Binding(
+                get: { pushEnabled },
+                set: { newValue in
+                    pushEnabled = newValue
+                    CompanionWebPushStore.setEnabled(newValue)
+                }
+            ))
+
+            Text(statusCaption)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            if pushService.subscriptionCount > 0 {
+                HStack(spacing: 8) {
+                    Button("Send Test Push") {
+                        isTesting = true
+                        testFeedback = nil
+                        Task {
+                            let summary = await pushService.sendTestPush()
+                            isTesting = false
+                            if summary.delivered > 0 {
+                                testFeedback = (
+                                    String(
+                                        format: NSLocalizedString("Test push delivered to %d device(s).", comment: "Mobile test push delivered"),
+                                        summary.delivered
+                                    ),
+                                    false
+                                )
+                            } else {
+                                testFeedback = (
+                                    String(
+                                        format: NSLocalizedString("Test push failed: %@", comment: "Mobile test push failed"),
+                                        summary.lastError ?? "Unknown error"
+                                    ),
+                                    true
+                                )
+                            }
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(isTesting)
+
+                    Button("Clear Subscriptions") {
+                        CompanionWebPushStore.removeAll()
+                        testFeedback = nil
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .disabled(isTesting)
+                }
+            }
+
+            if let feedback = testFeedback {
+                Text(feedback.message)
+                    .font(.caption2)
+                    .foregroundStyle(feedback.isError ? DesignColor.statusError : DesignColor.statusSuccess)
+            }
+        }
+        .onAppear {
+            pushService.refreshSubscriptionCount()
         }
     }
 }

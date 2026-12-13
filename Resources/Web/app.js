@@ -635,6 +635,12 @@
     editingPromptIcon: 'message',
     isEditingPrompt: false,
     isSavingPrompts: false,
+    pushVapidPublicKey: null,
+    pushSubscription: null,
+    pushSubscriptionCount: 0,
+    pushEnabledOnServer: true,
+    pushBusy: false,
+    swRegistration: null,
     seenAttention: loadJsonStorage(localStorage, SEEN_STORAGE_KEY, {}),
     outboxByWorkstream: loadJsonStorage(sessionStorage, OUTBOX_STORAGE_KEY, {}),
     activityByWorkstream: {}, // id -> { lines, summaryLine, hasApprovalPrompt, capturedAt, tmuxActive, fetchedAt }
@@ -913,6 +919,20 @@
     promptDeleteBtn: document.getElementById('prompt-delete-btn'),
     promptCancelBtn: document.getElementById('prompt-cancel-btn'),
     promptSaveBtn: document.getElementById('prompt-save-btn'),
+
+    // Mobile Push modal
+    pushBtn: document.getElementById('push-btn'),
+    pushBtnDot: document.getElementById('push-btn-dot'),
+    pushModal: document.getElementById('push-modal'),
+    pushCloseBtn: document.getElementById('push-close-btn'),
+    pushStatusCard: document.getElementById('push-status-card'),
+    pushStatusTitle: document.getElementById('push-status-title'),
+    pushStatusSubtitle: document.getElementById('push-status-subtitle'),
+    pushIosGuide: document.getElementById('push-ios-guide'),
+    pushFeedback: document.getElementById('push-feedback'),
+    pushDisableBtn: document.getElementById('push-disable-btn'),
+    pushTestBtn: document.getElementById('push-test-btn'),
+    pushEnableBtn: document.getElementById('push-enable-btn'),
 
     liveAnnouncer: document.getElementById('live-announcer')
   };
@@ -3334,6 +3354,13 @@
     if (data.host) state.host = data.host;
     if (Array.isArray(data.modelUsage)) state.modelUsage = data.modelUsage;
     if (Array.isArray(data.quickPrompts)) syncQuickPromptsFromServer(data.quickPrompts);
+    if (data.push && typeof data.push === 'object') {
+      if (data.push.vapidPublicKey) state.pushVapidPublicKey = data.push.vapidPublicKey;
+      if (typeof data.push.subscriptionCount === 'number') state.pushSubscriptionCount = data.push.subscriptionCount;
+      if (typeof data.push.enabled === 'boolean') state.pushEnabledOnServer = data.push.enabled;
+      renderPushHeaderIndicator();
+      if (els.pushModal && !els.pushModal.hidden) renderPushModal();
+    }
     if (data.generatedAt) state.serverGeneratedAt = data.generatedAt;
     state.lastConfirmedAt = Date.now();
     state.connected = true;
@@ -3775,7 +3802,319 @@
     if (!els.confirmModal.hidden) { closeArchiveModal(); return true; }
     if (!els.tokenModal.hidden) { closeTokenModal(); return true; }
     if (!els.connectionModal.hidden) { closeConnectionModal(); return true; }
+    if (els.pushModal && !els.pushModal.hidden) { closePushModal(); return true; }
     return false;
+  }
+
+  // =========================================================================
+  // W3C Web Push Notifications (iOS 16.4+ Standalone PWA & Browsers)
+  // =========================================================================
+
+  function urlBase64ToUint8Array(base64String) {
+    const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    const rawData = window.atob(base64);
+    const outputArray = new Uint8Array(rawData.length);
+    for (let i = 0; i < rawData.length; i += 1) {
+      outputArray[i] = rawData.charCodeAt(i);
+    }
+    return outputArray;
+  }
+
+  function detectPushEnvironment() {
+    const ua = navigator.userAgent || '';
+    const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const isStandalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)
+      || window.navigator.standalone === true;
+
+    if (!window.isSecureContext) {
+      return { status: 'insecure', isIOS, isStandalone };
+    }
+    if (isIOS && !isStandalone) {
+      return { status: 'ios_needs_install', isIOS, isStandalone };
+    }
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || typeof Notification === 'undefined') {
+      return { status: 'unsupported', isIOS, isStandalone };
+    }
+    if (Notification.permission === 'denied') {
+      return { status: 'denied', isIOS, isStandalone };
+    }
+    return { status: 'ready', isIOS, isStandalone };
+  }
+
+  function inferDeviceLabel() {
+    const ua = navigator.userAgent || '';
+    if (/iPhone/.test(ua)) return 'iPhone PWA';
+    if (/iPad/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) return 'iPad PWA';
+    if (/Android/.test(ua)) return 'Android Browser';
+    return 'Web Browser';
+  }
+
+  function renderPushHeaderIndicator() {
+    if (!els.pushBtn) return;
+    const isActive = Boolean(state.pushSubscription) && state.pushEnabledOnServer;
+    els.pushBtn.classList.toggle('subscribed', isActive);
+    if (els.pushBtnDot) {
+      els.pushBtnDot.hidden = !isActive;
+    }
+    els.pushBtn.setAttribute(
+      'aria-label',
+      isActive ? 'Mobile push notifications active' : 'Enable mobile push notifications'
+    );
+  }
+
+  function setPushFeedback(message, tone = '') {
+    if (!els.pushFeedback) return;
+    if (!message) {
+      els.pushFeedback.hidden = true;
+      els.pushFeedback.textContent = '';
+      els.pushFeedback.className = 'push-feedback';
+      return;
+    }
+    els.pushFeedback.textContent = message;
+    els.pushFeedback.className = tone ? `push-feedback ${tone}` : 'push-feedback';
+    els.pushFeedback.hidden = false;
+  }
+
+  function renderPushModal() {
+    if (!els.pushModal || !els.pushStatusCard) return;
+    const env = detectPushEnvironment();
+    const isSubscribed = Boolean(state.pushSubscription);
+
+    els.pushStatusCard.className = 'push-status-card';
+    if (els.pushIosGuide) els.pushIosGuide.hidden = true;
+    if (els.pushEnableBtn) { els.pushEnableBtn.hidden = true; els.pushEnableBtn.disabled = state.pushBusy; }
+    if (els.pushTestBtn) { els.pushTestBtn.hidden = true; els.pushTestBtn.disabled = state.pushBusy; }
+    if (els.pushDisableBtn) { els.pushDisableBtn.hidden = true; els.pushDisableBtn.disabled = state.pushBusy; }
+
+    if (env.status === 'insecure') {
+      els.pushStatusCard.classList.add('warning');
+      els.pushStatusTitle.textContent = 'HTTPS required for Push';
+      els.pushStatusSubtitle.textContent = 'Apple and browsers only allow Web Push over HTTPS. Open your custom HTTPS domain (instead of a local http:// IP) to enable notifications.';
+    } else if (env.status === 'ios_needs_install') {
+      els.pushStatusCard.classList.add('warning');
+      els.pushStatusTitle.textContent = 'Add to Home Screen first';
+      els.pushStatusSubtitle.textContent = 'On iPhone and iPad, Apple only delivers Web Push notifications to web apps opened from the Home Screen.';
+      if (els.pushIosGuide) els.pushIosGuide.hidden = false;
+    } else if (env.status === 'unsupported') {
+      els.pushStatusCard.classList.add('error');
+      els.pushStatusTitle.textContent = 'Not supported in this browser';
+      els.pushStatusSubtitle.textContent = 'Update to iOS 16.4+ or open Dockyard in a browser with Service Worker and Push API support.';
+    } else if (env.status === 'denied') {
+      els.pushStatusCard.classList.add('error');
+      els.pushStatusTitle.textContent = 'Notifications blocked on this device';
+      els.pushStatusSubtitle.textContent = 'Re-enable notifications for Dockyard in your device Settings → Notifications, then return here.';
+    } else if (isSubscribed) {
+      if (state.pushEnabledOnServer) {
+        els.pushStatusCard.classList.add('active');
+        els.pushStatusTitle.textContent = 'Push active on this device';
+        els.pushStatusSubtitle.textContent = 'Your Mac will push alerts here when a workstream needs input, finishes a turn, or stops with an error.';
+      } else {
+        els.pushStatusCard.classList.add('warning');
+        els.pushStatusTitle.textContent = 'Paused in Dockyard Mac Settings';
+        els.pushStatusSubtitle.textContent = 'This device is subscribed, but mobile push is toggled off in Dockyard Mac → Settings → Mobile Companion.';
+      }
+      if (els.pushTestBtn) els.pushTestBtn.hidden = false;
+      if (els.pushDisableBtn) els.pushDisableBtn.hidden = false;
+    } else {
+      els.pushStatusTitle.textContent = 'Ready to enable';
+      els.pushStatusSubtitle.textContent = 'Get native lock-screen notifications straight from your Mac when agents wait for approval or finish — zero cloud required.';
+      if (els.pushEnableBtn) {
+        els.pushEnableBtn.hidden = false;
+        els.pushEnableBtn.textContent = state.pushBusy ? 'Enabling…' : 'Enable Push';
+      }
+    }
+  }
+
+  function openPushModal() {
+    if (!els.pushModal) return;
+    setPushFeedback('');
+    renderPushModal();
+    openModal(els.pushModal, els.pushBtn);
+    refreshLocalPushSubscription(true);
+  }
+
+  function closePushModal() {
+    if (!els.pushModal) return;
+    closeModal(els.pushModal);
+  }
+
+  async function registerPushServiceWorker() {
+    if (!window.isSecureContext || !('serviceWorker' in navigator)) return null;
+    try {
+      const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+      state.swRegistration = reg;
+      await refreshLocalPushSubscription(false);
+      return reg;
+    } catch (err) {
+      console.error('Service worker registration failed:', err);
+      return null;
+    }
+  }
+
+  async function refreshLocalPushSubscription(reSyncWithServer) {
+    try {
+      const reg = state.swRegistration || (window.isSecureContext && 'serviceWorker' in navigator
+        ? await navigator.serviceWorker.getRegistration('/')
+        : null);
+      if (!reg || !reg.pushManager) {
+        state.pushSubscription = null;
+        renderPushHeaderIndicator();
+        if (els.pushModal && !els.pushModal.hidden) renderPushModal();
+        return;
+      }
+      state.swRegistration = reg;
+      const existing = await reg.pushManager.getSubscription();
+      state.pushSubscription = existing || null;
+      renderPushHeaderIndicator();
+
+      if (existing && reSyncWithServer) {
+        const subJSON = existing.toJSON();
+        if (subJSON && subJSON.endpoint && subJSON.keys && subJSON.keys.p256dh && subJSON.keys.auth) {
+          await apiFetch('/api/push/subscribe', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              endpoint: subJSON.endpoint,
+              keys: subJSON.keys,
+              deviceLabel: inferDeviceLabel()
+            })
+          }).catch(() => {});
+        }
+      }
+      if (els.pushModal && !els.pushModal.hidden) renderPushModal();
+    } catch (_) {
+      // Ignore probe failures
+    }
+  }
+
+  async function enableMobilePush() {
+    if (state.pushBusy) return;
+    state.pushBusy = true;
+    setPushFeedback('');
+    renderPushModal();
+
+    try {
+      let vapidKey = state.pushVapidPublicKey;
+      if (!vapidKey) {
+        const cfgRes = await apiFetch('/api/push/config');
+        if (!cfgRes.ok) throw new Error(`Server error (HTTP ${cfgRes.status})`);
+        const cfg = await cfgRes.json();
+        vapidKey = cfg.vapidPublicKey;
+        state.pushVapidPublicKey = vapidKey;
+      }
+      if (!vapidKey) {
+        throw new Error('Could not fetch VAPID public key from your Mac.');
+      }
+
+      const permission = await Notification.requestPermission();
+      if (permission !== 'granted') {
+        setPushFeedback('Notification permission was not granted.', 'error');
+        return;
+      }
+
+      const reg = state.swRegistration || await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+      state.swRegistration = reg;
+      await navigator.serviceWorker.ready;
+
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(vapidKey)
+        });
+      }
+
+      const subJSON = sub.toJSON();
+      if (!subJSON || !subJSON.endpoint || !subJSON.keys || !subJSON.keys.p256dh || !subJSON.keys.auth) {
+        throw new Error('Browser did not return encryption keys for push subscription.');
+      }
+
+      const res = await apiFetch('/api/push/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          endpoint: subJSON.endpoint,
+          keys: subJSON.keys,
+          deviceLabel: inferDeviceLabel()
+        })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.ok) {
+        throw new Error(json.error || `Failed to save subscription (HTTP ${res.status})`);
+      }
+
+      state.pushSubscription = sub;
+      if (typeof json.subscriptionCount === 'number') state.pushSubscriptionCount = json.subscriptionCount;
+      renderPushHeaderIndicator();
+      setPushFeedback('Push notifications enabled! Tap "Send Test" to verify lock-screen delivery.', 'success');
+      showToast('Push notifications enabled');
+    } catch (err) {
+      console.error('Enable push failed:', err);
+      setPushFeedback((err && err.message) || 'Could not enable push notifications.', 'error');
+    } finally {
+      state.pushBusy = false;
+      renderPushModal();
+    }
+  }
+
+  async function disableMobilePush() {
+    if (state.pushBusy) return;
+    state.pushBusy = true;
+    setPushFeedback('');
+    renderPushModal();
+
+    try {
+      const sub = state.pushSubscription;
+      const endpoint = sub ? sub.endpoint : null;
+      if (sub) {
+        await sub.unsubscribe().catch(() => {});
+      }
+      if (endpoint) {
+        await apiFetch('/api/push/unsubscribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ endpoint })
+        }).catch(() => {});
+      }
+      state.pushSubscription = null;
+      renderPushHeaderIndicator();
+      setPushFeedback('Push notifications disabled on this device.', '');
+      showToast('Push disabled');
+    } finally {
+      state.pushBusy = false;
+      renderPushModal();
+    }
+  }
+
+  async function sendTestMobilePush() {
+    if (state.pushBusy || !state.pushSubscription) return;
+    state.pushBusy = true;
+    setPushFeedback('Sending test push through Apple / browser push service…');
+    renderPushModal();
+
+    try {
+      const res = await apiFetch('/api/push/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ endpoint: state.pushSubscription.endpoint })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.ok) {
+        setPushFeedback('Test push delivered! Check your notification center.', 'success');
+      } else {
+        setPushFeedback(json.error || 'Could not deliver test push.', 'error');
+        if (json.removedExpired > 0) {
+          state.pushSubscription = null;
+          renderPushHeaderIndicator();
+        }
+      }
+    } catch (err) {
+      setPushFeedback((err && err.message) || 'Network error sending test push.', 'error');
+    } finally {
+      state.pushBusy = false;
+      renderPushModal();
+    }
   }
 
   // =========================================================================
@@ -4072,6 +4411,31 @@
     setupWebSocket();
   });
 
+  // Mobile Push modal & Service Worker listeners
+  if (els.pushBtn) els.pushBtn.addEventListener('click', openPushModal);
+  if (els.pushModal) els.pushModal.addEventListener('click', (e) => { if (e.target === els.pushModal) closePushModal(); });
+  if (els.pushCloseBtn) els.pushCloseBtn.addEventListener('click', closePushModal);
+  if (els.pushEnableBtn) els.pushEnableBtn.addEventListener('click', enableMobilePush);
+  if (els.pushDisableBtn) els.pushDisableBtn.addEventListener('click', disableMobilePush);
+  if (els.pushTestBtn) els.pushTestBtn.addEventListener('click', sendTestMobilePush);
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message', (event) => {
+      const msg = event && event.data;
+      if (msg && msg.type === 'dockyard_open_workstream' && typeof msg.workstreamId === 'string') {
+        if (findWorkstream(msg.workstreamId)) {
+          openTask(msg.workstreamId, { tab: 'overview', updateHash: true });
+        } else {
+          fetchInitialStatus().then(() => {
+            if (findWorkstream(msg.workstreamId)) {
+              openTask(msg.workstreamId, { tab: 'overview', updateHash: true });
+            }
+          });
+        }
+      }
+    });
+  }
+
   // Quick Prompts event listeners
   if (els.promptsSheetBtn) els.promptsSheetBtn.addEventListener('click', () => openPromptsSheet(false));
   if (els.promptsOverlay) els.promptsOverlay.addEventListener('click', closePromptsSheet);
@@ -4179,6 +4543,8 @@
   // Boot
   updateTerminalViewMode();
   renderQuickPromptsStrip();
+  renderPushHeaderIndicator();
+  registerPushServiceWorker();
   fetchInitialStatus().then(() => {
     setupWebSocket();
   });

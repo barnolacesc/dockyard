@@ -1027,3 +1027,16 @@
 "Icon" = "Icon";
 "Mobile Companion Quick Prompts" = "Mobile Companion Quick Prompts";
 "Send frequent commands like Continue, TL;DR, Recap, or ELI5 in one tap from the Mobile Companion bar, long-press to draft, or customize your own synced presets." = "Send frequent commands like Continue, TL;DR, Recap, or ELI5 in one tap from the Mobile Companion bar, long-press to draft, or customize your own synced presets.";
+
+/* Mobile Push Notifications */
+"Send push notifications to paired phones" = "Send push notifications to paired phones";
+"No phones subscribed yet. Open Dockyard Mobile over HTTPS, add it to your Home Screen, and tap the bell icon." = "No phones subscribed yet. Open Dockyard Mobile over HTTPS, add it to your Home Screen, and tap the bell icon.";
+"1 device subscribed for lock-screen push notifications." = "1 device subscribed for lock-screen push notifications.";
+"%d devices subscribed for lock-screen push notifications." = "%d devices subscribed for lock-screen push notifications.";
+"Send Test Push" = "Send Test Push";
+"Clear Subscriptions" = "Clear Subscriptions";
+"Test push delivered to %d device(s)." = "Test push delivered to %d device(s).";
+"Test push failed: %@" = "Test push failed: %@";
+"Mobile push notifications are working for your workstreams." = "Mobile push notifications are working for your workstreams.";
+"Mobile Push Notifications (iOS PWA)" = "Mobile Push Notifications (iOS PWA)";
+"Receive native lock-screen push notifications on iPhone or browsers directly from your Mac using self-hosted Web Push (VAPID) with zero cloud dependencies." = "Receive native lock-screen push notifications on iPhone or browsers directly from your Mac using self-hosted Web Push (VAPID) with zero cloud dependencies.";

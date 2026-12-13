@@ -3,6 +3,7 @@
 
 import AppKit
 import Combine
+import CoreGraphics
 import Foundation
 import os
 import UserNotifications
@@ -156,6 +157,7 @@ final class AgentAttentionNotifier: ObservableObject {
 
     private static let idlePromptDedupWindow: TimeInterval = 120
     private static let terminalDedupWindow: TimeInterval = 5
+    static let mobilePushIdleThresholdSeconds: TimeInterval = 45
 
     @Published private(set) var authorizationState: DesktopNotificationAuthorizationState
     @Published private(set) var lastTestResult: DesktopNotificationDeliveryResult?
@@ -174,6 +176,8 @@ final class AgentAttentionNotifier: ObservableObject {
     private let updateDockBadge: (String?) -> Void
     private let nowProvider: () -> Date
     private let agentStateProvider: (UUID) -> AgentState?
+    private let macIdleSecondsProvider: () -> TimeInterval
+    private let sendMobilePush: @MainActor (String, String, UUID?, DesktopNotificationKind) -> Void
 
     private nonisolated(unsafe) var activityObserver: NSObjectProtocol?
     private nonisolated(unsafe) var activeAppObserver: NSObjectProtocol?
@@ -207,6 +211,17 @@ final class AgentAttentionNotifier: ObservableObject {
         },
         nowProvider: @escaping () -> Date = { Date() },
         agentStateProvider: @escaping (UUID) -> AgentState? = { AgentStateStore.shared.agentState(for: $0) },
+        macIdleSecondsProvider: @escaping () -> TimeInterval = {
+            CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+        },
+        sendMobilePush: @escaping @MainActor (String, String, UUID?, DesktopNotificationKind) -> Void = { title, body, workstreamID, kind in
+            CompanionWebPushService.shared.sendWorkstreamPush(
+                title: title,
+                body: body,
+                workstreamID: workstreamID,
+                kind: kind
+            )
+        },
         initialAuthorizationState: DesktopNotificationAuthorizationState = .unknown
     ) {
         self.notificationCenter = notificationCenter
@@ -221,6 +236,8 @@ final class AgentAttentionNotifier: ObservableObject {
         self.updateDockBadge = updateDockBadge
         self.nowProvider = nowProvider
         self.agentStateProvider = agentStateProvider
+        self.macIdleSecondsProvider = macIdleSecondsProvider
+        self.sendMobilePush = sendMobilePush
         authorizationState = initialAuthorizationState
         mutedWorkstreamIDs = DesktopNotificationPreferences.mutedWorkstreamIDs(in: defaults)
     }
@@ -488,7 +505,6 @@ final class AgentAttentionNotifier: ObservableObject {
             let mode = DesktopNotificationPreferences.mode(in: defaults)
             guard mode != .off else { return }
             guard !isMuted(workstreamID: event.workstreamID) else { return }
-            guard !isAgentCurrentlyFocused(for: event.workstreamID) else { return }
             guard let context = workstreamContext(for: event.workstreamID) else { return }
 
             let body: String
@@ -504,6 +520,13 @@ final class AgentAttentionNotifier: ObservableObject {
                     comment: "System notification shown when an agent is waiting for user input"
                 )
                 body = String(format: format, context.displayName)
+            }
+
+            if isAgentCurrentlyFocused(for: event.workstreamID) {
+                if macIdleSecondsProvider() >= Self.mobilePushIdleThresholdSeconds {
+                    sendMobilePush(context.projectName, body, event.workstreamID, .waiting)
+                }
+                return
             }
 
             let now = nowProvider()
@@ -533,11 +556,6 @@ final class AgentAttentionNotifier: ObservableObject {
                 syncDockBadge()
                 return
             }
-            guard !isAgentCurrentlyFocused(for: event.workstreamID) else {
-                syncDockBadge()
-                return
-            }
-
             let mode = DesktopNotificationPreferences.mode(in: defaults)
             guard mode == .all else {
                 syncDockBadge()
@@ -552,11 +570,6 @@ final class AgentAttentionNotifier: ObservableObject {
                 return
             }
 
-            let now = nowProvider()
-            unreadCompletedWorkstreamIDs.insert(event.workstreamID)
-            unreadCompletedAt[event.workstreamID] = now
-            syncDockBadge()
-
             let isError = event.reason == AgentStateReason.error
             let kind: DesktopNotificationKind = isError ? .error : .completed
             let format = isError
@@ -569,6 +582,19 @@ final class AgentAttentionNotifier: ObservableObject {
                     comment: "System notification shown when an agent finishes a turn"
                 )
             let body = String(format: format, context.displayName)
+
+            if isAgentCurrentlyFocused(for: event.workstreamID) {
+                if macIdleSecondsProvider() >= Self.mobilePushIdleThresholdSeconds {
+                    sendMobilePush(context.projectName, body, event.workstreamID, kind)
+                }
+                syncDockBadge()
+                return
+            }
+
+            let now = nowProvider()
+            unreadCompletedWorkstreamIDs.insert(event.workstreamID)
+            unreadCompletedAt[event.workstreamID] = now
+            syncDockBadge()
 
             lastHookNotificationAt[event.workstreamID] = now
             lastCompletedNotificationAt[event.workstreamID] = now
@@ -718,6 +744,10 @@ final class AgentAttentionNotifier: ObservableObject {
     ) {
         let delivery = DesktopNotificationPreferences.delivery(in: defaults)
         let soundEnabled = DesktopNotificationPreferences.soundEnabled(in: defaults)
+
+        if kind != .test {
+            sendMobilePush(title, body, workstreamID, kind)
+        }
 
         if bounceDock,
            DesktopNotificationPreferences.dockBounceEnabled(in: defaults),

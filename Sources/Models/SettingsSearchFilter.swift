@@ -117,6 +117,7 @@ public enum SettingsItemID: String, CaseIterable, Sendable {
     case mobileCompanionCustomURL
     case mobileCompanionToken
     case mobileCompanionQuickPrompts
+    case mobileCompanionPush
 
     // MARK: - Coding Agent
 
@@ -233,6 +234,7 @@ public enum SettingsSearchRegistry {
             .mobileCompanionCustomURL,
             .mobileCompanionToken,
             .mobileCompanionQuickPrompts,
+            .mobileCompanionPush,
         ],
         .codingAgent: [
             .agentCodingCLI,
@@ -558,6 +560,13 @@ public enum SettingsSearchRegistry {
             description: "One-tap commands shown above the input bar in the Mobile Companion app. Changes sync immediately to connected phones.",
             options: ["Continue", "TL;DR", "Recap", "ELI5"],
             keywords: ["quick prompts", "prompts", "presets", "shortcuts", "tldr", "recap", "eli5", "continue", "mobile", "prompts ràpids", "comandes"]
+        ),
+        .mobileCompanionPush: SettingsItemDefinition(
+            id: .mobileCompanionPush,
+            section: .mobileCompanion,
+            title: "Send push notifications to paired phones",
+            description: "No phones subscribed yet. Open Dockyard Mobile over HTTPS, add it to your Home Screen, and tap the bell icon.",
+            keywords: ["push", "mobile push", "web push", "vapid", "iphone", "ios", "notifications", "lock screen", "notificacions mòbil", "push mòbil"]
         ),
 
         // MARK: - Coding Agent

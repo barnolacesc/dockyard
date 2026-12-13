@@ -1027,3 +1027,16 @@
 "Icon" = "Icona";
 "Mobile Companion Quick Prompts" = "Prompts ràpids a l'app mòbil";
 "Send frequent commands like Continue, TL;DR, Recap, or ELI5 in one tap from the Mobile Companion bar, long-press to draft, or customize your own synced presets." = "Envia comandes freqüents com Continue, TL;DR, Recap o ELI5 amb un sol toc des de la barra de l'app mòbil, mantén premut per editar-les abans d'enviar o personalitza els teus propis presets sincronitzats.";
+
+/* Mobile Push Notifications */
+"Send push notifications to paired phones" = "Envia notificacions push als telèfons emparellats";
+"No phones subscribed yet. Open Dockyard Mobile over HTTPS, add it to your Home Screen, and tap the bell icon." = "Encara no hi ha cap telèfon subscrit. Obre Dockyard Mòbil per HTTPS, afegeix-lo a la pantalla d'inici i toca la icona de la campana.";
+"1 device subscribed for lock-screen push notifications." = "1 dispositiu subscrit per a notificacions push a la pantalla bloquejada.";
+"%d devices subscribed for lock-screen push notifications." = "%d dispositius subscrits per a notificacions push a la pantalla bloquejada.";
+"Send Test Push" = "Envia push de prova";
+"Clear Subscriptions" = "Esborra subscripcions";
+"Test push delivered to %d device(s)." = "Push de prova lliurat a %d dispositiu(s).";
+"Test push failed: %@" = "Error en enviar el push de prova: %@";
+"Mobile push notifications are working for your workstreams." = "Les notificacions push mòbils funcionen per als teus workstreams.";
+"Mobile Push Notifications (iOS PWA)" = "Notificacions push mòbils (PWA iOS)";
+"Receive native lock-screen push notifications on iPhone or browsers directly from your Mac using self-hosted Web Push (VAPID) with zero cloud dependencies." = "Rep notificacions push natives a la pantalla bloquejada de l'iPhone o del navegador directament des del teu Mac amb Web Push (VAPID) autoallotjat, sense núvol extern.";
