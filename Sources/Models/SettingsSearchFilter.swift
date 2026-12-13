@@ -6,6 +6,7 @@ import Foundation
 public enum SettingsSectionID: String, CaseIterable, Sendable {
     case environment
     case general
+    case notifications
     case power
     case updates
     case mobileCompanion
@@ -16,6 +17,7 @@ public enum SettingsSectionID: String, CaseIterable, Sendable {
         switch self {
         case .environment: return "Environment"
         case .general: return "General"
+        case .notifications: return "Notifications"
         case .power: return "Power"
         case .updates: return "Updates"
         case .mobileCompanion: return "Mobile Companion"
@@ -28,6 +30,7 @@ public enum SettingsSectionID: String, CaseIterable, Sendable {
         switch self {
         case .environment: return ["Environment", "Entorn"]
         case .general: return ["General"]
+        case .notifications: return ["Notifications", "Notificacions"]
         case .power: return ["Power", "Energia"]
         case .updates: return ["Updates", "Actualitzacions"]
         case .mobileCompanion: return ["Mobile Companion", "Acompanyant mòbil"]
@@ -42,6 +45,8 @@ public enum SettingsSectionID: String, CaseIterable, Sendable {
             return ["tools", "binaries", "dependencies", "status", "version", "install", "eines", "estat"]
         case .general:
             return ["preferences", "config", "defaults", "preferències", "configuració"]
+        case .notifications:
+            return ["notifications", "alerts", "banners", "desktop", "sound", "dock", "badge", "bounce", "bell", "notificacions", "avisos", "escriptori", "so"]
         case .power:
             return ["energy", "battery", "sleep", "awake", "caffeinate", "idle", "energia", "repòs", "bateria"]
         case .updates:
@@ -87,6 +92,15 @@ public enum SettingsItemID: String, CaseIterable, Sendable {
     case generalConfirmQuit
     case generalLaunchAtLogin
 
+    // MARK: - Notifications
+
+    case notificationsTriggerMode
+    case notificationsDelivery
+    case notificationsSound
+    case notificationsDockBounce
+    case notificationsDockBadge
+    case notificationsSystemStatus
+
     // MARK: - Power
 
     case powerKeepAwake
@@ -102,6 +116,7 @@ public enum SettingsItemID: String, CaseIterable, Sendable {
     case mobileCompanionEnable
     case mobileCompanionCustomURL
     case mobileCompanionToken
+    case mobileCompanionQuickPrompts
 
     // MARK: - Coding Agent
 
@@ -197,6 +212,14 @@ public enum SettingsSearchRegistry {
             .generalConfirmQuit,
             .generalLaunchAtLogin,
         ],
+        .notifications: [
+            .notificationsTriggerMode,
+            .notificationsDelivery,
+            .notificationsSound,
+            .notificationsDockBounce,
+            .notificationsDockBadge,
+            .notificationsSystemStatus,
+        ],
         .power: [
             .powerKeepAwake,
         ],
@@ -209,6 +232,7 @@ public enum SettingsSearchRegistry {
             .mobileCompanionEnable,
             .mobileCompanionCustomURL,
             .mobileCompanionToken,
+            .mobileCompanionQuickPrompts,
         ],
         .codingAgent: [
             .agentCodingCLI,
@@ -400,6 +424,71 @@ public enum SettingsSearchRegistry {
             keywords: ["launch at login", "iniciar en iniciar sessió", "startup", "boot", "login", "auto start", "obertura automàtica"]
         ),
 
+        // MARK: - Notifications
+
+        .notificationsTriggerMode: SettingsItemDefinition(
+            id: .notificationsTriggerMode,
+            section: .notifications,
+            title: "Desktop notifications",
+            description: "Notify when a workstream asks for input or approval, finishes a turn, or stops with an error.",
+            options: [
+                "Needs input & finished turns",
+                "Needs input only",
+                "Off",
+                "Quan necessita resposta i en acabar",
+                "Només quan necessita resposta",
+                "Desactivat",
+            ],
+            keywords: ["desktop notifications", "notificacions d'escriptori", "workstream", "finished", "waiting", "attention", "alerts", "avisos"]
+        ),
+        .notificationsDelivery: SettingsItemDefinition(
+            id: .notificationsDelivery,
+            section: .notifications,
+            title: "Notification style",
+            description: "Choose macOS Notification Center, floating Dockyard banners, or automatic fallback when macOS blocks notifications.",
+            options: [
+                "Automatic (macOS + fallback banner)",
+                "macOS Notification Center only",
+                "Floating Dockyard banners",
+                "Automàtic (macOS + bàner de reserva)",
+                "Només Centre de notificacions de macOS",
+                "Bàners flotants de Dockyard",
+            ],
+            keywords: ["notification style", "estil de notificació", "banner", "bàner", "floating", "flotant", "fallback", "notification center", "macos"]
+        ),
+        .notificationsSound: SettingsItemDefinition(
+            id: .notificationsSound,
+            section: .notifications,
+            title: "Play notification sound",
+            description: "Play a subtle chime when a workstream sends a desktop notification.",
+            options: ["Sound", "Chime", "So"],
+            keywords: ["sound", "audio", "chime", "bell", "mute", "silent", "so", "timbre"]
+        ),
+        .notificationsDockBounce: SettingsItemDefinition(
+            id: .notificationsDockBounce,
+            section: .notifications,
+            title: "Bounce Dock icon",
+            description: "Gently bounce the Dock icon when a workstream needs attention while Dockyard is in the background.",
+            options: ["Dock", "Bounce"],
+            keywords: ["dock", "bounce", "rebotar", "icon", "background", "attention"]
+        ),
+        .notificationsDockBadge: SettingsItemDefinition(
+            id: .notificationsDockBadge,
+            section: .notifications,
+            title: "Show Dock badge count",
+            description: "Display the number of workstreams waiting for input or with unread finished turns on the Dock icon.",
+            options: ["Dock", "Badge", "Count"],
+            keywords: ["dock", "badge", "count", "unread", "insígnia", "comptador"]
+        ),
+        .notificationsSystemStatus: SettingsItemDefinition(
+            id: .notificationsSystemStatus,
+            section: .notifications,
+            title: "macOS Notification Center",
+            description: "Check macOS notification permission status, open System Settings, or send a test notification.",
+            options: ["Send Test", "Open System Settings", "Allow…", "Envia una prova", "Obre Configuració del Sistema"],
+            keywords: ["test notification", "permission", "system settings", "prova", "permisos", "estat", "notificacions"]
+        ),
+
         // MARK: - Power
 
         .powerKeepAwake: SettingsItemDefinition(
@@ -461,6 +550,14 @@ public enum SettingsSearchRegistry {
             title: "Security Token",
             description: "Shared secret required for companion app connections. Stays the same across sessions.",
             keywords: ["token", "password", "secret", "auth", "contrasenya", "clau", "seguretat", "autenticació"]
+        ),
+        .mobileCompanionQuickPrompts: SettingsItemDefinition(
+            id: .mobileCompanionQuickPrompts,
+            section: .mobileCompanion,
+            title: "Quick Prompts",
+            description: "One-tap commands shown above the input bar in the Mobile Companion app. Changes sync immediately to connected phones.",
+            options: ["Continue", "TL;DR", "Recap", "ELI5"],
+            keywords: ["quick prompts", "prompts", "presets", "shortcuts", "tldr", "recap", "eli5", "continue", "mobile", "prompts ràpids", "comandes"]
         ),
 
         // MARK: - Coding Agent

@@ -6,20 +6,23 @@ import SwiftUI
 struct UnreadCountBadge: View {
     let count: Int
     var compact = false
+    var tint: Color = DesignColor.statusWarning
+    var foreground: Color = DesignColor.badgeForeground
 
     var body: some View {
         Text("\(count)")
             .font(.system(size: compact ? 9 : 10, weight: .bold, design: .rounded))
             .tabularNumbers()
-            .foregroundStyle(DesignColor.badgeForeground)
+            .foregroundStyle(foreground)
             .padding(.horizontal, compact ? 4 : 6)
             .padding(.vertical, compact ? 1 : 2)
-            .background(DesignColor.statusWarning, in: Capsule())
+            .background(tint, in: Capsule())
     }
 }
 
 struct SidebarAttentionRow: View {
     let attentionCount: Int
+    var hasWaiting: Bool = true
     let isSelected: Bool
     let action: () -> Void
 
@@ -36,7 +39,12 @@ struct SidebarAttentionRow: View {
                 Text("Attention")
                     .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
                 Spacer()
-                if attentionCount > 0 { UnreadCountBadge(count: attentionCount) }
+                if attentionCount > 0 {
+                    UnreadCountBadge(
+                        count: attentionCount,
+                        tint: hasWaiting ? DesignColor.statusWarning : DesignColor.statusSuccess
+                    )
+                }
             }
             .padding(.horizontal, 10)
             .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
@@ -56,7 +64,7 @@ struct SidebarAttentionRow: View {
 }
 
 private enum AttentionCategory: Int, CaseIterable, Identifiable {
-    case needsYou, inProgress, review, ready
+    case needsYou, justFinished, inProgress, review, ready
     var id: Int {
         rawValue
     }
@@ -64,6 +72,7 @@ private enum AttentionCategory: Int, CaseIterable, Identifiable {
     var title: LocalizedStringKey {
         switch self {
         case .needsYou: "Needs you"
+        case .justFinished: "Just finished"
         case .inProgress: "In progress"
         case .review: "In review"
         case .ready: "Ideas & ready"
@@ -73,6 +82,7 @@ private enum AttentionCategory: Int, CaseIterable, Identifiable {
     var summaryTitle: LocalizedStringKey {
         switch self {
         case .needsYou: "Waiting"
+        case .justFinished: "Finished"
         case .inProgress: "Working"
         case .review: "Review"
         case .ready: "Ready"
@@ -82,6 +92,7 @@ private enum AttentionCategory: Int, CaseIterable, Identifiable {
     var systemImage: String {
         switch self {
         case .needsYou: "exclamationmark.bubble.fill"
+        case .justFinished: "checkmark.circle.fill"
         case .inProgress: "bolt.fill"
         case .review: "arrow.triangle.pull"
         case .ready: "lightbulb.fill"
@@ -91,15 +102,17 @@ private enum AttentionCategory: Int, CaseIterable, Identifiable {
     var tint: Color {
         switch self {
         case .needsYou: DesignColor.statusWarning
-        case .inProgress: DesignColor.statusSuccess
+        case .justFinished: DesignColor.statusSuccess
+        case .inProgress: DesignColor.statusInfo
         case .review: DesignColor.statusMerged
-        case .ready: DesignColor.statusInfo
+        case .ready: .secondary
         }
     }
 
     var sectionDescription: LocalizedStringKey {
         switch self {
         case .needsYou: "Waiting for your input or approval."
+        case .justFinished: "Completed while you were away."
         case .inProgress: "Coding Agents working right now."
         case .review: "Workstreams ready to review."
         case .ready: "Ideas and workstreams ready to continue."
@@ -110,10 +123,12 @@ private enum AttentionCategory: Int, CaseIterable, Identifiable {
 private struct AttentionWorkstream: Identifiable {
     let id: UUID
     let projectName: String
+    let projectColor: ProjectColor?
     let workstreamName: String
     let lastAccessedAt: Date
     let category: AttentionCategory
     var codingCLI: CodingCLI = .claude
+    var isMuted: Bool = false
 }
 
 struct AttentionView: View {
@@ -121,7 +136,9 @@ struct AttentionView: View {
     let onSelectWorkstream: (UUID) -> Void
     @EnvironmentObject private var agentStateStore: AgentStateStore
     @EnvironmentObject private var appEnv: AppEnvironment
+    @ObservedObject private var attentionNotifier = AgentAttentionNotifier.shared
     @AppStorage("dockyard.codingCLI") private var globalCodingCLIRaw: String = ""
+    @AppStorage(DesktopNotificationPreferences.modeKey) private var notificationModeRaw: String = DesktopNotificationMode.all.rawValue
 
     private var currentWorkstreams: [AttentionWorkstream] {
         projects.flatMap { project in
@@ -130,20 +147,35 @@ struct AttentionView: View {
                 let resolvedCodingCLI = appEnv.toolStatus.resolvedCodingCLI(
                     storedValue: effectiveCodingCLIRaw(workstream: workstream.codingCLI, global: globalCodingCLIRaw)
                 )
+                let displayName = appEnv.taskDescription(for: workstream.worktreePath) ?? workstream.name
                 return AttentionWorkstream(
                     id: workstream.id,
                     projectName: project.name,
-                    workstreamName: workstream.name,
+                    projectColor: project.color,
+                    workstreamName: displayName,
                     lastAccessedAt: workstream.lastAccessedAt,
                     category: category(for: workstream),
-                    codingCLI: resolvedCodingCLI
+                    codingCLI: resolvedCodingCLI,
+                    isMuted: attentionNotifier.isMuted(workstreamID: workstream.id)
                 )
             }
         }
     }
 
-    private var attentionCount: Int {
+    private var waitingCount: Int {
         workstreams(in: .needsYou).count
+    }
+
+    private var finishedUnreadCount: Int {
+        workstreams(in: .justFinished).count
+    }
+
+    private var attentionCount: Int {
+        waitingCount + finishedUnreadCount
+    }
+
+    private var isDesktopNotificationsOff: Bool {
+        (DesktopNotificationMode(rawValue: notificationModeRaw) ?? .all) == .off
     }
 
     var body: some View {
@@ -180,12 +212,43 @@ struct AttentionView: View {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 8) {
                     Text("Dockyard overview").font(.title2.weight(.semibold))
-                    if attentionCount > 0 { UnreadCountBadge(count: attentionCount) }
+                    if attentionCount > 0 {
+                        UnreadCountBadge(
+                            count: attentionCount,
+                            tint: waitingCount > 0 ? DesignColor.statusWarning : DesignColor.statusSuccess
+                        )
+                    }
                 }
-                Text("See what needs you, what is moving, and what is ready to pick up next.")
+                Text("See what needs you, what just finished, and what is moving. Press ⌘⇧A to jump to the next workstream needing attention.")
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 16)
+            HStack(spacing: 8) {
+                if finishedUnreadCount > 0 {
+                    Button("Mark all read") {
+                        attentionNotifier.markAllCompletedRead()
+                    }
+                    .buttonStyle(.bordered)
+                }
+                if isDesktopNotificationsOff {
+                    Button {
+                        notificationModeRaw = DesktopNotificationMode.all.rawValue
+                    } label: {
+                        Label("Notifications Off", systemImage: "bell.slash")
+                    }
+                    .buttonStyle(.bordered)
+                    .help(NSLocalizedString("Click to re-enable desktop notifications", comment: "Attention view enable notifications tooltip"))
+                } else {
+                    Button {
+                        NotificationCenter.default.post(name: .openSettings, object: nil)
+                    } label: {
+                        Image(systemName: "bell.badge")
+                    }
+                    .buttonStyle(.bordered)
+                    .help(NSLocalizedString("Notification Settings…", comment: "Attention view notification settings tooltip"))
+                    .accessibilityLabel(Text("Notification Settings…"))
+                }
+            }
         }
     }
 
@@ -257,8 +320,21 @@ struct AttentionView: View {
                     HStack(spacing: 5) {
                         CodingCLIIcon(cli: workstream.codingCLI, size: 11, useBrandColor: true)
                         Text(workstream.workstreamName).font(.body.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                        if workstream.isMuted {
+                            Image(systemName: "bell.slash")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                                .help(NSLocalizedString("Notifications muted for this workstream", comment: "Workstream muted tooltip"))
+                        }
                     }
-                    Text(workstream.projectName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    HStack(spacing: 5) {
+                        if let color = workstream.projectColor {
+                            Circle()
+                                .fill(color.swiftUIColor)
+                                .frame(width: 6, height: 6)
+                        }
+                        Text(workstream.projectName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 12)
                 Text(workstream.lastAccessedAt, style: .relative)
@@ -285,9 +361,15 @@ struct AttentionView: View {
 
     private func category(for workstream: Workstream) -> AttentionCategory {
         switch agentStateStore.agentState(for: workstream.id) {
-        case .waiting: .needsYou
-        case .working: .inProgress
-        case .idle, nil: workstream.stage == .review ? .review : .ready
+        case .waiting:
+            return .needsYou
+        case .working:
+            return .inProgress
+        case .idle, nil:
+            if attentionNotifier.unreadCompletedWorkstreamIDs.contains(workstream.id) {
+                return .justFinished
+            }
+            return workstream.stage == .review ? .review : .ready
         }
     }
 }

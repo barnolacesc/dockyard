@@ -14,6 +14,114 @@ enum AgentState: String, Codable, Equatable {
     case idle
 }
 
+/// Well-known lifecycle reasons attached to agent state snapshots.
+enum AgentStateReason {
+    static let userCanceled = "user_canceled"
+    static let error = "error"
+    static let permissionPrompt = "permission_prompt"
+    static let elicitationDialog = "elicitation_dialog"
+    static let idlePrompt = "idle_prompt"
+    static let authSuccess = "auth_success"
+}
+
+/// Bounded lifecycle metadata extracted from Coding Agent hook stdin payloads.
+struct AgentStateHookMetadata: Equatable {
+    let reason: String?
+    let shouldRemoveSubagents: Bool
+    let shouldSkipStateUpdate: Bool
+
+    static func parse(data: Data?, requestedState: AgentState?) -> AgentStateHookMetadata {
+        let defaultRemoveSubagents = (requestedState == .idle)
+        guard let data,
+              !data.isEmpty,
+              data.count <= AgentSubagentHookInput.maximumInputBytes,
+              let jsonObject = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else {
+            return AgentStateHookMetadata(
+                reason: nil,
+                shouldRemoveSubagents: defaultRemoveSubagents,
+                shouldSkipStateUpdate: false
+            )
+        }
+
+        switch requestedState {
+        case .idle:
+            let shouldRemoveSubagents = (jsonObject["fullyIdle"] as? Bool) ?? true
+            var reason: String?
+            if let terminationReason = (jsonObject["terminationReason"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .uppercased(),
+                !terminationReason.isEmpty
+            {
+                switch terminationReason {
+                case "USER_CANCELED":
+                    reason = AgentStateReason.userCanceled
+                case "ERROR":
+                    reason = AgentStateReason.error
+                default:
+                    reason = nil
+                }
+            }
+            if reason == nil,
+               let errorText = (jsonObject["error"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !errorText.isEmpty
+            {
+                reason = AgentStateReason.error
+            }
+            return AgentStateHookMetadata(
+                reason: reason,
+                shouldRemoveSubagents: shouldRemoveSubagents,
+                shouldSkipStateUpdate: false
+            )
+
+        case .waiting:
+            let rawType = ((jsonObject["notification_type"] as? String)
+                ?? (jsonObject["notificationType"] as? String))?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+            switch rawType {
+            case AgentStateReason.permissionPrompt:
+                return AgentStateHookMetadata(
+                    reason: AgentStateReason.permissionPrompt,
+                    shouldRemoveSubagents: false,
+                    shouldSkipStateUpdate: false
+                )
+            case AgentStateReason.elicitationDialog:
+                return AgentStateHookMetadata(
+                    reason: AgentStateReason.elicitationDialog,
+                    shouldRemoveSubagents: false,
+                    shouldSkipStateUpdate: false
+                )
+            case AgentStateReason.idlePrompt:
+                return AgentStateHookMetadata(
+                    reason: AgentStateReason.idlePrompt,
+                    shouldRemoveSubagents: false,
+                    shouldSkipStateUpdate: false
+                )
+            case AgentStateReason.authSuccess:
+                return AgentStateHookMetadata(
+                    reason: AgentStateReason.authSuccess,
+                    shouldRemoveSubagents: false,
+                    shouldSkipStateUpdate: true
+                )
+            default:
+                return AgentStateHookMetadata(
+                    reason: nil,
+                    shouldRemoveSubagents: false,
+                    shouldSkipStateUpdate: false
+                )
+            }
+
+        case .working, nil:
+            return AgentStateHookMetadata(
+                reason: nil,
+                shouldRemoveSubagents: false,
+                shouldSkipStateUpdate: false
+            )
+        }
+    }
+}
+
 /// On-disk snapshot written by `dy-agent-state` and read by `AgentStateStore`.
 struct AgentStateSnapshot: Codable, Equatable {
     let state: AgentState
@@ -21,12 +129,21 @@ struct AgentStateSnapshot: Codable, Equatable {
     let pid: Int32
     /// True only while the agent has a Claude in Chrome MCP tool call in flight.
     let chromeActive: Bool
+    /// Optional normalized hook reason (e.g., "user_canceled", "error", "permission_prompt").
+    let reason: String?
 
-    init(state: AgentState, updatedAt: Date, pid: Int32, chromeActive: Bool = false) {
+    init(
+        state: AgentState,
+        updatedAt: Date,
+        pid: Int32,
+        chromeActive: Bool = false,
+        reason: String? = nil
+    ) {
         self.state = state
         self.updatedAt = updatedAt
         self.pid = pid
         self.chromeActive = chromeActive
+        self.reason = reason
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -34,6 +151,7 @@ struct AgentStateSnapshot: Codable, Equatable {
         case updatedAt
         case pid
         case chromeActive
+        case reason
     }
 
     init(from decoder: Decoder) throws {
@@ -43,6 +161,7 @@ struct AgentStateSnapshot: Codable, Equatable {
         pid = try container.decode(Int32.self, forKey: .pid)
         // State files written before Chrome activity tracking did not contain this key.
         chromeActive = try container.decodeIfPresent(Bool.self, forKey: .chromeActive) ?? false
+        reason = try container.decodeIfPresent(String.self, forKey: .reason)
     }
 }
 

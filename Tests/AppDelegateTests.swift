@@ -33,7 +33,7 @@ final class AppDelegateTests: XCTestCase {
 
         AppDelegate.requestNotificationAuthorization(using: center) { _, _ in
             XCTAssertTrue(center.didRequestAuthorization)
-            XCTAssertEqual(center.requestedOptions, [.alert, .sound])
+            XCTAssertEqual(center.requestedOptions, [.alert, .sound, .badge])
             XCTAssertTrue(Thread.isMainThread)
             handledOnMainThread.fulfill()
         }

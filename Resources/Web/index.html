@@ -11,7 +11,7 @@
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
   <link rel="apple-touch-icon" href="/icon.svg">
-  <link rel="stylesheet" href="/app.css?v=3">
+  <link rel="stylesheet" href="/app.css?v=4">
 </head>
 <body>
   <div id="app">
@@ -77,6 +77,16 @@
         <button class="key-btn" data-key="clear">Clear</button>
         <button id="btn-toggle-wrap" class="key-btn" data-key="wrap">Wrap ↩</button>
         <button id="btn-font-size" class="key-btn" data-key="font-size">Aa</button>
+      </div>
+      <div class="quick-prompts-row" aria-label="Quick prompts">
+        <button id="prompts-sheet-btn" class="prompt-manage-btn" type="button" aria-label="Manage quick prompts" title="Quick prompts">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+          </svg>
+        </button>
+        <div id="quick-prompts-strip" class="quick-prompts-strip" role="list">
+          <!-- Rendered dynamically -->
+        </div>
       </div>
       <div class="input-row">
         <input type="text" id="prompt-input" class="prompt-input" placeholder="Type prompt or command..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
@@ -150,8 +160,78 @@
         </form>
       </div>
     </div>
+
+    <!-- Quick Prompts Bottom Sheet -->
+    <div id="prompts-overlay" class="prompts-overlay"></div>
+    <section id="prompts-sheet" class="prompts-sheet" role="dialog" aria-modal="true" aria-labelledby="prompts-sheet-title">
+      <div class="sheet-handle-bar" aria-hidden="true"><span class="sheet-handle"></span></div>
+      <div class="sheet-header">
+        <div class="sheet-title-group">
+          <h2 id="prompts-sheet-title" class="sheet-title">Quick Prompts</h2>
+          <span id="prompts-count-badge" class="sheet-count-badge">0</span>
+        </div>
+        <div class="sheet-header-actions">
+          <button id="prompts-add-btn" class="sheet-pill-btn primary" type="button">+ New</button>
+          <button id="prompts-close-btn" class="sheet-close-btn" type="button" aria-label="Close quick prompts">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- List View -->
+      <div id="prompts-list-view" class="sheet-body">
+        <div class="sheet-hint">Tap a prompt to send immediately, or tap the pencil icon to draft in the input bar.</div>
+        <div id="prompts-list" class="prompts-list"></div>
+        <div class="sheet-footer">
+          <button id="prompts-reset-btn" class="sheet-text-btn" type="button">Reset defaults</button>
+        </div>
+      </div>
+
+      <!-- Create / Edit View -->
+      <form id="prompts-editor-view" class="sheet-body sheet-editor" style="display: none;">
+        <div class="editor-subheader">
+          <button id="prompt-editor-back-btn" class="sheet-back-btn" type="button">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="15 18 9 12 15 6"></polyline>
+            </svg>
+            Back
+          </button>
+          <span id="prompt-editor-heading" class="editor-heading">New Prompt</span>
+          <div id="prompt-reorder-controls" class="editor-reorder-controls" style="display: none;">
+            <button id="prompt-move-up-btn" class="reorder-icon-btn" type="button" aria-label="Move up" title="Move up">↑</button>
+            <button id="prompt-move-down-btn" class="reorder-icon-btn" type="button" aria-label="Move down" title="Move down">↓</button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="modal-label" for="prompt-edit-title">Button label</label>
+          <input type="text" id="prompt-edit-title" class="modal-input" maxlength="40" placeholder="e.g. TL;DR, Recap, ELI5" autocomplete="off">
+        </div>
+
+        <div class="form-group">
+          <label class="modal-label" for="prompt-edit-text">Prompt to send</label>
+          <textarea id="prompt-edit-text" class="modal-textarea" maxlength="2000" rows="4" placeholder="What should Dockyard send to the Coding Agent?"></textarea>
+        </div>
+
+        <div class="form-group">
+          <span class="modal-label">Icon</span>
+          <div id="prompt-icon-picker" class="icon-picker-grid"></div>
+        </div>
+
+        <div class="editor-actions">
+          <button id="prompt-delete-btn" class="modal-btn danger-outline" type="button" style="display: none;">Delete</button>
+          <div class="editor-actions-right">
+            <button id="prompt-cancel-btn" class="modal-btn secondary" type="button">Cancel</button>
+            <button id="prompt-save-btn" class="modal-btn primary" type="submit">Save</button>
+          </div>
+        </div>
+      </form>
+    </section>
   </div>
 
-  <script src="/app.js?v=3"></script>
+  <script src="/app.js?v=4"></script>
 </body>
 </html>

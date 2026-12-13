@@ -60,6 +60,11 @@ struct SettingsView: View {
     @AppStorage("dockyard.languageOverride") private var languageOverride: String = ""
     @AppStorage("dockyard.codingCLI") private var codingCLIRaw: String = ""
     @AppStorage("dockyard.tmuxMode") private var tmuxMode: Bool = false
+    @AppStorage(DesktopNotificationPreferences.modeKey) private var desktopNotificationMode: String = DesktopNotificationMode.all.rawValue
+    @AppStorage(DesktopNotificationPreferences.deliveryKey) private var desktopNotificationDelivery: String = DesktopNotificationDelivery.automatic.rawValue
+    @AppStorage(DesktopNotificationPreferences.soundKey) private var desktopNotificationSound: Bool = true
+    @AppStorage(DesktopNotificationPreferences.dockBounceKey) private var desktopNotificationDockBounce: Bool = true
+    @AppStorage(DesktopNotificationPreferences.dockBadgeKey) private var desktopNotificationDockBadge: Bool = true
     @AppStorage(CaffeinateMode.storageKey) private var caffeinateMode: String = CaffeinateMode.off.rawValue
     @AppStorage("dockyard.bypassPermissions") private var bypassPermissions: Bool = false
     @AppStorage("dockyard.allowOutsideWorktree") private var allowOutsideWorktree: Bool = false
@@ -82,6 +87,7 @@ struct SettingsView: View {
     @AppStorage(CompanionServer.customURLStorageKey) private var customCompanionURL: String = ""
     @AppStorage(CompanionServer.tokenStorageKey) private var companionToken: String = ""
     @ObservedObject private var companionServer = CompanionServer.shared
+    @ObservedObject private var attentionNotifier = AgentAttentionNotifier.shared
     @State private var showingCompanionPairing: Bool = false
 
     @State private var launchAtLogin = LaunchAtLogin.isEnabled
@@ -132,6 +138,7 @@ struct SettingsView: View {
         }
         .onAppear {
             isSearchFocused = true
+            attentionNotifier.refreshAuthorizationState()
             if companionToken.isEmpty {
                 companionToken = companionServer.token
             }
@@ -449,6 +456,111 @@ struct SettingsView: View {
                 }
             }
 
+            // MARK: - Notifications
+
+            if filter.matches(section: .notifications) {
+                Section("Notifications") {
+                    if filter.matches(item: .notificationsTriggerMode) {
+                        Picker("Desktop notifications", selection: $desktopNotificationMode) {
+                            ForEach(DesktopNotificationMode.allCases) { mode in
+                                Text(mode.displayName).tag(mode.rawValue)
+                            }
+                        }
+
+                        Text(selectedNotificationMode.description)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    if filter.matches(item: .notificationsDelivery) {
+                        Picker("Notification style", selection: $desktopNotificationDelivery) {
+                            ForEach(DesktopNotificationDelivery.allCases) { delivery in
+                                Text(delivery.displayName).tag(delivery.rawValue)
+                            }
+                        }
+                        .disabled(selectedNotificationMode == .off)
+
+                        Text(selectedNotificationDelivery.description)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    if filter.matches(item: .notificationsSound) {
+                        SettingToggle(
+                            "Play notification sound",
+                            isOn: $desktopNotificationSound,
+                            description: "Play a subtle chime when a workstream sends a desktop notification."
+                        )
+                        .disabled(selectedNotificationMode == .off)
+                    }
+
+                    if filter.matches(item: .notificationsDockBounce) {
+                        SettingToggle(
+                            "Bounce Dock icon",
+                            isOn: $desktopNotificationDockBounce,
+                            description: "Gently bounce the Dock icon when a workstream needs attention while Dockyard is in the background."
+                        )
+                        .disabled(selectedNotificationMode == .off)
+                    }
+
+                    if filter.matches(item: .notificationsDockBadge) {
+                        SettingToggle(
+                            "Show Dock badge count",
+                            isOn: $desktopNotificationDockBadge,
+                            description: "Display the number of workstreams waiting for input or with unread finished turns on the Dock icon."
+                        )
+                        .onChange(of: desktopNotificationDockBadge) { _, _ in
+                            attentionNotifier.syncDockBadge()
+                        }
+                    }
+
+                    if filter.matches(item: .notificationsSystemStatus) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 8) {
+                                Circle()
+                                    .fill(notificationStatusTint)
+                                    .frame(width: 8, height: 8)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(notificationStatusTitle)
+                                    Text(notificationStatusSubtitle)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 12)
+                                if case .notDetermined = attentionNotifier.authorizationState {
+                                    Button("Allow…") {
+                                        attentionNotifier.requestSystemAuthorization()
+                                    }
+                                    .buttonStyle(.bordered)
+                                } else if attentionNotifier.authorizationState.isSystemBlocked {
+                                    Button("Open System Settings") {
+                                        attentionNotifier.openSystemNotificationSettings()
+                                    }
+                                    .buttonStyle(.bordered)
+                                }
+                                Button("Send Test") {
+                                    attentionNotifier.sendTestNotification()
+                                }
+                                .buttonStyle(.bordered)
+                                .disabled(selectedNotificationMode == .off)
+                            }
+
+                            if let testFeedback = notificationTestFeedback {
+                                HStack(spacing: 6) {
+                                    Image(systemName: testFeedback.symbol)
+                                        .font(.caption)
+                                        .foregroundStyle(testFeedback.tint)
+                                    Text(testFeedback.message)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
+
             // MARK: - Power
 
             if filter.matches(section: .power) {
@@ -610,6 +722,10 @@ struct SettingsView: View {
                                     .foregroundStyle(.secondary)
                             }
                         }
+                    }
+
+                    if filter.matches(item: .mobileCompanionQuickPrompts) {
+                        CompanionQuickPromptsSettingsView()
                     }
                 }
             }
@@ -828,6 +944,110 @@ struct SettingsView: View {
             }
         } message: {
             Text("This will remove all projects and workstreams from the sidebar. No files on disk will be deleted. This cannot be undone.")
+        }
+    }
+
+    private var selectedNotificationMode: DesktopNotificationMode {
+        DesktopNotificationMode(rawValue: desktopNotificationMode) ?? .all
+    }
+
+    private var selectedNotificationDelivery: DesktopNotificationDelivery {
+        DesktopNotificationDelivery(rawValue: desktopNotificationDelivery) ?? .automatic
+    }
+
+    private var notificationStatusTint: Color {
+        switch attentionNotifier.authorizationState {
+        case .authorized, .provisional:
+            DesignColor.statusSuccess
+        case .notDetermined:
+            DesignColor.statusWarning
+        case .denied, .unavailable:
+            DesignColor.statusError
+        case .unknown:
+            .secondary
+        }
+    }
+
+    private var notificationStatusTitle: String {
+        switch attentionNotifier.authorizationState {
+        case .authorized, .provisional:
+            NSLocalizedString("macOS Notification Center: Allowed", comment: "Notification permission status: allowed")
+        case .notDetermined:
+            NSLocalizedString("macOS Notification Center: Permission not granted yet", comment: "Notification permission status: not determined")
+        case .denied:
+            NSLocalizedString("macOS Notification Center: Blocked in System Settings", comment: "Notification permission status: denied")
+        case .unavailable:
+            NSLocalizedString("macOS Notification Center: Unavailable for this build", comment: "Notification permission status: unavailable")
+        case .unknown:
+            NSLocalizedString("macOS Notification Center: Checking…", comment: "Notification permission status: checking")
+        }
+    }
+
+    private var notificationStatusSubtitle: String {
+        switch attentionNotifier.authorizationState {
+        case .authorized, .provisional:
+            NSLocalizedString("Workstream alerts can be delivered natively through macOS Notification Center.", comment: "Notification permission subtitle: allowed")
+        case .notDetermined:
+            NSLocalizedString("Grant permission to receive native macOS alerts, or rely on Automatic fallback banners.", comment: "Notification permission subtitle: not determined")
+        case .denied:
+            NSLocalizedString("Enable Dockyard in macOS System Settings → Notifications, or keep Automatic mode to use floating banners.", comment: "Notification permission subtitle: denied")
+        case let .unavailable(reason):
+            if selectedNotificationDelivery == .automatic {
+                String(
+                    format: NSLocalizedString("macOS rejected system notifications (%@). Automatic mode will show floating Dockyard banners instead.", comment: "Notification permission subtitle: unavailable with automatic fallback"),
+                    reason
+                )
+            } else {
+                String(
+                    format: NSLocalizedString("macOS rejected system notifications (%@). Switch Notification style to Automatic or Floating Dockyard banners.", comment: "Notification permission subtitle: unavailable without fallback"),
+                    reason
+                )
+            }
+        case .unknown:
+            NSLocalizedString("Checking notification authorization with macOS.", comment: "Notification permission subtitle: checking")
+        }
+    }
+
+    private var notificationTestFeedback: (symbol: String, tint: Color, message: String)? {
+        guard let result = attentionNotifier.lastTestResult else { return nil }
+        switch result {
+        case .deliveredViaSystem:
+            return (
+                "checkmark.circle.fill",
+                DesignColor.statusSuccess,
+                NSLocalizedString("Delivered via macOS Notification Center.", comment: "Test notification result: system")
+            )
+        case let .deliveredViaFloatingBanner(fallbackReason):
+            if let fallbackReason, !fallbackReason.isEmpty {
+                return (
+                    "info.circle.fill",
+                    DesignColor.statusInfo,
+                    String(
+                        format: NSLocalizedString("Delivered via floating Dockyard banner (macOS Notification Center unavailable: %@).", comment: "Test notification result: floating banner fallback"),
+                        fallbackReason
+                    )
+                )
+            }
+            return (
+                "checkmark.circle.fill",
+                DesignColor.statusSuccess,
+                NSLocalizedString("Delivered via floating Dockyard banner.", comment: "Test notification result: floating banner")
+            )
+        case let .failed(reason):
+            return (
+                "exclamationmark.triangle.fill",
+                DesignColor.statusError,
+                String(
+                    format: NSLocalizedString("Could not deliver notification: %@", comment: "Test notification result: failed"),
+                    reason
+                )
+            )
+        case .suppressed:
+            return (
+                "bell.slash",
+                .secondary,
+                NSLocalizedString("Notification was suppressed.", comment: "Test notification result: suppressed")
+            )
         }
     }
 

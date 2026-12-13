@@ -44,6 +44,64 @@ final class AgentStateTests: XCTestCase {
         let snapshot = try decoder.decode(AgentStateSnapshot.self, from: data)
 
         XCTAssertFalse(snapshot.chromeActive)
+        XCTAssertNil(snapshot.reason)
+    }
+
+    func testSnapshotReasonRoundTrip() throws {
+        let snapshot = AgentStateSnapshot(
+            state: .idle,
+            updatedAt: Date(timeIntervalSince1970: 1_715_961_131),
+            pid: 48211,
+            chromeActive: false,
+            reason: AgentStateReason.userCanceled
+        )
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode(snapshot)
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let decoded = try decoder.decode(AgentStateSnapshot.self, from: data)
+
+        XCTAssertEqual(decoded.reason, AgentStateReason.userCanceled)
+    }
+
+    func testHookMetadataParsesStopAndNotificationPayloads() {
+        let canceled = AgentStateHookMetadata.parse(
+            data: Data(#"{"terminationReason":"USER_CANCELED","fullyIdle":true}"#.utf8),
+            requestedState: .idle
+        )
+        XCTAssertEqual(canceled.reason, AgentStateReason.userCanceled)
+        XCTAssertTrue(canceled.shouldRemoveSubagents)
+        XCTAssertFalse(canceled.shouldSkipStateUpdate)
+
+        let errorStop = AgentStateHookMetadata.parse(
+            data: Data(#"{"terminationReason":"ERROR","fullyIdle":false}"#.utf8),
+            requestedState: .idle
+        )
+        XCTAssertEqual(errorStop.reason, AgentStateReason.error)
+        XCTAssertFalse(errorStop.shouldRemoveSubagents)
+
+        let normalStop = AgentStateHookMetadata.parse(
+            data: Data(#"{"terminationReason":"NO_TOOL_CALL","fullyIdle":true}"#.utf8),
+            requestedState: .idle
+        )
+        XCTAssertNil(normalStop.reason)
+        XCTAssertTrue(normalStop.shouldRemoveSubagents)
+
+        let permission = AgentStateHookMetadata.parse(
+            data: Data(#"{"notification_type":"permission_prompt"}"#.utf8),
+            requestedState: .waiting
+        )
+        XCTAssertEqual(permission.reason, AgentStateReason.permissionPrompt)
+        XCTAssertFalse(permission.shouldSkipStateUpdate)
+
+        let authSuccess = AgentStateHookMetadata.parse(
+            data: Data(#"{"notification_type":"auth_success"}"#.utf8),
+            requestedState: .waiting
+        )
+        XCTAssertEqual(authSuccess.reason, AgentStateReason.authSuccess)
+        XCTAssertTrue(authSuccess.shouldSkipStateUpdate)
     }
 
     func testAgentStateFileAtByteCeilingLoads() throws {

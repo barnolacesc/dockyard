@@ -511,6 +511,33 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
                 return HTTPResponse(statusCode: .ok, headers: [.contentType: "application/json; charset=utf-8"], body: Data("{\"ok\":true}".utf8))
             }
 
+            await server.appendRoute("GET /api/quick-prompts") { request in
+                guard isAuthorized(request) else {
+                    return HTTPResponse(statusCode: .unauthorized, headers: [.contentType: "application/json"], body: Data("{\"error\":\"unauthorized\"}".utf8))
+                }
+                let payload: [String: Any] = ["prompts": CompanionQuickPromptStore.serializedList()]
+                let data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{\"prompts\":[]}".utf8)
+                return HTTPResponse(statusCode: .ok, headers: [.contentType: "application/json; charset=utf-8"], body: data)
+            }
+
+            await server.appendRoute("PUT /api/quick-prompts") { request in
+                await handleSaveQuickPrompts(request: request)
+            }
+
+            await server.appendRoute("POST /api/quick-prompts/reset") { request in
+                guard isAuthorized(request) else {
+                    return HTTPResponse(statusCode: .unauthorized, headers: [.contentType: "application/json"], body: Data("{\"error\":\"unauthorized\"}".utf8))
+                }
+                let restored = CompanionQuickPromptStore.resetToDefaults()
+                CompanionServer.shared.broadcastCurrentSnapshot()
+                let payload: [String: Any] = [
+                    "ok": true,
+                    "prompts": restored.map { $0.toDictionary() },
+                ]
+                let data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{\"ok\":true,\"prompts\":[]}".utf8)
+                return HTTPResponse(statusCode: .ok, headers: [.contentType: "application/json; charset=utf-8"], body: data)
+            }
+
             // WebSocket
             let wsHTTPHandler = WebSocketHTTPHandler(handler: MessageFrameWSHandler(handler: CompanionWSMessageHandler()))
             await server.appendRoute("GET /ws") { request in
@@ -523,6 +550,59 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
     }
 
     // MARK: - Handlers
+
+    static func handleSaveQuickPrompts(request: HTTPRequest, defaults: UserDefaults = .standard) async -> HTTPResponse {
+        guard isAuthorized(request) else {
+            return HTTPResponse(
+                statusCode: .unauthorized,
+                headers: [.contentType: "application/json"],
+                body: Data("{\"error\":\"unauthorized\"}".utf8)
+            )
+        }
+
+        struct IncomingPrompt: Codable {
+            let id: String?
+            let title: String
+            let prompt: String
+            let icon: String?
+        }
+
+        struct IncomingPayload: Codable {
+            let prompts: [IncomingPrompt]
+        }
+
+        guard let body = try? await request.bodyData,
+              let decoded = try? JSONDecoder().decode(IncomingPayload.self, from: body)
+        else {
+            return HTTPResponse(
+                statusCode: .badRequest,
+                headers: [.contentType: "application/json"],
+                body: Data("{\"error\":\"invalid quick prompts payload\"}".utf8)
+            )
+        }
+
+        let mapped = decoded.prompts.map { item in
+            CompanionQuickPrompt(
+                id: item.id.flatMap(UUID.init(uuidString:)) ?? UUID(),
+                title: item.title,
+                prompt: item.prompt,
+                icon: item.icon ?? CompanionQuickPromptIcon.message.rawValue
+            )
+        }
+        let saved = CompanionQuickPromptStore.save(mapped, defaults: defaults)
+        CompanionServer.shared.broadcastCurrentSnapshot()
+
+        let responsePayload: [String: Any] = [
+            "ok": true,
+            "prompts": saved.map { $0.toDictionary() },
+        ]
+        let data = (try? JSONSerialization.data(withJSONObject: responsePayload)) ?? Data("{\"ok\":true,\"prompts\":[]}".utf8)
+        return HTTPResponse(
+            statusCode: .ok,
+            headers: [.contentType: "application/json; charset=utf-8"],
+            body: data
+        )
+    }
 
     private static let uuidRegex: NSRegularExpression = try! NSRegularExpression(pattern: "^[0-9A-Fa-f\\-]{36}$")
 
@@ -952,6 +1032,7 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
             "host": hostDict,
             "projects": projectDicts,
             "modelUsage": buildModelUsageList(),
+            "quickPrompts": CompanionQuickPromptStore.serializedList(),
         ]
 
         return (try? JSONSerialization.data(withJSONObject: fullPayload)) ?? Data("{}".utf8)
@@ -1071,6 +1152,13 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
             .store(in: &cancellables)
 
         ClaudeUsageStore.shared.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.broadcastCurrentSnapshot()
+            }
+            .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: .companionQuickPromptsChanged)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.broadcastCurrentSnapshot()

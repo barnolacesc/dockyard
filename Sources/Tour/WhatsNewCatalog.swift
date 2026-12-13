@@ -9,6 +9,16 @@ enum WhatsNewCatalog {
     static let releases: [WhatsNewRelease] = [
         WhatsNewRelease(version: "0.3.0", entries: [
             WhatsNewEntry(
+                symbol: "bolt.horizontal.fill",
+                titleKey: "Mobile Companion Quick Prompts",
+                bodyKey: "Send frequent commands like Continue, TL;DR, Recap, or ELI5 in one tap from the Mobile Companion bar, long-press to draft, or customize your own synced presets."
+            ),
+            WhatsNewEntry(
+                symbol: "bell.badge.fill",
+                titleKey: "Reliable Desktop Workstream Notifications",
+                bodyKey: "Get desktop alerts whenever a workstream needs input, finishes a turn, or hits an error — with automatic floating banner fallback, Dock badge and bounce, and a dedicated Notifications settings section with a Test button."
+            ),
+            WhatsNewEntry(
                 symbol: "gauge.with.needle.fill",
                 titleKey: "Mobile Model Usage Limits",
                 bodyKey: "View real-time remaining 5-hour and weekly quota percentages for contracted models in the Mobile Companion header."

@@ -242,6 +242,43 @@ final class SettingsSearchFilterTests: XCTestCase {
 
         let filterDreceres = SettingsFilter(query: "dreceres")
         XCTAssertTrue(filterDreceres.matches(item: .generalShortcutHints))
+
+        let filterNotificacions = SettingsFilter(query: "Notificacions")
+        XCTAssertTrue(filterNotificacions.matches(section: .notifications))
+        XCTAssertTrue(filterNotificacions.matches(item: .notificationsTriggerMode))
+
+        let filterBaner = SettingsFilter(query: "bàner")
+        XCTAssertTrue(filterBaner.matches(item: .notificationsDelivery))
+    }
+
+    func testNotificationsSectionMatchesEnglishKeywords() {
+        let filterDesktop = SettingsFilter(query: "Desktop notifications")
+        XCTAssertTrue(filterDesktop.matches(section: .notifications))
+        XCTAssertTrue(filterDesktop.matches(item: .notificationsTriggerMode))
+
+        let filterFloating = SettingsFilter(query: "floating banner")
+        XCTAssertTrue(filterFloating.matches(item: .notificationsDelivery))
+
+        let filterDockBadge = SettingsFilter(query: "dock badge")
+        XCTAssertTrue(filterDockBadge.matches(item: .notificationsDockBadge))
+
+        let filterTest = SettingsFilter(query: "Send Test")
+        XCTAssertTrue(filterTest.matches(item: .notificationsSystemStatus))
+    }
+
+    func testMobileCompanionQuickPromptsMatchesKeywords() {
+        let filterQuick = SettingsFilter(query: "Quick Prompts")
+        XCTAssertTrue(filterQuick.matches(section: .mobileCompanion))
+        XCTAssertTrue(filterQuick.matches(item: .mobileCompanionQuickPrompts))
+
+        let filterTLDR = SettingsFilter(query: "TL;DR")
+        XCTAssertTrue(filterTLDR.matches(item: .mobileCompanionQuickPrompts))
+
+        let filterELI5 = SettingsFilter(query: "eli5")
+        XCTAssertTrue(filterELI5.matches(item: .mobileCompanionQuickPrompts))
+
+        let filterCatalan = SettingsFilter(query: "prompts ràpids")
+        XCTAssertTrue(filterCatalan.matches(item: .mobileCompanionQuickPrompts))
     }
 
     func testToolRowsMatchIndividualTools() {

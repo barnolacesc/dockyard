@@ -10,6 +10,55 @@
     localStorage.setItem('dockyard_token', authToken);
   }
 
+  // Default Quick Prompts (synced with Dockyard Mac server, cached locally for instant render)
+  const DEFAULT_QUICK_PROMPTS = [
+    { id: '9e6a4e10-2a3b-4b7c-8d11-000000000001', title: 'Continue', prompt: 'Continue.', icon: 'play' },
+    { id: '9e6a4e10-2a3b-4b7c-8d11-000000000002', title: 'TL;DR', prompt: 'Give me a concise TL;DR of what you just did and the current status in 3-5 bullet points.', icon: 'zap' },
+    { id: '9e6a4e10-2a3b-4b7c-8d11-000000000003', title: 'Recap', prompt: 'What are we working on? Give me a quick recap of what is done and what is next.', icon: 'list' },
+    { id: '9e6a4e10-2a3b-4b7c-8d11-000000000004', title: 'ELI5', prompt: 'Explain what you just changed or proposed like I\'m five, avoiding jargon.', icon: 'sparkles' },
+    { id: '9e6a4e10-2a3b-4b7c-8d11-000000000005', title: 'Run tests', prompt: 'Run the relevant tests and summarize the results.', icon: 'flask' },
+    { id: '9e6a4e10-2a3b-4b7c-8d11-000000000006', title: 'Review diff', prompt: 'Summarize the git diff so far and highlight any risks or edge cases.', icon: 'diff' },
+    { id: '9e6a4e10-2a3b-4b7c-8d11-000000000007', title: 'Fix errors', prompt: 'Investigate the latest error or failure and fix it.', icon: 'wrench' },
+    { id: '9e6a4e10-2a3b-4b7c-8d11-000000000008', title: 'Commit', prompt: 'Stage and commit our current changes with a clear Conventional Commit message.', icon: 'git' }
+  ];
+
+  const QUICK_PROMPT_ICON_KEYS = ['play', 'zap', 'list', 'sparkles', 'flask', 'diff', 'wrench', 'git', 'message'];
+
+  const QUICK_PROMPT_ICONS = {
+    play: '<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>',
+    zap: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>',
+    list: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><circle cx="3.5" cy="6" r="1" fill="currentColor"></circle><circle cx="3.5" cy="12" r="1" fill="currentColor"></circle><circle cx="3.5" cy="18" r="1" fill="currentColor"></circle></svg>',
+    sparkles: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"></path><path d="M19 3v3M20.5 4.5h-3"></path></svg>',
+    flask: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6"></path><path d="M10 3v6.2L4.6 18.6A2 2 0 0 0 6.3 21h11.4a2 2 0 0 0 1.7-2.4L14 9.2V3"></path><line x1="7.5" y1="15" x2="16.5" y2="15"></line></svg>',
+    diff: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="9" y1="14" x2="15" y2="14"></line><line x1="12" y1="11" x2="12" y2="17"></line></svg>',
+    wrench: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"></path></svg>',
+    git: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"></circle><circle cx="6" cy="18" r="2.5"></circle><circle cx="18" cy="12" r="2.5"></circle><line x1="6" y1="8.5" x2="6" y2="15.5"></line><path d="M15.5 12H10a4 4 0 0 1-4-4"></path></svg>',
+    message: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>'
+  };
+
+  function loadCachedQuickPrompts() {
+    try {
+      const raw = localStorage.getItem('dockyard_quick_prompts');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return parsed;
+        }
+      }
+    } catch (e) {
+      // Ignore corrupt cache
+    }
+    return DEFAULT_QUICK_PROMPTS.slice();
+  }
+
+  function cacheQuickPrompts(list) {
+    try {
+      localStorage.setItem('dockyard_quick_prompts', JSON.stringify(list));
+    } catch (e) {
+      // Ignore storage quota errors
+    }
+  }
+
   // App State
   let state = {
     connected: false,
@@ -23,7 +72,13 @@
     speechRecognition: null,
     host: null,
     activeNewWsProjectId: null,
-    modelUsage: []
+    modelUsage: [],
+    quickPrompts: loadCachedQuickPrompts(),
+    isPromptsSheetOpen: false,
+    editingPromptId: null,
+    editingPromptIcon: 'message',
+    isEditingPrompt: false,
+    isSavingPrompts: false
   };
 
   // Random Name Generator for New Workstreams (Operation-Adjective-Component)
@@ -83,7 +138,29 @@
     modalDefaultsText: document.getElementById('modal-defaults-text'),
     modalCancelBtn: document.getElementById('modal-cancel-btn'),
     modalSubmitBtn: document.getElementById('modal-submit-btn'),
-    modalCloseBtn: document.getElementById('modal-close-btn')
+    modalCloseBtn: document.getElementById('modal-close-btn'),
+    promptsSheetBtn: document.getElementById('prompts-sheet-btn'),
+    quickPromptsStrip: document.getElementById('quick-prompts-strip'),
+    promptsOverlay: document.getElementById('prompts-overlay'),
+    promptsSheet: document.getElementById('prompts-sheet'),
+    promptsCountBadge: document.getElementById('prompts-count-badge'),
+    promptsAddBtn: document.getElementById('prompts-add-btn'),
+    promptsCloseBtn: document.getElementById('prompts-close-btn'),
+    promptsListView: document.getElementById('prompts-list-view'),
+    promptsList: document.getElementById('prompts-list'),
+    promptsResetBtn: document.getElementById('prompts-reset-btn'),
+    promptsEditorView: document.getElementById('prompts-editor-view'),
+    promptEditorBackBtn: document.getElementById('prompt-editor-back-btn'),
+    promptEditorHeading: document.getElementById('prompt-editor-heading'),
+    promptReorderControls: document.getElementById('prompt-reorder-controls'),
+    promptMoveUpBtn: document.getElementById('prompt-move-up-btn'),
+    promptMoveDownBtn: document.getElementById('prompt-move-down-btn'),
+    promptEditTitle: document.getElementById('prompt-edit-title'),
+    promptEditText: document.getElementById('prompt-edit-text'),
+    promptIconPicker: document.getElementById('prompt-icon-picker'),
+    promptDeleteBtn: document.getElementById('prompt-delete-btn'),
+    promptCancelBtn: document.getElementById('prompt-cancel-btn'),
+    promptSaveBtn: document.getElementById('prompt-save-btn')
   };
 
   // Initialize Speech Recognition if supported
@@ -389,22 +466,506 @@
     }
   }
 
+  async function sendPromptText(rawText, toastLabel) {
+    const cleanText = (rawText || '').replace(/\r\n/g, '\n').replace(/\s*\n+\s*/g, ' ').trim();
+    if (!cleanText) return false;
+    if (!state.selectedWorkstreamId) {
+      showToast('Select a workstream first');
+      return false;
+    }
+    try {
+      const wsId = validateWorkstreamId(state.selectedWorkstreamId);
+      const res = await apiFetch(`/api/workstreams/${wsId}/input`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: cleanText, pressEnter: true })
+      });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      scheduleFastTerminalUpdates();
+      if (toastLabel) {
+        showToast(`Sent: ${toastLabel}`);
+      }
+      return true;
+    } catch (err) {
+      console.error('Failed to send prompt:', err);
+      showToast('Failed to send prompt');
+      return false;
+    }
+  }
+
+  function draftPromptText(text, label) {
+    if (!els.promptInput) return;
+    const cleanText = (text || '').trim();
+    if (!cleanText) return;
+    els.promptInput.value = cleanText;
+    els.promptInput.focus();
+    const len = els.promptInput.value.length;
+    try {
+      els.promptInput.setSelectionRange(len, len);
+    } catch (e) {
+      // Ignore selection range errors on unsupported inputs
+    }
+    if (label) {
+      showToast(`Loaded "${label}" — edit & send`);
+    }
+  }
+
   async function sendPrompt() {
     const text = els.promptInput.value.trim();
     if (!text || !state.selectedWorkstreamId) return;
     els.promptInput.value = '';
-    try {
-      const wsId = validateWorkstreamId(state.selectedWorkstreamId);
-      await apiFetch(`/api/workstreams/${wsId}/input`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: text, pressEnter: true })
-      });
-      scheduleFastTerminalUpdates();
-    } catch (err) {
-      console.error('Failed to send prompt:', err);
+    await sendPromptText(text);
+  }
+
+  // Quick Prompts Bar & Bottom Sheet
+  function quickPromptIconSvg(iconKey) {
+    return QUICK_PROMPT_ICONS[iconKey] || QUICK_PROMPT_ICONS.message;
+  }
+
+  function syncQuickPromptsFromServer(prompts) {
+    if (!Array.isArray(prompts)) return;
+    const prevSerialized = JSON.stringify(state.quickPrompts);
+    const nextSerialized = JSON.stringify(prompts);
+    if (prevSerialized === nextSerialized) return;
+    state.quickPrompts = prompts;
+    cacheQuickPrompts(prompts);
+    renderQuickPromptsStrip();
+    if (state.isPromptsSheetOpen && !state.isEditingPrompt) {
+      renderPromptsSheetList();
     }
   }
+
+  function renderQuickPromptsStrip() {
+    if (!els.quickPromptsStrip) return;
+    els.quickPromptsStrip.replaceChildren();
+
+    const prompts = state.quickPrompts || [];
+    for (const item of prompts) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'prompt-chip';
+      chip.setAttribute('role', 'listitem');
+      chip.title = `${item.prompt}\n(Hold to edit in input)`;
+
+      const iconEl = document.createElement('span');
+      iconEl.className = 'prompt-chip-icon';
+      iconEl.setAttribute('aria-hidden', 'true');
+      iconEl.innerHTML = quickPromptIconSvg(item.icon);
+      chip.appendChild(iconEl);
+
+      const labelEl = document.createElement('span');
+      labelEl.textContent = item.title;
+      chip.appendChild(labelEl);
+
+      // Tap to send immediately; hold (~450ms) to draft into input bar
+      let holdTimer = null;
+      let didLongPress = false;
+      let startX = 0;
+      let startY = 0;
+      let lastSentAt = 0;
+
+      const cancelHold = () => {
+        if (holdTimer) {
+          clearTimeout(holdTimer);
+          holdTimer = null;
+        }
+      };
+
+      chip.addEventListener('pointerdown', (e) => {
+        if (e.button && e.button !== 0) return;
+        didLongPress = false;
+        startX = e.clientX;
+        startY = e.clientY;
+        cancelHold();
+        holdTimer = setTimeout(() => {
+          holdTimer = null;
+          didLongPress = true;
+          draftPromptText(item.prompt, item.title);
+        }, 450);
+      });
+
+      chip.addEventListener('pointermove', (e) => {
+        if (!holdTimer) return;
+        if (Math.hypot(e.clientX - startX, e.clientY - startY) > 10) {
+          cancelHold();
+        }
+      });
+
+      chip.addEventListener('pointerup', cancelHold);
+      chip.addEventListener('pointercancel', cancelHold);
+      chip.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+      });
+
+      chip.addEventListener('click', async () => {
+        cancelHold();
+        if (didLongPress) {
+          didLongPress = false;
+          return;
+        }
+        const now = Date.now();
+        if (now - lastSentAt < 600) return;
+        lastSentAt = now;
+        const ok = await sendPromptText(item.prompt, item.title);
+        if (ok) {
+          chip.classList.add('sent');
+          setTimeout(() => chip.classList.remove('sent'), 750);
+        }
+      });
+
+      els.quickPromptsStrip.appendChild(chip);
+    }
+
+    const addChip = document.createElement('button');
+    addChip.type = 'button';
+    addChip.className = 'prompt-chip add-chip';
+    addChip.setAttribute('aria-label', 'Add quick prompt');
+    addChip.textContent = '+ New';
+    addChip.addEventListener('click', () => {
+      openPromptsSheet(true);
+    });
+    els.quickPromptsStrip.appendChild(addChip);
+  }
+
+  function openPromptsSheet(startInCreateMode = false) {
+    state.isPromptsSheetOpen = true;
+    if (els.promptsOverlay) els.promptsOverlay.classList.add('open');
+    if (els.promptsSheet) els.promptsSheet.classList.add('open');
+    if (startInCreateMode) {
+      openPromptEditor(null);
+    } else {
+      showPromptsListView();
+    }
+  }
+
+  function closePromptsSheet() {
+    state.isPromptsSheetOpen = false;
+    state.isEditingPrompt = false;
+    state.editingPromptId = null;
+    if (els.promptsOverlay) els.promptsOverlay.classList.remove('open');
+    if (els.promptsSheet) els.promptsSheet.classList.remove('open');
+  }
+
+  function showPromptsListView() {
+    state.isEditingPrompt = false;
+    state.editingPromptId = null;
+    if (els.promptsListView) els.promptsListView.style.display = 'flex';
+    if (els.promptsEditorView) els.promptsEditorView.style.display = 'none';
+    if (els.promptsAddBtn) els.promptsAddBtn.style.display = '';
+    renderPromptsSheetList();
+  }
+
+  function renderPromptsSheetList() {
+    if (!els.promptsList) return;
+    els.promptsList.replaceChildren();
+
+    const prompts = state.quickPrompts || [];
+    if (els.promptsCountBadge) {
+      els.promptsCountBadge.textContent = String(prompts.length);
+    }
+
+    if (prompts.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'prompts-empty-state';
+      empty.textContent = 'No quick prompts yet. Tap "+ New" to create one or reset defaults.';
+      els.promptsList.appendChild(empty);
+      return;
+    }
+
+    for (const item of prompts) {
+      const card = document.createElement('div');
+      card.className = 'prompt-card';
+
+      const mainBtn = document.createElement('button');
+      mainBtn.type = 'button';
+      mainBtn.className = 'prompt-card-main';
+      mainBtn.setAttribute('aria-label', `Send ${item.title}`);
+
+      const iconWrap = document.createElement('span');
+      iconWrap.className = 'prompt-card-icon';
+      iconWrap.setAttribute('aria-hidden', 'true');
+      iconWrap.innerHTML = quickPromptIconSvg(item.icon);
+      mainBtn.appendChild(iconWrap);
+
+      const copy = document.createElement('div');
+      copy.className = 'prompt-card-copy';
+
+      const titleEl = document.createElement('div');
+      titleEl.className = 'prompt-card-title';
+      titleEl.textContent = item.title;
+      copy.appendChild(titleEl);
+
+      const textEl = document.createElement('div');
+      textEl.className = 'prompt-card-text';
+      textEl.textContent = item.prompt;
+      copy.appendChild(textEl);
+
+      mainBtn.appendChild(copy);
+      mainBtn.addEventListener('click', async () => {
+        closePromptsSheet();
+        await sendPromptText(item.prompt, item.title);
+      });
+
+      const actions = document.createElement('div');
+      actions.className = 'prompt-card-actions';
+
+      const draftBtn = document.createElement('button');
+      draftBtn.type = 'button';
+      draftBtn.className = 'prompt-card-action';
+      draftBtn.title = 'Draft in input';
+      draftBtn.setAttribute('aria-label', `Draft ${item.title} in input`);
+      draftBtn.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>';
+      draftBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        closePromptsSheet();
+        draftPromptText(item.prompt, item.title);
+      });
+
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'prompt-card-action';
+      editBtn.title = 'Edit preset';
+      editBtn.setAttribute('aria-label', `Edit ${item.title}`);
+      editBtn.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>';
+      editBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openPromptEditor(item);
+      });
+
+      actions.appendChild(draftBtn);
+      actions.appendChild(editBtn);
+
+      card.appendChild(mainBtn);
+      card.appendChild(actions);
+      els.promptsList.appendChild(card);
+    }
+  }
+
+  function renderIconPicker() {
+    if (!els.promptIconPicker) return;
+    els.promptIconPicker.replaceChildren();
+    for (const key of QUICK_PROMPT_ICON_KEYS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `icon-pick-btn${state.editingPromptIcon === key ? ' selected' : ''}`;
+      btn.setAttribute('aria-label', `Icon ${key}`);
+      btn.innerHTML = quickPromptIconSvg(key);
+      btn.addEventListener('click', () => {
+        state.editingPromptIcon = key;
+        renderIconPicker();
+      });
+      els.promptIconPicker.appendChild(btn);
+    }
+  }
+
+  function updateReorderButtonsState() {
+    if (!els.promptReorderControls || !state.editingPromptId) return;
+    const idx = (state.quickPrompts || []).findIndex(p => p.id === state.editingPromptId);
+    if (idx === -1) {
+      els.promptReorderControls.style.display = 'none';
+      return;
+    }
+    els.promptReorderControls.style.display = 'flex';
+    if (els.promptMoveUpBtn) els.promptMoveUpBtn.disabled = idx <= 0 || state.isSavingPrompts;
+    if (els.promptMoveDownBtn) els.promptMoveDownBtn.disabled = idx >= state.quickPrompts.length - 1 || state.isSavingPrompts;
+  }
+
+  function openPromptEditor(promptItem) {
+    state.isEditingPrompt = true;
+    state.editingPromptId = promptItem ? promptItem.id : null;
+    state.editingPromptIcon = promptItem ? (promptItem.icon || 'message') : 'zap';
+
+    if (els.promptsListView) els.promptsListView.style.display = 'none';
+    if (els.promptsEditorView) els.promptsEditorView.style.display = 'flex';
+    if (els.promptsAddBtn) els.promptsAddBtn.style.display = 'none';
+
+    if (els.promptEditorHeading) {
+      els.promptEditorHeading.textContent = promptItem ? 'Edit Prompt' : 'New Prompt';
+    }
+    if (els.promptEditTitle) {
+      els.promptEditTitle.value = promptItem ? promptItem.title : '';
+    }
+    if (els.promptEditText) {
+      els.promptEditText.value = promptItem ? promptItem.prompt : '';
+    }
+    if (els.promptDeleteBtn) {
+      els.promptDeleteBtn.style.display = promptItem ? 'inline-flex' : 'none';
+    }
+    if (els.promptReorderControls) {
+      els.promptReorderControls.style.display = promptItem ? 'flex' : 'none';
+    }
+    updateReorderButtonsState();
+    renderIconPicker();
+
+    setTimeout(() => {
+      if (els.promptEditTitle) els.promptEditTitle.focus();
+    }, 80);
+  }
+
+  async function persistQuickPrompts(updatedPrompts) {
+    state.isSavingPrompts = true;
+    if (els.promptSaveBtn) {
+      els.promptSaveBtn.disabled = true;
+      els.promptSaveBtn.textContent = 'Saving...';
+    }
+    try {
+      const res = await apiFetch('/api/quick-prompts', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompts: updatedPrompts })
+      });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const data = await res.json();
+      if (Array.isArray(data.prompts)) {
+        state.quickPrompts = data.prompts;
+        cacheQuickPrompts(data.prompts);
+        renderQuickPromptsStrip();
+      }
+      return true;
+    } catch (err) {
+      console.error('Failed to save quick prompts:', err);
+      showToast('Failed to save quick prompts');
+      return false;
+    } finally {
+      state.isSavingPrompts = false;
+      if (els.promptSaveBtn) {
+        els.promptSaveBtn.disabled = false;
+        els.promptSaveBtn.textContent = 'Save';
+      }
+      updateReorderButtonsState();
+    }
+  }
+
+  async function handlePromptFormSubmit(e) {
+    if (e) e.preventDefault();
+    if (state.isSavingPrompts) return;
+
+    const title = (els.promptEditTitle ? els.promptEditTitle.value : '').trim();
+    const prompt = (els.promptEditText ? els.promptEditText.value : '').trim();
+    if (!title || !prompt) {
+      showToast('Enter both a label and prompt text');
+      return;
+    }
+
+    const wasEditing = Boolean(state.editingPromptId);
+    const updated = (state.quickPrompts || []).map(item => ({ ...item }));
+    if (state.editingPromptId) {
+      const idx = updated.findIndex(item => item.id === state.editingPromptId);
+      if (idx !== -1) {
+        updated[idx] = {
+          id: state.editingPromptId,
+          title,
+          prompt,
+          icon: state.editingPromptIcon
+        };
+      }
+    } else {
+      updated.push({
+        title,
+        prompt,
+        icon: state.editingPromptIcon
+      });
+    }
+
+    const ok = await persistQuickPrompts(updated);
+    if (ok) {
+      showPromptsListView();
+      showToast(wasEditing ? 'Prompt updated' : 'Prompt added');
+    }
+  }
+
+  async function handleDeletePrompt() {
+    if (!state.editingPromptId || state.isSavingPrompts) return;
+    const updated = (state.quickPrompts || []).filter(item => item.id !== state.editingPromptId);
+    const ok = await persistQuickPrompts(updated);
+    if (ok) {
+      showPromptsListView();
+      showToast('Prompt removed');
+    }
+  }
+
+  async function handleMovePrompt(delta) {
+    if (!state.editingPromptId || state.isSavingPrompts) return;
+    const updated = (state.quickPrompts || []).map(item => ({ ...item }));
+    const idx = updated.findIndex(item => item.id === state.editingPromptId);
+    const nextIdx = idx + delta;
+    if (idx === -1 || nextIdx < 0 || nextIdx >= updated.length) return;
+    const [moved] = updated.splice(idx, 1);
+    updated.splice(nextIdx, 0, moved);
+    const ok = await persistQuickPrompts(updated);
+    if (ok) {
+      updateReorderButtonsState();
+    }
+  }
+
+  async function handleResetQuickPrompts() {
+    if (state.isSavingPrompts) return;
+    const confirmed = window.confirm('Restore default quick prompts (Continue, TL;DR, Recap, ELI5, etc.)?');
+    if (!confirmed) return;
+
+    state.isSavingPrompts = true;
+    try {
+      const res = await apiFetch('/api/quick-prompts/reset', { method: 'POST' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (Array.isArray(data.prompts)) {
+        state.quickPrompts = data.prompts;
+        cacheQuickPrompts(data.prompts);
+        renderQuickPromptsStrip();
+        renderPromptsSheetList();
+        showToast('Default prompts restored');
+      }
+    } catch (err) {
+      console.error('Failed to reset quick prompts:', err);
+      showToast('Failed to reset prompts');
+    } finally {
+      state.isSavingPrompts = false;
+    }
+  }
+
+  // Quick Prompts Event Listeners
+  if (els.promptsSheetBtn) {
+    els.promptsSheetBtn.addEventListener('click', () => openPromptsSheet(false));
+  }
+  if (els.promptsOverlay) {
+    els.promptsOverlay.addEventListener('click', closePromptsSheet);
+  }
+  if (els.promptsCloseBtn) {
+    els.promptsCloseBtn.addEventListener('click', closePromptsSheet);
+  }
+  if (els.promptsAddBtn) {
+    els.promptsAddBtn.addEventListener('click', () => openPromptEditor(null));
+  }
+  if (els.promptEditorBackBtn) {
+    els.promptEditorBackBtn.addEventListener('click', showPromptsListView);
+  }
+  if (els.promptCancelBtn) {
+    els.promptCancelBtn.addEventListener('click', showPromptsListView);
+  }
+  if (els.promptsEditorView) {
+    els.promptsEditorView.addEventListener('submit', handlePromptFormSubmit);
+  }
+  if (els.promptDeleteBtn) {
+    els.promptDeleteBtn.addEventListener('click', handleDeletePrompt);
+  }
+  if (els.promptMoveUpBtn) {
+    els.promptMoveUpBtn.addEventListener('click', () => handleMovePrompt(-1));
+  }
+  if (els.promptMoveDownBtn) {
+    els.promptMoveDownBtn.addEventListener('click', () => handleMovePrompt(1));
+  }
+  if (els.promptsResetBtn) {
+    els.promptsResetBtn.addEventListener('click', handleResetQuickPrompts);
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && state.isPromptsSheetOpen) {
+      closePromptsSheet();
+    }
+  });
 
   function handlePaste(e) {
     if (e.defaultPrevented) return;
@@ -582,6 +1143,9 @@
         state.modelUsage = data.modelUsage;
         renderModelUsage();
       }
+      if (data.quickPrompts) {
+        syncQuickPromptsFromServer(data.quickPrompts);
+      }
       renderSidebar();
 
       // Pick first workstream if none selected
@@ -631,6 +1195,9 @@
       if (res.ok) {
         const data = await res.json();
         state.projects = data.projects || [];
+        if (data.quickPrompts) {
+          syncQuickPromptsFromServer(data.quickPrompts);
+        }
         renderSidebar();
         updateCurrentWorkstreamHeader();
       }
@@ -1276,6 +1843,9 @@
             state.modelUsage = msg.modelUsage;
             renderModelUsage();
           }
+          if (msg.quickPrompts) {
+            syncQuickPromptsFromServer(msg.quickPrompts);
+          }
           if (state.selectedWorkstreamId && !findWorkstream(state.selectedWorkstreamId)) {
             let nextWs = null;
             for (const p of state.projects) {
@@ -1355,6 +1925,7 @@
 
   // Initial load
   updateTerminalViewMode();
+  renderQuickPromptsStrip();
   fetchInitialStatus().then(() => {
     setupWebSocket();
     fetchCurrentTerminal();

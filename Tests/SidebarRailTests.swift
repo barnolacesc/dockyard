@@ -136,6 +136,35 @@ final class SidebarRailTests: XCTestCase {
         XCTAssertEqual(dirtyStatus, SidebarRailStatus(agentState: nil, dirtyCount: 2))
     }
 
+    func testSidebarRailStatusPropagatesUnreadCompletion() {
+        let finished = Workstream(name: "finished", id: UUID())
+        let idle = Workstream(name: "idle", id: UUID())
+        let project = Project(name: "app", directory: "/app", workstreams: [idle, finished])
+
+        let projectStatus = sidebarRailProjectStatus(
+            for: project,
+            agentStatesByWorkstreamID: [finished.id: .idle, idle.id: .idle],
+            dirtyCountsByWorkstreamID: [:],
+            unreadWorkstreamIDs: [finished.id]
+        )
+        XCTAssertTrue(projectStatus.hasUnreadCompletion)
+
+        let finishedStatus = sidebarRailWorkstreamStatus(
+            for: finished,
+            agentStatesByWorkstreamID: [finished.id: .idle],
+            dirtyCountsByWorkstreamID: [:],
+            unreadWorkstreamIDs: [finished.id]
+        )
+        let idleStatus = sidebarRailWorkstreamStatus(
+            for: idle,
+            agentStatesByWorkstreamID: [idle.id: .idle],
+            dirtyCountsByWorkstreamID: [:],
+            unreadWorkstreamIDs: [finished.id]
+        )
+        XCTAssertTrue(finishedStatus.hasUnreadCompletion)
+        XCTAssertFalse(idleStatus.hasUnreadCompletion)
+    }
+
     func testWorkstreamStageStyleReviewStageShowsFilledPillWithoutReceding() {
         let style = WorkstreamStageStyle(
             displayStage: .review,

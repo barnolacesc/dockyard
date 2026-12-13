@@ -401,6 +401,8 @@ struct ProjectSidebar: View {
                             isPathValid: isPathValid,
                             isSelected: selection == .workstream(workstream.id),
                             hasActivePort: appEnv.hasActivePort(workstream.id),
+                            hasUnreadCompletion: attentionNotifier.unreadCompletedWorkstreamIDs.contains(workstream.id),
+                            isMuted: attentionNotifier.isMuted(workstreamID: workstream.id),
                             githubURL: appEnv.githubURL(for: project.directory, branch: branch),
                             taskDescription: appEnv.taskDescription(for: workstream.worktreePath),
                             prTitle: pr?.title,
@@ -416,6 +418,9 @@ struct ProjectSidebar: View {
                             onRename: {
                                 workstreamToRename = workstream.id
                                 newWorkstreamName = workstream.name
+                            },
+                            onToggleMute: {
+                                attentionNotifier.toggleMuted(for: workstream.id)
                             },
                             onSetStage: { newStage in
                                 guard let (pi, wi) = cachedWorkstreamIndex[workstream.id],
@@ -478,6 +483,19 @@ struct ProjectSidebar: View {
         return waiting
     }
 
+    private var unreadCompletedAgentCount: Int {
+        var finished = 0
+        for project in projects {
+            for ws in project.workstreams
+                where agentStateStore.agentState(for: ws.id) != .waiting
+                && attentionNotifier.unreadCompletedWorkstreamIDs.contains(ws.id)
+            {
+                finished += 1
+            }
+        }
+        return finished
+    }
+
     /// Collapsible section listing every open PR across all projects.
     @ViewBuilder
     private func globalPRsSection() -> some View {
@@ -514,6 +532,12 @@ struct ProjectSidebar: View {
                     workstreamCount: totalWorkstreamCount(),
                     openPRCount: appEnv.openPullRequests(projects: projects).count,
                     waitingCount: waitingAgentCount,
+                    unreadCompletedCount: unreadCompletedAgentCount,
+                    projects: projects,
+                    onSelectWorkstream: { wsID in selection = .workstream(wsID) },
+                    onJumpToAttention: {
+                        NotificationCenter.default.post(name: .jumpToNextAttention, object: nil)
+                    },
                     selectedUsageProvider: selectedUsageProvider,
                     availableUsageProviders: availableUsageProviders,
                     onPreviousUsageProvider: onPreviousUsageProvider,
@@ -844,6 +868,7 @@ struct ProjectSidebar: View {
 
                 SidebarAttentionRow(
                     attentionCount: currentAttentionCount,
+                    hasWaiting: waitingAgentCount > 0,
                     isSelected: selection == .attention,
                     action: { selection = .attention }
                 )
@@ -1136,12 +1161,10 @@ struct ProjectSidebar: View {
     @EnvironmentObject private var appEnv: AppEnvironment
     @EnvironmentObject private var activityTracker: WorkstreamActivityTracker
     @EnvironmentObject private var agentStateStore: AgentStateStore
+    @ObservedObject private var attentionNotifier = AgentAttentionNotifier.shared
 
     private var currentAttentionCount: Int {
-        projects
-            .flatMap(\.workstreams)
-            .filter { agentStateStore.agentState(for: $0.id) == .waiting }
-            .count
+        waitingAgentCount + unreadCompletedAgentCount
     }
 
     private func renameWorkstream() {
@@ -1714,6 +1737,8 @@ private struct WorkstreamRow: View {
     var isPathValid: Bool = false
     var isSelected: Bool = false
     var hasActivePort: Bool = false
+    var hasUnreadCompletion: Bool = false
+    var isMuted: Bool = false
     var githubURL: URL?
     var taskDescription: String?
     var prTitle: String?
@@ -1727,6 +1752,7 @@ private struct WorkstreamRow: View {
     let onRemove: () -> Void
     let onPurge: () -> Void
     var onRename: (() -> Void)? = nil
+    var onToggleMute: (() -> Void)? = nil
     var onSetStage: ((WorkstreamStage) -> Void)? = nil
     var onCreateFromBranch: ((String) -> Void)? = nil
 
@@ -1866,6 +1892,14 @@ private struct WorkstreamRow: View {
                     Label("Rename", systemImage: "pencil")
                 }
             }
+            if let onToggleMute {
+                Button(action: onToggleMute) {
+                    Label(
+                        isMuted ? "Unmute Notifications" : "Mute Notifications",
+                        systemImage: isMuted ? "bell" : "bell.slash"
+                    )
+                }
+            }
             if let branchName {
                 Button {
                     copyTextToPasteboard(branchName)
@@ -1923,11 +1957,23 @@ private struct WorkstreamRow: View {
 
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 4) {
+                    if hasUnreadCompletion && !isSelected && agentState != .working && agentState != .waiting {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(DesignColor.statusSuccess)
+                            .help(NSLocalizedString("Finished — unread response", comment: "Sidebar unread finished workstream tooltip"))
+                    }
                     Text(headline)
-                        .font(.system(size: 12))
+                        .font(.system(size: 12, weight: hasUnreadCompletion && !isSelected ? .medium : .regular))
                         .strikethrough(!isPathValid)
                         .foregroundStyle(labelStyle)
                         .lineLimit(1)
+                    if isMuted {
+                        Image(systemName: "bell.slash")
+                            .font(.system(size: 9))
+                            .foregroundStyle(.tertiary)
+                            .help(NSLocalizedString("Notifications muted for this workstream", comment: "Workstream muted tooltip"))
+                    }
                     if hasActivePort {
                         Image(systemName: "circle.fill")
                             .font(.system(size: 5))
