@@ -1079,6 +1079,9 @@ final class CompanionServerTests: XCTestCase {
             XCTAssertEqual(actJSON["tmuxActive"] as? Bool, false)
             XCTAssertEqual(actJSON["reason"] as? String, "session_offline")
             XCTAssertEqual((actJSON["lines"] as? [String])?.isEmpty, true)
+            XCTAssertNotNil(actJSON["milestones"] as? [[String: Any]])
+            XCTAssertNotNil(actJSON["outcome"] as? [String: Any])
+            XCTAssertNotNil(actJSON["providerDetail"] as? [String: Any])
 
             // 3. POST /input on offline workstream -> 409 session_offline
             let inputURL = baseURL.appendingPathComponent("api/workstreams/\(ws.id.uuidString.lowercased())/input")
@@ -1110,5 +1113,137 @@ final class CompanionServerTests: XCTestCase {
             let (_, emptyRes) = try await URLSession.shared.data(for: emptyReq)
             XCTAssertEqual((emptyRes as? HTTPURLResponse)?.statusCode, 400)
         }
+    }
+
+    // MARK: - P0.3 Activity Timeline & Outcome Summary Tests
+
+    func testExtractActivityTimelineGroupsNoiseAndPreservesHighSignalEvents() {
+        let rawPane = """
+        ────────────────────────
+        Analyzing companion server architecture
+        Checking WorkstreamOutcomeSnapshot types
+        Verifying WebSocket broadcast paths
+        Edited Sources/Models/CompanionServer.swift
+        Updated Resources/Web/app.js
+        $ swift test --filter CompanionServerTests
+        Executed 24 tests, with 0 failures (0 unexpected)
+        error: missing localization key in ca.lproj
+        ✓ Fixed localization parity check
+        Do you want to proceed with git push? (y/n)
+        """
+
+        let timeline = CompanionServer.extractActivityTimeline(from: rawPane, maxEvents: 10)
+        XCTAssertGreaterThan(timeline.groupedNoiseCount, 0)
+        XCTAssertEqual(timeline.milestones.map(\.kind), [
+            .progress,
+            .edit,
+            .command,
+            .success,
+            .error,
+            .success,
+            .prompt,
+        ])
+        XCTAssertEqual(timeline.milestones[0].groupedCount, 3)
+        XCTAssertEqual(timeline.milestones[1].groupedCount, 2)
+        XCTAssertEqual(timeline.milestones[3].title, "Executed 24 tests, with 0 failures (0 unexpected)")
+        XCTAssertEqual(timeline.milestones[4].kind, .error)
+        XCTAssertEqual(timeline.milestones[6].kind, .prompt)
+    }
+
+    func testBuildProviderDetailTruthfullyReportsCapabilities() {
+        let sub = AgentSubagentSnapshot(
+            workstreamID: UUID(),
+            agentID: "sub-1",
+            agentType: "Codebase Researcher",
+            updatedAt: Date(),
+            pid: Int32(getpid())
+        )
+
+        let claudeDetail = CompanionServer.buildProviderDetailDict(cli: .claude, subagents: [sub])
+        XCTAssertEqual(claudeDetail["stateReporting"] as? String, "hooks")
+        XCTAssertEqual(claudeDetail["subagentReporting"] as? String, "verified")
+        XCTAssertEqual((claudeDetail["subagents"] as? [[String: Any]])?.count, 1)
+
+        let codexDetail = CompanionServer.buildProviderDetailDict(cli: .codex, subagents: [sub])
+        XCTAssertEqual(codexDetail["stateReporting"] as? String, "hooks")
+        XCTAssertEqual(codexDetail["subagentReporting"] as? String, "unavailable")
+        XCTAssertEqual((codexDetail["subagents"] as? [[String: Any]])?.count, 0)
+
+        let opencodeDetail = CompanionServer.buildProviderDetailDict(cli: .opencode, subagents: [sub])
+        XCTAssertEqual(opencodeDetail["stateReporting"] as? String, "unavailable")
+        XCTAssertEqual(opencodeDetail["subagentReporting"] as? String, "unavailable")
+        XCTAssertEqual((opencodeDetail["subagents"] as? [[String: Any]])?.count, 0)
+    }
+
+    func testBuildOutcomeDictCapsChangedFilesAndSummarizesPRChecks() throws {
+        let now = Date(timeIntervalSince1970: 1_790_000_000)
+        let pr = GitHubPR(
+            number: 297,
+            title: "feat(companion): task-first inbox",
+            state: "OPEN",
+            branch: "dy/whole",
+            url: "https://github.com/barnolacesc/dockyard/pull/297",
+            checks: [
+                GitHubCheck(name: "build-and-test", state: .passed, link: ""),
+                GitHubCheck(name: "CodeQL", state: .passed, link: ""),
+            ],
+            isDraft: false,
+            reviewDecision: "REVIEW_REQUIRED",
+            mergeStateStatus: "CLEAN",
+            mergeable: "MERGEABLE",
+            fetchedAt: now.addingTimeInterval(-20)
+        )
+
+        let files = (1 ... 15).map { idx in
+            UncommittedFileChange(path: "Sources/File\(idx).swift", status: idx == 15 ? .untracked : .modified)
+        }
+        let snapshot = CompanionServer.WorkstreamOutcomeSnapshot(
+            branch: "dy/whole",
+            baseBranch: "main",
+            commitsAhead: 2,
+            uncommittedCount: files.count,
+            hasUnpushedCommits: true,
+            recentCommits: [
+                GitOperations.RecentCommit(shortHash: "4beea27", subject: "feat(companion): add task-first inbox", authoredAt: now),
+            ],
+            changedFiles: files,
+            githubBranchURL: "https://github.com/barnolacesc/dockyard/tree/dy/whole",
+            pr: pr,
+            requiredChecks: nil,
+            listeningPorts: [7890]
+        )
+
+        let dict = CompanionServer.buildOutcomeDict(from: snapshot, now: now)
+        XCTAssertEqual(dict["commitsAhead"] as? Int, 2)
+        XCTAssertEqual(dict["uncommittedCount"] as? Int, 15)
+        XCTAssertEqual(dict["changedFilesTruncated"] as? Bool, true)
+        XCTAssertEqual((dict["changedFiles"] as? [[String: Any]])?.count, 12)
+        XCTAssertEqual((dict["recentCommits"] as? [[String: Any]])?.count, 1)
+        XCTAssertEqual(dict["githubBranchUrl"] as? String, "https://github.com/barnolacesc/dockyard/tree/dy/whole")
+
+        let prDict = try XCTUnwrap(dict["pr"] as? [String: Any])
+        XCTAssertEqual(prDict["number"] as? Int, 297)
+        XCTAssertEqual(prDict["checksSummary"] as? String, "passed")
+        XCTAssertEqual(prDict["checksPassed"] as? Int, 2)
+        XCTAssertEqual(prDict["checksTotal"] as? Int, 2)
+        XCTAssertEqual(prDict["checksStale"] as? Bool, false)
+    }
+
+    func testRecentBranchCommitsReturnsCommitsAheadAndRejectsFlagInjection() throws {
+        let (repoDir, _) = try createTestRepo()
+        git(["checkout", "-b", "feat/outcome-test"], in: repoDir)
+        git(["-c", "user.email=test@dockyard.app", "-c", "user.name=DockyardTest",
+             "commit", "--allow-empty", "-m", "first feature commit"], in: repoDir)
+        git(["-c", "user.email=test@dockyard.app", "-c", "user.name=DockyardTest",
+             "commit", "--allow-empty", "-m", "second feature commit"], in: repoDir)
+
+        let commits = GitOperations.recentBranchCommits(at: repoDir.path, baseBranch: "main", limit: 5)
+        XCTAssertEqual(commits.count, 2)
+        XCTAssertEqual(commits[0].subject, "second feature commit")
+        XCTAssertEqual(commits[1].subject, "first feature commit")
+        XCTAssertFalse(commits[0].shortHash.isEmpty)
+
+        // Flag-like base branch rejected safely
+        XCTAssertTrue(GitOperations.recentBranchCommits(at: repoDir.path, baseBranch: "--all", limit: 5).isEmpty)
     }
 }

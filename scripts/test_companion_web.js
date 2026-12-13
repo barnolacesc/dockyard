@@ -198,3 +198,52 @@ test('index.html, app.js, and app.css honor accessibility and polish contracts',
   assert.doesNotMatch(cssSource, /transition\s*:\s*all\b/i);
   assert.match(cssSource, /prefers-reduced-motion:\s*reduce/);
 });
+
+test('P0.3 external URL validation rejects non-http(s) protocols', () => {
+  assert.equal(core.isSafeExternalUrl('https://github.com/barnolacesc/dockyard/pull/297'), true);
+  assert.equal(core.isSafeExternalUrl('http://localhost:3000'), true);
+  assert.equal(core.isSafeExternalUrl('javascript:alert(1)'), false);
+  assert.equal(core.isSafeExternalUrl('data:text/html,<script>alert(1)</script>'), false);
+  assert.equal(core.isSafeExternalUrl(''), false);
+});
+
+test('P0.3 PR checks badge and outcome evidence detection behave truthfully', () => {
+  assert.deepEqual(
+    core.formatChecksBadge({ checksSummary: 'passed', checksPassed: 4, checksTotal: 4 }),
+    { tone: 'passed', label: 'Checks 4/4' }
+  );
+  assert.deepEqual(
+    core.formatChecksBadge({ checksSummary: 'failed', checksFailed: 1, checksTotal: 4 }),
+    { tone: 'failed', label: '1 check failed' }
+  );
+  assert.deepEqual(
+    core.formatChecksBadge({ checksSummary: 'unknown', checksTotal: 0 }),
+    { tone: 'unknown', label: 'Checks unavailable' }
+  );
+
+  assert.equal(core.hasOutcomeEvidence({ commitsAhead: 0, uncommittedCount: 0, listeningPorts: [] }), false);
+  assert.equal(core.hasOutcomeEvidence({ commitsAhead: 2, uncommittedCount: 0 }), true);
+  assert.equal(core.hasOutcomeEvidence({ pr: { number: 297 } }), true);
+});
+
+test('P0.3 provider truth note flags unavailable hooks without fabricating helpers', () => {
+  assert.equal(
+    core.resolveProviderTruthNote(
+      { agentState: 'working', codingCLIName: 'Claude Code', capabilities: { reportsMainAgentState: true, reportsSubagentState: true } },
+      { codingCLIName: 'Claude Code', stateReporting: 'hooks', subagentReporting: 'verified' }
+    ),
+    null
+  );
+
+  const codexNote = core.resolveProviderTruthNote(
+    { agentState: 'working', codingCLIName: 'Codex' },
+    { codingCLIName: 'Codex', stateReporting: 'hooks', subagentReporting: 'unavailable' }
+  );
+  assert.match(codexNote, /Subagent breakdown is unavailable for Codex/i);
+
+  const opencodeNote = core.resolveProviderTruthNote(
+    { agentState: 'unknown', codingCLIName: 'OpenCode' },
+    { codingCLIName: 'OpenCode', stateReporting: 'unavailable', subagentReporting: 'unavailable' }
+  );
+  assert.match(opencodeNote, /does not report lifecycle or helper hooks/i);
+});
