@@ -12,6 +12,8 @@ struct SidebarStatusStrip: View {
     var projects: [Project] = []
     var onSelectWorkstream: (UUID) -> Void = { _ in }
     var onJumpToAttention: (() -> Void)? = nil
+    let isAttentionSelected: Bool
+    let onShowAttention: () -> Void
     var selectedUsageProvider: UsageMeterProvider = .claude
     var availableUsageProviders: [UsageMeterProvider] = [.claude]
     var onPreviousUsageProvider: () -> Void = {}
@@ -42,7 +44,7 @@ struct SidebarStatusStrip: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
             SidebarUsageMeter(
                 style: .expanded,
                 selectedProvider: selectedUsageProvider,
@@ -54,41 +56,56 @@ struct SidebarStatusStrip: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 8)
-        .padding(.vertical, 3)
         .tourAnchor(.sidebarStatusStrip)
     }
 
     // MARK: - Counts
 
     private var countsLine: some View {
-        HStack(spacing: 12) {
+        ViewThatFits(in: .horizontal) {
+            summary(compact: false)
+            summary(compact: true)
+            VStack(alignment: .leading, spacing: 2) {
+                totals
+                tools(compact: true)
+            }
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(.secondary)
+    }
+
+    private func summary(compact: Bool) -> some View {
+        HStack(spacing: 4) {
+            totals
+            tools(compact: compact)
+        }
+    }
+
+    private func tools(compact: Bool) -> some View {
+        HStack(spacing: 0) {
+            Spacer(minLength: 0)
+            SidebarAttentionButton(
+                attentionCount: totalActionableCount,
+                hasWaiting: waitingCount > 0,
+                isSelected: isAttentionSelected,
+                compact: compact,
+                onJump: onJumpToAttention,
+                action: onShowAttention
+            )
+            notificationsToggle
+            companionToggle
+            caffeinateToggle
+        }
+    }
+
+    private var totals: some View {
+        HStack(spacing: 5) {
             countItem(systemImage: "folder", count: projectCount)
             countItem(systemImage: "rectangle.stack", count: workstreamCount)
             if openPRCount > 0 {
                 countItem(systemImage: "arrow.triangle.pull", count: openPRCount)
             }
-            if totalActionableCount > 0 {
-                Button {
-                    onJumpToAttention?()
-                } label: {
-                    countItem(systemImage: waitingCount > 0 ? "bell.fill" : "checkmark.circle.fill", count: totalActionableCount)
-                        .foregroundStyle(waitingCount > 0 ? DesignColor.statusWarning : DesignColor.statusSuccess)
-                }
-                .buttonStyle(.plain)
-                .pressable()
-                .help(
-                    waitingCount > 0
-                        ? NSLocalizedString("Agents waiting on you (⌘⇧A to jump)", comment: "Status strip waiting count tooltip")
-                        : NSLocalizedString("Workstreams finished while you were away (⌘⇧A to jump)", comment: "Status strip finished count tooltip")
-                )
-            }
-            Spacer(minLength: 4)
-            notificationsToggle
-            companionToggle
-            caffeinateToggle
         }
-        .font(.system(size: 12))
-        .foregroundStyle(.tertiary)
     }
 
     private var notificationsToggle: some View {
@@ -96,7 +113,8 @@ struct SidebarStatusStrip: View {
             showingNotificationsPopover.toggle()
         } label: {
             Image(systemName: notificationIconName)
-                .font(.system(size: 12))
+                .font(.system(size: 13))
+                .frame(width: 26, height: 26)
         }
         .pressable()
         .foregroundStyle(notificationForeground)
@@ -174,7 +192,8 @@ struct SidebarStatusStrip: View {
             showingCompanionPairing.toggle()
         } label: {
             Image(systemName: "iphone.gen3")
-                .font(.system(size: 12))
+                .font(.system(size: 13))
+                .frame(width: 26, height: 26)
         }
         .pressable()
         .foregroundStyle(companionForeground)
@@ -211,7 +230,8 @@ struct SidebarStatusStrip: View {
     private var caffeinateToggle: some View {
         Button(action: cycleCaffeinate) {
             Image(systemName: currentCaffeinateMode == .off ? "cup.and.saucer" : "cup.and.saucer.fill")
-                .font(.system(size: 12))
+                .font(.system(size: 13))
+                .frame(width: 26, height: 26)
         }
         .pressable()
         .foregroundStyle(caffeinateForeground)

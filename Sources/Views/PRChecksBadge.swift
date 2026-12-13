@@ -16,6 +16,7 @@ extension GitHubCheckState {
 
 struct PRChecksBadge: View {
     @EnvironmentObject private var appEnv: AppEnvironment
+    @Environment(\.controlSize) private var controlSize
     let pr: GitHubPR
     let directory: String
     var compact = false
@@ -32,23 +33,33 @@ struct PRChecksBadge: View {
                 let stale = current.checksAreStale(at: context.date)
                 let state = stale ? GitHubCheckState.unknown : GitHubCheck.summary(current.checks)
                 let noChecks = current.checks?.isEmpty == true && !stale
+                let mini = compact && controlSize == .mini
+                let hitSize: CGFloat = mini ? 22 : 40
                 Button { showingDetails = true } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: mini ? 2 : 4) {
                         Image(systemName: noChecks ? "minus.circle" : state.symbol)
                         if !compact {
                             Text(LocalizedStringKey(current.checks?.isEmpty == true && !stale ? "No checks" : state.titleKey))
                         }
                         if let checks = current.checks, !checks.isEmpty, !stale {
-                            Text(verbatim: "\(checks.filter { $0.state == .passed || $0.state == .skipped }.count)/\(checks.count)")
+                            let tally = Text(verbatim: "\(checks.filter { $0.state == .passed || $0.state == .skipped }.count)/\(checks.count)")
                                 .tabularNumbers()
+                            if mini {
+                                ViewThatFits(in: .horizontal) {
+                                    tally
+                                    Color.clear.frame(width: 0, height: 0)
+                                }
+                            } else {
+                                tally
+                            }
                         }
                     }
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(state.color)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, mini ? 4 : 6)
+                    .padding(.vertical, mini ? 2 : 4)
                     .background(state.color.opacity(0.10), in: RoundedRectangle(cornerRadius: DesignRadius.sm))
-                    .frame(minWidth: 40, minHeight: 40)
+                    .frame(minWidth: hitSize, minHeight: hitSize)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -58,6 +69,7 @@ struct PRChecksBadge: View {
                 .popover(isPresented: $showingDetails) {
                     PRChecksPopover(pr: current, directory: directory)
                         .environmentObject(appEnv)
+                        .controlSize(.regular)
                 }
             }
         }
@@ -109,7 +121,7 @@ private struct PRChecksPopover: View {
             }
 
             switch current.codeRabbitStatus {
-            case .hasFindings(let count):
+            case let .hasFindings(count):
                 HStack(spacing: 6) {
                     Image(systemName: "sparkles")
                         .foregroundStyle(DesignColor.statusWarning)
