@@ -27,6 +27,7 @@ enum AgentStateReason {
 /// Bounded lifecycle metadata extracted from Coding Agent hook stdin payloads.
 struct AgentStateHookMetadata: Equatable {
     let reason: String?
+    let effectiveState: AgentState?
     let shouldRemoveSubagents: Bool
     let shouldSkipStateUpdate: Bool
 
@@ -39,6 +40,7 @@ struct AgentStateHookMetadata: Equatable {
         else {
             return AgentStateHookMetadata(
                 reason: nil,
+                effectiveState: requestedState,
                 shouldRemoveSubagents: defaultRemoveSubagents,
                 shouldSkipStateUpdate: false
             )
@@ -46,7 +48,7 @@ struct AgentStateHookMetadata: Equatable {
 
         switch requestedState {
         case .idle:
-            let shouldRemoveSubagents = (jsonObject["fullyIdle"] as? Bool) ?? true
+            let fullyIdle = (jsonObject["fullyIdle"] as? Bool) ?? true
             var reason: String?
             if let terminationReason = (jsonObject["terminationReason"] as? String)?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -68,9 +70,14 @@ struct AgentStateHookMetadata: Equatable {
             {
                 reason = AgentStateReason.error
             }
+            // When an agent pauses a turn while background tasks or subagents are still active
+            // (e.g., Antigravity CLI Stop hook with fullyIdle: false), keep the workstream in .working
+            // so it stays in "In progress" instead of dropping into "Ideas & ready".
+            let keepWorking = !fullyIdle && reason == nil
             return AgentStateHookMetadata(
                 reason: reason,
-                shouldRemoveSubagents: shouldRemoveSubagents,
+                effectiveState: keepWorking ? .working : .idle,
+                shouldRemoveSubagents: fullyIdle,
                 shouldSkipStateUpdate: false
             )
 
@@ -83,30 +90,35 @@ struct AgentStateHookMetadata: Equatable {
             case AgentStateReason.permissionPrompt:
                 return AgentStateHookMetadata(
                     reason: AgentStateReason.permissionPrompt,
+                    effectiveState: .waiting,
                     shouldRemoveSubagents: false,
                     shouldSkipStateUpdate: false
                 )
             case AgentStateReason.elicitationDialog:
                 return AgentStateHookMetadata(
                     reason: AgentStateReason.elicitationDialog,
+                    effectiveState: .waiting,
                     shouldRemoveSubagents: false,
                     shouldSkipStateUpdate: false
                 )
             case AgentStateReason.idlePrompt:
                 return AgentStateHookMetadata(
                     reason: AgentStateReason.idlePrompt,
+                    effectiveState: .waiting,
                     shouldRemoveSubagents: false,
                     shouldSkipStateUpdate: false
                 )
             case AgentStateReason.authSuccess:
                 return AgentStateHookMetadata(
                     reason: AgentStateReason.authSuccess,
+                    effectiveState: .waiting,
                     shouldRemoveSubagents: false,
                     shouldSkipStateUpdate: true
                 )
             default:
                 return AgentStateHookMetadata(
                     reason: nil,
+                    effectiveState: .waiting,
                     shouldRemoveSubagents: false,
                     shouldSkipStateUpdate: false
                 )
@@ -115,6 +127,7 @@ struct AgentStateHookMetadata: Equatable {
         case .working, nil:
             return AgentStateHookMetadata(
                 reason: nil,
+                effectiveState: requestedState,
                 shouldRemoveSubagents: false,
                 shouldSkipStateUpdate: false
             )
@@ -210,9 +223,16 @@ struct AgentSubagentHookInput: Codable, Equatable {
            let args = toolCall["args"] as? [String: Any]
         {
             if name == "invoke_subagent" {
-                let subagentsList = (args["Subagents"] as? [[String: Any]])
+                var subagentsList = (args["Subagents"] as? [[String: Any]])
                     ?? (args["subagents"] as? [[String: Any]])
                     ?? []
+                if subagentsList.isEmpty {
+                    let singleKeys = ["TypeName", "typeName", "type_name", "Role", "role", "Prompt", "prompt"]
+                    if singleKeys.contains(where: { args[$0] != nil }) {
+                        subagentsList = [args]
+                    }
+                }
+                let toolCallID = (toolCall["id"] as? String).flatMap { isValidField($0) ? $0 : nil }
                 let returnedIDs = extractConversationIDs(from: jsonObject)
                 var results: [AgentSubagentHookInput] = []
                 for (index, subagent) in subagentsList.enumerated() {
@@ -230,7 +250,10 @@ struct AgentSubagentHookInput: Codable, Equatable {
                         ?? (subagent["agent_id"] as? String)
                     let convID = (subagent["conversationId"] as? String)
                         ?? (subagent["conversation_id"] as? String)
-                    let fallbackID = "\(typeName ?? "subagent")-\(index + 1)"
+                    let callFallbackID = toolCallID
+                        .map { subagentsList.count == 1 ? $0 : "\($0)-\(index + 1)" }
+                        .flatMap { isValidField($0) ? $0 : nil }
+                    let fallbackID = callFallbackID ?? "\(typeName ?? "subagent")-\(index + 1)"
                     let idField = explicitID ?? convID ?? returnedID ?? fallbackID
                     guard isValidField(idField) else { continue }
 

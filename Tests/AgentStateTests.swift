@@ -87,7 +87,17 @@ final class AgentStateTests: XCTestCase {
             requestedState: .idle
         )
         XCTAssertNil(normalStop.reason)
+        XCTAssertEqual(normalStop.effectiveState, .idle)
         XCTAssertTrue(normalStop.shouldRemoveSubagents)
+
+        let backgroundTasksRunningStop = AgentStateHookMetadata.parse(
+            data: Data(#"{"terminationReason":"NO_TOOL_CALL","fullyIdle":false}"#.utf8),
+            requestedState: .idle
+        )
+        XCTAssertNil(backgroundTasksRunningStop.reason)
+        XCTAssertEqual(backgroundTasksRunningStop.effectiveState, .working)
+        XCTAssertFalse(backgroundTasksRunningStop.shouldRemoveSubagents)
+        XCTAssertFalse(backgroundTasksRunningStop.shouldSkipStateUpdate)
 
         let permission = AgentStateHookMetadata.parse(
             data: Data(#"{"notification_type":"permission_prompt"}"#.utf8),
@@ -202,6 +212,48 @@ final class AgentStateTests: XCTestCase {
         XCTAssertEqual(items[1].agentID, "tester-2")
 
         XCTAssertEqual(AgentSubagentHookInput.decodeValidated(from: payload), items[0])
+    }
+
+    func testSubagentHookInputDecodesSingleObjectAgyInvokeSubagentPayload() {
+        let payloadWithResult = Data("""
+        {
+          "toolCall": {
+            "id": "toolu_01",
+            "name": "invoke_subagent",
+            "args": {
+              "Role": "Database Debugger",
+              "TypeName": "research",
+              "Prompt": "Investigate query plan"
+            }
+          },
+          "result": {"conversationId": "12345678-1234-1234-1234-1234567890ab"}
+        }
+        """.utf8)
+
+        let itemsWithResult = AgentSubagentHookInput.decodeAllValidated(from: payloadWithResult)
+        XCTAssertEqual(itemsWithResult.count, 1)
+        XCTAssertEqual(itemsWithResult[0].agentType, "Database Debugger")
+        XCTAssertEqual(itemsWithResult[0].agentID, "12345678-1234-1234-1234-1234567890ab")
+
+        // Real agy PostToolUse omits `result`; distinct toolCall.id keeps parallel subagents distinct.
+        let payloadWithoutResult = Data("""
+        {
+          "toolCall": {
+            "id": "toolu_02",
+            "name": "invoke_subagent",
+            "args": {
+              "Role": "Codebase Researcher",
+              "TypeName": "research",
+              "Prompt": "Inspect hook lifecycle"
+            }
+          }
+        }
+        """.utf8)
+
+        let itemsWithoutResult = AgentSubagentHookInput.decodeAllValidated(from: payloadWithoutResult)
+        XCTAssertEqual(itemsWithoutResult.count, 1)
+        XCTAssertEqual(itemsWithoutResult[0].agentType, "Codebase Researcher")
+        XCTAssertEqual(itemsWithoutResult[0].agentID, "toolu_02")
     }
 
     func testSubagentHookInputDecodesReturnedConversationIDsFromResult() {

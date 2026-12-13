@@ -184,9 +184,10 @@ if hookMetadata.shouldSkipStateUpdate {
 }
 
 let existingSnapshot = AgentStateFiles.load(for: id)
-let resolvedReason: String? = requestedState != nil ? hookMetadata.reason : existingSnapshot?.reason
+let effectiveState = hookMetadata.effectiveState ?? requestedState
+let resolvedReason: String? = effectiveState != nil ? hookMetadata.reason : existingSnapshot?.reason
 let snapshot = AgentStateSnapshot(
-    state: requestedState ?? existingSnapshot?.state ?? .idle,
+    state: effectiveState ?? existingSnapshot?.state ?? .idle,
     updatedAt: Date(),
     pid: agentPID,
     chromeActive: requestedChromeActive ?? existingSnapshot?.chromeActive ?? false,
@@ -196,7 +197,7 @@ let snapshot = AgentStateSnapshot(
 do {
     try FileManager.default.createDirectory(at: AgentStateFiles.directoryURL, withIntermediateDirectories: true)
     try AgentStateFiles.write(snapshot, for: id)
-    if requestedState == .idle, hookMetadata.shouldRemoveSubagents {
+    if effectiveState == .idle, hookMetadata.shouldRemoveSubagents {
         AgentSubagentFiles.removeAll(for: id)
     }
     if requestedState == .waiting {
