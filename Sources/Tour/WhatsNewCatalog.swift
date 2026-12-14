@@ -9,11 +9,6 @@ enum WhatsNewCatalog {
     static let releases: [WhatsNewRelease] = [
         WhatsNewRelease(version: "0.3.0", entries: [
             WhatsNewEntry(
-                symbol: "sidebar.left",
-                titleKey: "More Room in the Sidebar",
-                bodyKey: "Projects start at the top of the sidebar. Hover over a project for actions or click a PR number to open it on GitHub. Attention and the sidebar width control are now at the bottom."
-            ),
-            WhatsNewEntry(
                 symbol: "iphone.radiowaves.left.and.right",
                 titleKey: "Mobile Push Notifications (iOS PWA)",
                 bodyKey: "Receive native lock-screen push notifications on iPhone or browsers directly from your Mac using self-hosted Web Push (VAPID) with zero cloud dependencies."
@@ -27,11 +22,6 @@ enum WhatsNewCatalog {
                 symbol: "bell.badge.fill",
                 titleKey: "Reliable Desktop Workstream Notifications",
                 bodyKey: "Get desktop alerts whenever a workstream needs input, finishes a turn, or hits an error — with automatic floating banner fallback, Dock badge and bounce, and a dedicated Notifications settings section with a Test button."
-            ),
-            WhatsNewEntry(
-                symbol: "chart.bar.fill",
-                titleKey: "Usage Meter Icons",
-                bodyKey: "The sidebar shows which provider’s usage you’re viewing, even when the sidebar is collapsed. Use the arrows in the expanded sidebar to switch providers."
             ),
             WhatsNewEntry(
                 symbol: "gauge.with.needle.fill",
@@ -92,6 +82,18 @@ enum WhatsNewCatalog {
                 symbol: "terminal.fill",
                 titleKey: "Pi Coding Agent Support",
                 bodyKey: "Run Pi (@earendil-works/pi-coding-agent) in the Agent tab as a first-class coding agent."
+            ),
+        ]),
+        WhatsNewRelease(version: "0.2.9", entries: [
+            WhatsNewEntry(
+                symbol: "sidebar.left",
+                titleKey: "More Room in the Sidebar",
+                bodyKey: "Projects start at the top of the sidebar. Hover over a project for actions or click a PR number to open it on GitHub. Attention and the sidebar width control are now at the bottom."
+            ),
+            WhatsNewEntry(
+                symbol: "chart.bar.fill",
+                titleKey: "Usage Meter Icons",
+                bodyKey: "The sidebar shows which provider’s usage you’re viewing, even when the sidebar is collapsed. Use the arrows in the expanded sidebar to switch providers."
             ),
         ]),
         WhatsNewRelease(version: "0.2.6", entries: [
