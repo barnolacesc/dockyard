@@ -272,10 +272,12 @@ enum TmuxSession {
     }
 
     /// Capture the visible lines and scrollback buffer of a tmux pane, preserving ANSI escapes.
-    static func capturePane(tmuxPath: String, sessionName: String, lines: Int = 120, socket: String = socketName) -> String? {
+    static func capturePane(tmuxPath: String, sessionName: String, lines: Int = 120, joinWrappedLines: Bool = false, socket: String = socketName) -> String? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: tmuxPath)
-        process.arguments = ["-L", socket, "capture-pane", "-e", "-p", "-t", sessionName, "-S", "-\(max(10, lines))"]
+        // Only tmux knows which line breaks came from the desktop pane's width.
+        let flags = joinWrappedLines ? ["-e", "-p", "-J"] : ["-e", "-p"]
+        process.arguments = ["-L", socket, "capture-pane"] + flags + ["-t", sessionName, "-S", "-\(max(10, lines))"]
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
@@ -296,7 +298,8 @@ enum TmuxSession {
         if !text.isEmpty {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: tmuxPath)
-            process.arguments = ["-L", socket, "send-keys", "-t", sessionName, "-l", text]
+            // A mobile reply can start with a dash, for example a Markdown list.
+            process.arguments = ["-L", socket, "send-keys", "-t", sessionName, "-l", "--", text]
             process.standardOutput = FileHandle.nullDevice
             process.standardError = FileHandle.nullDevice
             do {

@@ -59,6 +59,8 @@ def test_missing_locale_declarations_are_reported() -> None:
         "Localization/ca.lproj/InfoPlist.strings",
         "missing Dockyard resource declaration: "
         "Localization/ca.lproj/Localizable.strings",
+        "missing Dockyard resource declaration: "
+        "Localization/ca.lproj/MobileCompanion.strings",
     ]
 
 

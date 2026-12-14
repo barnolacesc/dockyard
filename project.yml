@@ -72,6 +72,10 @@ targets:
         buildPhase: resources
       - path: Localization/ca.lproj/Localizable.strings
         buildPhase: resources
+      - path: Localization/en.lproj/MobileCompanion.strings
+        buildPhase: resources
+      - path: Localization/ca.lproj/MobileCompanion.strings
+        buildPhase: resources
       - path: Localization/en.lproj/InfoPlist.strings
         buildPhase: resources
       - path: Localization/ca.lproj/InfoPlist.strings

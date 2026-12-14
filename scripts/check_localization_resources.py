@@ -11,7 +11,7 @@ from typing import Sequence
 
 
 SUPPORTED_LOCALES = ("en", "ca")
-LOCALIZATION_FILENAMES = ("InfoPlist.strings", "Localizable.strings")
+LOCALIZATION_FILENAMES = ("InfoPlist.strings", "Localizable.strings", "MobileCompanion.strings")
 REQUIRED_LOCALIZATION_RESOURCES = tuple(
     f"Localization/{locale}.lproj/{filename}"
     for locale in SUPPORTED_LOCALES

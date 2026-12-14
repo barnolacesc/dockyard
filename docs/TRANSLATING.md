@@ -2,7 +2,7 @@
 
 Dockyard maintains English (en) and Catalan (ca) for both the app and website. Contributions to improve these translations are welcome; new features only require these two languages.
 
-There are two independent translation surfaces: the **app** (native macOS UI) and the **website** (dockyard.barnola.net). You can contribute to either or both.
+The **app** bundles translations for macOS and Mobile Companion. The **website** (dockyard.barnola.net) has its own translations.
 
 ## Translation philosophy
 
@@ -17,10 +17,12 @@ The app uses Apple's standard `.strings` format. Each language has its own direc
 ```
 Localization/
 ├── en.lproj/
-│   ├── Localizable.strings    # All UI strings
+│   ├── Localizable.strings    # macOS interface
+│   ├── MobileCompanion.strings # Phone interface
 │   └── InfoPlist.strings      # System permission descriptions
 └── ca.lproj/
     ├── Localizable.strings
+    ├── MobileCompanion.strings
     └── InfoPlist.strings
 ```
 
@@ -37,7 +39,7 @@ The key (left side) is always the English string. The value (right side) is the 
 
 ### Improving existing translations
 
-1. Open `Localization/<lang>.lproj/Localizable.strings`
+1. Open the relevant table under `Localization/<lang>.lproj/`.
 2. Find the string you want to improve
 3. Change the value (right side) only. Never change the key (left side).
 4. Do the same in `InfoPlist.strings` if relevant
@@ -45,6 +47,12 @@ The key (left side) is always the English string. The value (right side) is the 
 ### Adding a string
 
 When adding a new user-facing string to the app, it **must** be added to both language files. If you don't speak one of the languages, add the English string as a placeholder and note it in your PR so someone else can translate it.
+
+### Mobile Companion
+
+The phone follows the language selected for Dockyard on the Mac. Add each label to both copies of `MobileCompanion.strings`. Use the English key in `Resources/Web/index.html` and call `localize()` for labels created in `Resources/Web/app.js`. Keep named placeholders such as `{count}` intact. Leave terminal output, project names and saved prompts in their original language.
+
+Run `node --test scripts/test_companion_web.js` to check the web labels and placeholders. The repository's localization checks also verify that both tables are bundled and share the same keys.
 
 ## Website translations
 

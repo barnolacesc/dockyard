@@ -26,6 +26,7 @@ def write_supported_locales(root: Path, contents: str) -> None:
     for locale in ("en", "ca"):
         write_locale(root, locale, contents)
         write_locale(root, locale, contents, "InfoPlist.strings")
+        write_locale(root, locale, contents, "MobileCompanion.strings")
 
 
 def test_parser_handles_comments_and_escaped_strings() -> None:

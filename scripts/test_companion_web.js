@@ -12,6 +12,38 @@ const htmlSource = fs.readFileSync(path.join(__dirname, '..', 'Resources', 'Web'
 const jsSource = fs.readFileSync(path.join(__dirname, '..', 'Resources', 'Web', 'app.js'), 'utf8');
 const cssSource = fs.readFileSync(path.join(__dirname, '..', 'Resources', 'Web', 'app.css'), 'utf8');
 
+test('English and Catalan Companion strings cover the UI and preserve substitutions', () => {
+  function table(language) {
+    const file = path.join(__dirname, '..', 'Localization', language + '.lproj', 'MobileCompanion.strings');
+    const result = new Map();
+    for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+      if (!line || line.startsWith('/*')) continue;
+      const [, key, value] = line.match(/^("(?:[^"\\]|\\.)*") = (".*");$/) || [];
+      assert.ok(key && value, line);
+      assert.ok(!result.has(JSON.parse(key)), 'Duplicate ' + key);
+      result.set(JSON.parse(key), JSON.parse(value));
+    }
+    return result;
+  }
+  const en = table('en'), ca = table('ca');
+  assert.deepEqual(new Set(en.keys()), new Set(ca.keys()));
+  const substitutions = value => (value.match(/\{\w+\}/g) || []).sort();
+  for (const [key, label] of en) {
+    assert.equal(label, key);
+    assert.ok(ca.get(key).trim(), key);
+    assert.deepEqual(substitutions(label), substitutions(ca.get(key)), key);
+  }
+  for (const [, key] of jsSource.matchAll(/\blocalize\('([^']+)'/g)) assert.ok(en.has(key), key);
+  for (const [, one, many] of jsSource.matchAll(/\bcountLabel\([^,]+, '([^']+)', '([^']+)'/g)) {
+    assert.ok(en.has(one) && en.has(many), one);
+  }
+  const fixed = new Set(['Dockyard', 'Aa', 'Ctrl+C', '^C', 'Esc', 'Tab', 'dy_…']);
+  for (const [, text] of htmlSource.matchAll(/(?:>|(?:aria-label|title|placeholder|alt)=")([^<>"]+)(?=<|")/g)) {
+    const key = text.trim().replaceAll('&amp;', '&');
+    if (/[A-Za-z]/.test(key) && !fixed.has(key)) assert.ok(en.has(key), key);
+  }
+});
+
 test('attention-ordered inbox groups place Needs You first and Offline last', () => {
   const projects = [
     {
@@ -121,6 +153,10 @@ test('approval controls are gated on waiting state, live tmux, and provider capa
   };
   assert.equal(core.canShowApprovalControls(opencodeNoPrompt, { hasApprovalPrompt: false }), false);
   assert.equal(core.canShowApprovalControls(opencodeNoPrompt, { hasApprovalPrompt: true }), true);
+  assert.equal(core.canShowApprovalControls(
+    {...opencodeNoPrompt, agentStateUpdatedAt: '2026-12-10T10:00:00Z'},
+    {hasApprovalPrompt: true, capturedAt: '2026-12-10T09:00:00Z'}
+  ), false);
 
   const working = {
     agentState: 'working',
@@ -180,6 +216,92 @@ test('ansiToHtml escapes HTML injection payloads cleanly', () => {
   const html = core.ansiToHtml('\x1b[31m<script>alert(1)</script>\x1b[0m');
   assert.ok(!html.includes('<script>'));
   assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+});
+
+test('wrapped terminal preserves words, prompts, diffs and OSC link labels without nested scrollers', () => {
+  const capture = [
+    '\x1b[36m╭' + '─'.repeat(90) + '╮\x1b[m',
+    '│  A question about deployment?                                  │',
+    '\x1b[48;2;17;45;33m   81 \x1b[32m+  Text(title).lineLimit(2)      \x1b[0m',
+    '\x1b]8;;https://example.com/\x1b\\docs <a>\x1b]8;;\x1b\\',
+    '✓ Canvis desats 🚀', '', '  '
+  ].join('\r\n');
+  const wrapped = core.ansiToHtml(capture);
+  assert.match(wrapped, /term-divider/);
+  assert.match(wrapped, /│  A question about deployment\? │/);
+  assert.match(wrapped, /term-change/);
+  assert.match(wrapped.replaceAll('<wbr>', ''), /Text\(title\)\.lineLimit\(2\)/);
+  assert.match(wrapped, /docs &lt;a&gt;/);
+  assert.match(wrapped, /✓ Canvis desats 🚀<\/div>$/);
+  assert.doesNotMatch(wrapped, /term-art|font-size|https:|<a>|\x1b/);
+  const raw = core.ansiToHtml(capture, false);
+  assert.match(raw, /╭─{90}╮/);
+  assert.match(raw, /deployment\? {34}│/);
+  assert.doesNotMatch(raw, /term-divider|term-change|<wbr>/);
+});
+
+test('SGR colors survive joined lines and individual resets without leaking between captures', () => {
+  const html = core.ansiToHtml('\x1b[1;31mone\ntwo\x1b[22mthree\x1b[39mfour\n\x1b[38;5;4mfive');
+  assert.match(html, /class="ansi-bold" style="color: rgb\(255,123,114\);">two/);
+  assert.match(html, /<span style="color: rgb\(255,123,114\);">three<\/span>four/);
+  assert.match(html, /rgb\(88,166,255\);">five/);
+  assert.match(core.ansiToHtml('\x1b[38;5;114msix'), /rgb\(135,215,135\)/);
+  assert.doesNotMatch(core.ansiToHtml('new pane'), /ansi-|style=/);
+  assert.doesNotMatch(core.ansiToHtml('\x1b[38;2;400;10;20mtext'), /rgb|undefined/);
+});
+
+test('tmux underline variants and colors never swallow text or turn RGB channels into attributes', () => {
+  const pane = '\x1b[4:3mChange\n\x1b[58;2;1;3;7mMore\x1b[4:0m done\n\x1b[38:2::240:42:44mRed';
+  for (const wrap of [true, false]) {
+    const html = core.ansiToHtml(pane, wrap);
+    assert.match(html, /class="ansi-underline">Change/);
+    assert.match(html, /class="ansi-underline">More<\/span> done/);
+    assert.match(html, /rgb\(240,42,44\);">Red/);
+    assert.doesNotMatch(html, /\x1b|ansi-italic|ansi-bold|undefined/);
+  }
+});
+
+test('terminal text keeps readable color pairs across light, dark, dim and reversed selections', () => {
+  const luma = rgb => rgb.split(',').reduce((total, channel, index) => {
+    const c = Number(channel) / 255;
+    const linear = c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    return total + linear * [0.2126, 0.7152, 0.0722][index];
+  }, 0.05);
+  const samples = ['7;37', '38;2;85;20;21;48;2;60;30;35', '48;2;248;248;250'];
+  for (let n = 0; n < 256; n++) {
+    samples.push('2;38;5;' + n, '48;5;' + n, '38;5;' + n + ';48;5;' + n);
+  }
+  for (const code of samples) {
+    const html = core.ansiToHtml('\x1b[' + code + 'mText');
+    const fg = luma(html.match(/"color: rgb\(([\d,]+)\)/)[1]);
+    const bg = luma(html.match(/background-color: rgb\(([\d,]+)\)/)?.[1] || '5,7,10');
+    assert.ok(Math.max(fg / bg, bg / fg) >= 4.5, 'Insufficient contrast for SGR ' + code);
+  }
+});
+
+test('old tiny font settings migrate to a readable default and terminal keys send only the intended bytes', () => {
+  for (const bad of [null, '', '10.5', '11.5', '100', '14px', Infinity]) {
+    assert.equal(core.terminalFontSize(bad), 14);
+  }
+  for (const n of [12, 16, 20]) assert.equal(core.terminalFontSize(String(n)), n);
+  for (const [key, text] of Object.entries({up: '\x1b[A', down: '\x1b[B', tab: '\t', esc: '\x1b'})) {
+    assert.deepEqual(core.terminalKeyInput(key), {text, pressEnter: false});
+  }
+  assert.deepEqual(core.terminalKeyInput('enter'), {text: '', pressEnter: true});
+  for (const unknown of ['ctrl-c', '__proto__', 'constructor']) assert.equal(core.terminalKeyInput(unknown), null);
+});
+
+test('attention previews show the current question, never a previous turn or a disconnected session', () => {
+  const ws = {agentState: 'waiting', tmuxActive: true, agentStateUpdatedAt: '2026-12-10T10:00:00Z'};
+  const activity = {
+    capturedAt: '2026-12-10T10:00:01Z',
+    summaryLine: 'Press Enter to confirm',
+    milestones: [{kind: 'prompt', title: 'Run tests?'}, {kind: 'progress', title: 'Press Enter to confirm'}]
+  };
+  assert.equal(core.waitingPreview(ws, activity), 'Run tests?');
+  assert.equal(core.waitingPreview({...ws, agentState: 'working'}, activity), '');
+  assert.equal(core.waitingPreview({...ws, tmuxActive: false}, activity), '');
+  assert.equal(core.waitingPreview(ws, {...activity, capturedAt: '2026-12-10T09:00:00Z'}), '');
 });
 
 test('index.html, app.js, and app.css honor accessibility and polish contracts', () => {

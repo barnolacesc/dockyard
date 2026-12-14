@@ -6,6 +6,33 @@ import FlyingFox
 import XCTest
 
 final class CompanionServerTests: XCTestCase {
+    func testUnavailableTerminalExplainsTheNextStepWithoutAFixedWidthBox() {
+        let missing = CompanionServer.terminalUnavailableMessage(tmuxInstalled: false, tmuxEnabled: false)
+        let disabled = CompanionServer.terminalUnavailableMessage(tmuxInstalled: true, tmuxEnabled: false)
+        let detached = CompanionServer.terminalUnavailableMessage(tmuxInstalled: true, tmuxEnabled: true)
+        XCTAssertTrue(missing.contains("brew install tmux"))
+        XCTAssertFalse(disabled.contains("brew install tmux"))
+        XCTAssertTrue(disabled.contains("tmux"))
+        XCTAssertFalse(detached.contains("─"))
+        XCTAssertTrue(detached.contains("Dockyard"))
+        XCTAssertNotEqual(disabled, detached)
+    }
+
+    func testCompanionIndexUsesBundledWebStringsWithoutChangingTheEnglishFallback() throws {
+        let page = #"<html lang="en"><head></head><body>Dockyard</body></html>"#
+        XCTAssertEqual(CompanionServer.localizedCompanionIndex(page, language: "en"), page)
+        let localized = CompanionServer.localizedCompanionIndex(page, language: "ca")
+        XCTAssertTrue(localized.contains(#"<html lang="ca">"#))
+        let start = try XCTUnwrap(localized.range(of: "window.DOCKYARD_STRINGS = ")?.upperBound)
+        let end = try XCTUnwrap(localized.range(of: ";</script>")?.lowerBound)
+        let json = String(localized[start ..< end])
+        XCTAssertFalse(json.contains("<"))
+        let labels = try JSONDecoder().decode([String: String].self, from: Data(json.utf8))
+        XCTAssertEqual(labels["Open terminal"], "Obre el terminal")
+        XCTAssertEqual(labels["Latest"], "Ves al final")
+        XCTAssertNil(labels["New Project"], "Keep desktop-only translations out of the web page")
+    }
+
     func testTokenGenerationAndRotation() {
         let server = CompanionServer.shared
         let initialToken = server.token

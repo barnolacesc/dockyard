@@ -1,0 +1,450 @@
+#!/usr/bin/env node
+// Optional browser regression tests. No running Mac agent or token required.
+// From the repository root, keep the test dependencies in the ignored build directory:
+//   npm install --prefix build/companion-tests --no-save --no-package-lock playwright
+//   export NODE_PATH="$PWD/build/companion-tests/node_modules"
+//   export PLAYWRIGHT_BROWSERS_PATH="$PWD/build/companion-tests/browsers"
+//   "$NODE_PATH/.bin/playwright" install webkit chromium
+//   node --test scripts/test_companion_mobile.js
+//   COMPANION_BROWSER=chromium node --test scripts/test_companion_mobile.js
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
+
+const web = path.resolve(__dirname, '../Resources/Web');
+const id = '11111111-2222-4333-a444-000000000001';
+const secondId = '11111111-2222-4333-a444-000000000002';
+const browserName = process.env.COMPANION_BROWSER || 'webkit';
+let playwright;
+try {
+  playwright = require('playwright');
+} catch (error) {
+  if (error.code !== 'MODULE_NOT_FOUND') throw error;
+}
+
+// Intercept all requests, including the socket. Inputs can only reach the
+// in-memory fixture, even if a real Dockyard server is running on this Mac.
+async function mobilePage(browser) {
+  const page = await browser.newPage({
+    ...playwright.devices['iPhone 15'],
+    viewport: { width: 393, height: 852 },
+    reducedMotion: 'reduce',
+    serviceWorkers: 'block'
+  });
+  page.setDefaultTimeout(10000);
+  const fixture = {
+    errors: [], inputs: [], interrupts: 0, joins: [], inFlight: 0, maxInFlight: 0,
+    output: Array.from({ length: 60 }, (_, n) => 'Line ' + n + ' · ' + 'x'.repeat(64)).join('\n'),
+    status: {
+      projects: [{
+        id: '11111111-2222-4333-a444-000000000010', name: 'Project',
+        workstreams: [id, secondId].map((key, index) => ({
+          id: key, name: index ? 'Another task' : 'A mobile task', codingCLI: 'codex',
+          agentState: 'working', agentStateUpdatedAt: new Date(Date.now() - index * 60000).toISOString(), tmuxActive: true
+        }))
+      }]
+    }
+  };
+  await page.addInitScript(() => {
+    // Never open a microphone or contact a speech recognition service.
+    window.SpeechRecognition = class {
+      start() { window.currentDictation = this; }
+      abort() { this.aborted = true; }
+      stop() { this.onend(); }
+      transcribe(transcript) {
+        this.onresult({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript } }] });
+      }
+    };
+  });
+  page.on('pageerror', err => fixture.errors.push(err.message));
+  await page.routeWebSocket('**/ws*', () => {});
+  await page.route('**/*', async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const resource = url.pathname;
+    if (['/', '/app.js', '/app.css'].includes(resource)) {
+      const file = resource === '/' ? 'index.html' : resource.slice(1);
+      return route.fulfill({ path: path.join(web, file) });
+    }
+    if (resource === '/api/status') return route.fulfill({ json: fixture.status });
+    if (resource.endsWith('/activity')) {
+      return route.fulfill({ json: { tmuxActive: true, lines: fixture.output.split('\n') } });
+    }
+    if (resource.endsWith('/terminal')) {
+      const joined = url.searchParams.get('join') === '1';
+      fixture.joins.push(joined);
+      const text = resource.includes(secondId) ? 'Other task' : fixture.output + (joined ? '\nJoined' : '\nRaw');
+      return route.fulfill({ body: text, contentType: 'text/plain; charset=utf-8' });
+    }
+    if (resource.endsWith('/input')) {
+      fixture.inputs.push(request.postDataJSON());
+      fixture.maxInFlight = Math.max(fixture.maxInFlight, ++fixture.inFlight);
+      await delay(fixture.inputDelay || 0);
+      --fixture.inFlight;
+      if (fixture.inputFailed) return route.fulfill({ status: 409, json: { delivered: false } });
+      return route.fulfill({ json: { delivered: true } });
+    }
+    if (resource.endsWith('/interrupt')) {
+      ++fixture.interrupts;
+      return route.fulfill({ json: { delivered: true } });
+    }
+    if (resource === '/api/quick-prompts') {
+      const result = request.postDataJSON();
+      fixture.status.quickPrompts = result.prompts;
+      return route.fulfill({ json: result });
+    }
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto('http://companion.test/');
+  await page.addStyleTag({ content: ':root { --safe-top: 59px; --safe-bottom: 34px; }' });
+  await page.waitForSelector('.inbox-card');
+  return { page, fixture };
+}
+
+const mobileTest = (title, run) => test(title, {
+  skip: playwright ? false : 'Optional Playwright installation required'
+}, async t => {
+  const browser = await playwright[browserName].launch();
+  t.after(() => browser.close());
+  const { page, fixture } = await mobilePage(browser);
+  await run(page, fixture);
+  assert.deepEqual(fixture.errors, []);
+});
+
+mobileTest('phone layout keeps the status area, clear type, and tap targets across display modes', async (page, fixture) => {
+  const card = page.locator('.inbox-card').first();
+  await card.focus();
+  await page.waitForResponse('**/api/status');
+  assert.ok(await card.evaluate(node => node === document.activeElement));
+  await page.locator('.inbox-terminal').first().tap();
+  await page.waitForSelector('.term-line');
+  assert.equal(fixture.joins[0], true);
+  assert.ok(await page.locator('#current-ws-name').evaluate(el => el.getBoundingClientRect().top >= 59));
+  for (const width of [393, 320, 375, 430]) {
+    await page.setViewportSize({ width, height: 852 });
+    const sizes = await page.locator('.quick-keys-row button').evaluateAll(nodes =>
+      nodes.map(el => Math.min(el.offsetWidth, el.offsetHeight)));
+    assert.equal(sizes.length, 6);
+    assert.ok(sizes.every(n => n >= (width >= 393 ? 44 : 40)), JSON.stringify(sizes));
+    const mirror = await page.locator('#terminal-mirror').evaluate(el => ({
+      fits: el.scrollWidth <= el.clientWidth,
+      fonts: [...new Set([...el.children].map(node => getComputedStyle(node).fontSize))]
+    }));
+    assert.deepEqual(mirror, { fits: true, fonts: ['14px'] });
+  }
+  await page.tap('#terminal-settings-btn');
+  await page.tap('#btn-font-larger');
+  assert.equal(await page.locator('.term-line').first().evaluate(el => getComputedStyle(el).fontSize), '15px');
+  await page.tap('#btn-toggle-wrap');
+  await page.waitForFunction(() => document.querySelector('#terminal-mirror').textContent.endsWith('Raw'));
+  assert.equal(fixture.joins.at(-1), false);
+  assert.ok(await page.locator('#terminal-mirror').evaluate(el => el.scrollWidth > el.clientWidth));
+  await page.tap('#btn-toggle-wrap');
+  await page.waitForFunction(() => document.querySelector('#terminal-mirror').textContent.endsWith('Joined'));
+  await page.reload();
+  await page.tap('#tab-terminal');
+  await page.waitForSelector('#terminal-mirror .term-line');
+  assert.equal(await page.locator('#terminal-mirror').evaluate(el => getComputedStyle(el).fontSize), '15px');
+  assert.equal(fixture.joins.at(-1), true);
+});
+
+mobileTest('reading and copying history pauses live updates until the reader returns', async (page, fixture) => {
+  await page.locator('.inbox-terminal').first().tap();
+  await page.waitForSelector('.term-line');
+  const mirror = page.locator('#terminal-mirror');
+  await mirror.evaluate(el => { el.scrollTop = 0; });
+  await page.waitForSelector('#scroll-bottom-btn');
+  fixture.output += '\nMore activity';
+  await page.waitForResponse('**/terminal?*');
+  assert.doesNotMatch(await mirror.innerText(), /More activity/);
+  assert.equal(await mirror.evaluate(el => el.scrollTop), 0);
+  await page.tap('#scroll-bottom-btn');
+  await page.waitForFunction(() => document.querySelector('#terminal-mirror').textContent.includes('More activity'));
+  await mirror.evaluate(el => getSelection().selectAllChildren(el.lastElementChild));
+  fixture.output += '\nNext update';
+  await page.waitForResponse('**/terminal?*');
+  assert.equal(await page.evaluate(() => getSelection().toString()), 'Joined');
+  assert.doesNotMatch(await mirror.innerText(), /Next update/);
+  await page.evaluate(() => getSelection().removeAllRanges());
+  await page.waitForFunction(() => document.querySelector('#terminal-mirror').textContent.includes('Next update'));
+  await page.tap('#terminal-settings-btn');
+  await page.tap('#btn-clear-terminal');
+  assert.equal(await mirror.innerText(), '');
+  fixture.output += '\nAfter clearing';
+  await page.waitForFunction(() => document.querySelector('#terminal-mirror').textContent.includes('After clearing'));
+  await page.tap('#back-inbox-btn');
+  await page.locator('.inbox-terminal').last().tap();
+  await page.waitForSelector('.term-line');
+  assert.equal(await mirror.innerText(), 'Other task');
+});
+
+mobileTest('following output keeps whole rows visible as the usable height changes', async page => {
+  await page.locator('.inbox-terminal').first().tap();
+  await page.waitForSelector('#terminal-mirror .term-line');
+  for (const height of [852, 839, 689, 551, 399]) {
+    await page.setViewportSize({ width: 393, height });
+    const clipped = await page.locator('#terminal-mirror').evaluate(async el => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const {top, bottom} = el.getBoundingClientRect();
+      const range = document.createRange();
+      for (const line of el.children) {
+        range.selectNodeContents(line);
+        for (const rect of range.getClientRects()) {
+          if (rect.bottom > top && (rect.top < top || rect.bottom > bottom)) return line.textContent;
+        }
+      }
+      return null;
+    });
+    assert.equal(clipped, null, 'Partial row at height ' + height + ': ' + clipped);
+  }
+});
+
+mobileTest('the composer stays inside the panned iOS viewport and follows rotation without losing the draft', async page => {
+  await page.locator('.inbox-terminal').first().tap();
+  await page.waitForSelector('.term-line');
+  await page.fill('#prompt-input', 'Could you check this on the narrowest screens?');
+  // Headless WebKit has no software keyboard. Replay Safari geometry from
+  // iPhone 15, with the address bar, tab bar and keyboard accessory visible.
+  for (const [width, height, visible, top] of [[393, 695, 385, 310], [852, 287, 54, 183], [393, 695, 695, 0]]) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate(([visible, top]) => {
+      document.documentElement.style.cssText = '--safe-top: 0px; --safe-bottom: 0px';
+      Object.defineProperties(visualViewport, {
+        height: { configurable: true, value: visible },
+        offsetTop: { configurable: true, value: top }
+      });
+      visualViewport.dispatchEvent(new Event('resize'));
+    }, [visible, top]);
+    await page.waitForFunction(([h, y]) => {
+      const {height, top} = document.getElementById('app').getBoundingClientRect();
+      return height === h && top === y;
+    }, [visible, top]);
+    const controls = await page.locator('#prompt-input, #send-btn, .key-btn').evaluateAll(nodes =>
+      nodes.map(el => {
+        const {top, left, bottom, right} = el.getBoundingClientRect();
+        return top >= visualViewport.offsetTop && bottom <= visualViewport.offsetTop + visualViewport.height &&
+          left >= 0 && right <= innerWidth && el.offsetHeight >= 44;
+      }));
+    assert.ok(controls.every(Boolean), 'Keep every action in view at ' + width + '×' + visible);
+  }
+  assert.equal(await page.inputValue('#prompt-input'), 'Could you check this on the narrowest screens?');
+  assert.ok(await page.isVisible('#tab-terminal'));
+  await page.waitForFunction(() => {
+    const el = document.getElementById('terminal-mirror');
+    return el.scrollHeight - el.scrollTop - el.clientHeight <= 1;
+  });
+});
+
+mobileTest('failed navigation never submits a queued Enter or a key for another task', async (page, fixture) => {
+  await page.locator('.inbox-terminal').first().tap();
+  await page.waitForSelector('.term-line');
+  fixture.inputFailed = true;
+  fixture.inputDelay = 200;
+  const sequence = () => page.evaluate(() => {
+    for (const key of ['down', 'enter']) document.querySelector('[data-key="' + key + '"]').click();
+  });
+  await Promise.all([page.waitForResponse('**/input'), sequence()]);
+  await page.waitForSelector('#usage-toast.visible');
+  fixture.inputFailed = false;
+  await Promise.all([page.waitForRequest('**/input'), sequence()]);
+  await page.tap('#back-inbox-btn');
+  await page.locator('.inbox-terminal').last().tap();
+  await page.waitForFunction(() => document.getElementById('terminal-mirror').textContent === 'Other task');
+  await delay(250);
+  assert.deepEqual(fixture.inputs.map(input => input.text), ['\x1b[B', '\x1b[B']);
+});
+
+mobileTest('terminal gestures preserve the draft, serialize keys and require a second tap to interrupt', async (page, fixture) => {
+  await page.locator('.inbox-terminal').first().tap();
+  await page.waitForSelector('.term-line');
+  const draft = page.locator('#prompt-input');
+  await draft.fill('A reply\nwith two lines');
+  fixture.inputDelay = 220;
+  const submitted = page.waitForResponse(r => r.url().endsWith('/input') && r.request().postDataJSON().pressEnter);
+  for (const key of ['down', 'down', 'enter']) await page.tap('[data-key="' + key + '"]');
+  await submitted;
+  assert.equal(fixture.maxInFlight, 1);
+  assert.deepEqual(fixture.inputs, [
+    {text: '\x1b[B', pressEnter: false}, {text: '\x1b[B', pressEnter: false}, {text: '', pressEnter: true}
+  ]);
+  assert.equal(await draft.inputValue(), 'A reply\nwith two lines');
+  assert.ok(await draft.evaluate(el => document.activeElement === el));
+  assert.ok(await page.locator('#terminal-mirror').evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight <= 1));
+  await page.tap('[data-key="ctrl-c"]');
+  assert.equal(fixture.interrupts, 0);
+  await Promise.all([page.waitForResponse('**/interrupt'), page.tap('[data-key="ctrl-c"]')]);
+  assert.equal(fixture.interrupts, 1);
+  fixture.inputDelay = 450;
+  const sent = page.waitForResponse('**/input');
+  await page.tap('#send-btn');
+  await draft.fill('The next reply');
+  await sent;
+  await page.waitForSelector('#send-btn[aria-busy="false"]');
+  assert.equal(await draft.inputValue(), 'The next reply');
+  assert.equal(await page.evaluate(key => localStorage.getItem('dockyard_draft_v1_' + key), id), 'The next reply');
+});
+
+mobileTest('notifications open and quick prompt edits persist without invoking a real agent', async (page, fixture) => {
+  await page.tap('#push-btn');
+  await page.waitForSelector('#push-modal');
+  await page.tap('#push-close-btn');
+  await page.locator('.inbox-card').first().tap();
+  await page.tap('#prompts-sheet-btn');
+  await page.tap('#prompts-add-btn');
+  await page.fill('#prompt-edit-title', 'Review');
+  await page.fill('#prompt-edit-text', 'Please review this.');
+  await page.tap('#prompt-save-btn');
+  await page.waitForFunction(() => document.querySelector('#prompts-list').textContent.includes('Please review this.'));
+  assert.equal(fixture.inputs.length, 0);
+  assert.ok(await page.evaluate(() => localStorage.getItem('dockyard_quick_prompts').includes('Please review this.')));
+});
+
+mobileTest('a suggested workstream name can be accepted or replaced on the first keystroke', async page => {
+  const submissions = [];
+  await page.route('**/projects/*/workstreams', route => {
+    submissions.push(route.request().postDataJSON().name);
+    // Keep the form open so the name can be edited in place.
+    return route.fulfill({ status: 409, json: { error: 'Already exists' } });
+  });
+  await page.tap('#home-new-ws-btn');
+  const field = page.locator('#ws-name-input');
+  const suggestion = await field.getAttribute('placeholder');
+  assert.ok(suggestion.length > 0);
+  assert.equal(await field.inputValue(), '');
+  await page.tap('#modal-submit-btn');
+  await page.waitForSelector('#new-ws-error');
+  await field.pressSequentially('reader');
+  await Promise.all([page.waitForResponse('**/projects/*/workstreams'), page.tap('#modal-submit-btn')]);
+  assert.deepEqual(submissions, [suggestion, 'reader']);
+  await page.tap('#modal-close-btn');
+  assert.equal(await page.isVisible('#new-ws-modal'), false);
+});
+
+mobileTest('drafting adds to existing text and retrying an instant prompt sends only that prompt', async (page, fixture) => {
+  await page.locator('.inbox-terminal').first().tap();
+  await page.waitForSelector('.term-line');
+  const draft = page.locator('#prompt-input');
+  await draft.fill('Existing draft');
+  await page.tap('#prompts-sheet-btn');
+  await page.locator('.prompt-card-action').first().tap();
+  const merged = 'Existing draft\nContinue.';
+  assert.equal(await draft.inputValue(), merged);
+  assert.equal(fixture.inputs.length, 0);
+
+  await page.tap('#prompts-sheet-btn');
+  fixture.inputFailed = true;
+  await page.locator('.prompt-card-main').first().tap();
+  await page.waitForSelector('#composer-retry-btn');
+  assert.equal(await draft.inputValue(), merged);
+  fixture.inputFailed = false;
+  await page.tap('#composer-retry-btn');
+  await page.waitForFunction(() => document.getElementById('usage-toast')?.textContent.includes('Sent "Continue"'));
+  assert.equal(fixture.inputs.length, 2);
+  assert.equal(fixture.inputs[0].text, 'Continue.');
+  assert.deepEqual(fixture.inputs[1], fixture.inputs[0]);
+  assert.equal(await draft.inputValue(), merged);
+  assert.equal(await page.evaluate(key => localStorage.getItem('dockyard_draft_v1_' + key), id), merged);
+});
+
+mobileTest('a late photo upload cannot unlock or replace a new attachment', async (page, fixture) => {
+  await page.locator('.inbox-terminal').first().tap();
+  await page.waitForSelector('.term-line');
+  await page.fill('#prompt-input', 'See');
+  const pending = [];
+  await page.route('**/image', route => { pending.push(route); });
+  const attach = () => Promise.all([
+    page.waitForRequest('**/image'),
+    page.setInputFiles('#image-input', path.join(web, 'icon-192.png'))
+  ]);
+  await attach();
+  await page.tap('#attachment-remove-btn');
+  await attach();
+  const finish = async name => {
+    const sent = page.waitForResponse('**/image');
+    await pending.shift().fulfill({ json: { ok: true, path: name } });
+    await sent;
+  };
+  await finish('old.png');
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
+  assert.ok(await page.isDisabled('#image-btn'));
+  assert.ok(await page.isDisabled('#send-btn'));
+  await finish('new.png');
+  await page.waitForSelector('#attachment-strip.ready');
+  await Promise.all([page.waitForResponse('**/input'), page.tap('#send-btn')]);
+  assert.equal(fixture.inputs[0].text, 'See new.png');
+});
+
+mobileTest('dictation belongs to one draft, even if Safari returns a late result after navigation', async (page, fixture) => {
+  await page.locator('.inbox-terminal').first().tap();
+  await page.waitForSelector('.term-line');
+  const draft = page.locator('#prompt-input');
+  await draft.fill('Another');
+  await page.tap('#mic-btn');
+  assert.ok(await page.isDisabled('#send-btn'));
+  await page.evaluate(() => currentDictation.transcribe('line'));
+  assert.equal(await draft.inputValue(), 'Another line');
+  await page.tap('#mic-btn');
+  assert.ok(await page.isEnabled('#send-btn'));
+  await page.tap('#mic-btn');
+  await page.tap('#back-inbox-btn');
+  assert.ok(await page.evaluate(() => currentDictation.aborted));
+  await page.locator('.inbox-terminal').last().tap();
+  await page.evaluate(() => currentDictation.transcribe('This belongs to a different workstream'));
+  assert.equal(await draft.inputValue(), '');
+  await page.tap('#mic-btn');
+  await page.evaluate(() => currentDictation.onerror({ error: 'not-allowed' }));
+  await page.waitForSelector('#usage-toast.visible');
+  assert.match(await page.textContent('#usage-toast'), /microphone access/);
+  assert.equal(await page.getAttribute('#mic-btn', 'aria-pressed'), 'false');
+  assert.equal(await page.evaluate(key => localStorage.getItem('dockyard_draft_v1_' + key), id), 'Another line');
+  assert.deepEqual(fixture.inputs, []);
+});
+
+mobileTest('browser navigation dismisses task controls and avoids stacking duplicate inbox entries', async (page, fixture) => {
+  const initialHistory = await page.evaluate(() => history.length);
+  await page.locator('.inbox-terminal').first().tap();
+  await page.waitForSelector('.term-line');
+  await page.fill('#prompt-input', 'Still drafting');
+  await page.tap('#prompts-sheet-btn');
+  await page.goBack();
+  await page.waitForSelector('#view-home');
+  assert.equal(await page.getAttribute('#prompts-sheet', 'aria-hidden'), 'true');
+  await page.goForward();
+  await page.waitForSelector('#panel-terminal');
+  assert.equal(await page.inputValue('#prompt-input'), 'Still drafting');
+  await page.tap('#tab-overview');
+  await page.tap('#task-archive-btn');
+  await page.goBack();
+  await page.waitForSelector('#view-home');
+  assert.ok(await page.isHidden('#confirm-modal'));
+  for (let i = 0; i < 3; i++) {
+    await page.locator('.inbox-card').last().tap();
+    await page.tap('#back-inbox-btn');
+    await page.waitForSelector('#view-home');
+  }
+  assert.ok(await page.evaluate(() => history.length) <= initialHistory + 1);
+  assert.deepEqual(fixture.inputs, []);
+});
+
+mobileTest('keyboard focus stays in the active sheet or modal and returns to the opener', async page => {
+  const active = () => page.evaluate(() => document.activeElement?.id);
+  await page.tap('#menu-btn');
+  await page.focus('#home-new-ws-btn');
+  assert.equal(await active(), 'drawer-close-btn');
+  await page.keyboard.press('Escape');
+  assert.equal(await active(), 'menu-btn');
+  await page.tap('#home-new-ws-btn');
+  await page.focus('#menu-btn');
+  assert.equal(await active(), 'ws-name-input');
+  await page.keyboard.press('Escape');
+  assert.equal(await active(), 'home-new-ws-btn');
+  await page.locator('.inbox-card').first().tap();
+  await page.tap('#prompts-sheet-btn');
+  await page.focus('#prompt-input');
+  assert.equal(await active(), 'prompts-close-btn');
+  await page.keyboard.press('Escape');
+  assert.equal(await active(), 'prompts-sheet-btn');
+});

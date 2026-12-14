@@ -13,6 +13,17 @@
   const ALLOWED_ACTIONS = ['approve', 'deny', 'interrupt'];
   const BUCKET_ORDER = ['needs_you', 'working', 'ready', 'offline'];
 
+  const strings = globalScope?.DOCKYARD_STRINGS || {};
+  function localize(key, values) {
+    const text = Object.hasOwn(strings, key) ? strings[key] : key;
+    if (!values) return text;
+    return text.replace(/\{(\w+)\}/g, (match, name) => Object.hasOwn(values, name) ? values[name] : match);
+  }
+
+  function countLabel(count, singular, plural) {
+    return localize(count === 1 ? singular : plural, { count });
+  }
+
   function validateWorkstreamId(id) {
     if (typeof id !== 'string' || !UUID_REGEX.test(id)) {
       throw new Error('Invalid workstream ID');
@@ -68,7 +79,7 @@
   }
 
   function workstreamDisplayTitle(ws) {
-    if (!ws) return 'Unnamed task';
+    if (!ws) return localize('Unnamed task');
     const desc = typeof ws.taskDescription === 'string' ? ws.taskDescription.trim() : '';
     if (desc) {
       const firstLine = desc.split(/\r?\n/).map(l => l.trim()).find(Boolean) || '';
@@ -76,7 +87,7 @@
         return firstLine.length > 92 ? firstLine.slice(0, 91).trimEnd() + '…' : firstLine;
       }
     }
-    return ws.name || 'Unnamed task';
+    return ws.name || localize('Unnamed task');
   }
 
   function attentionSignature(ws) {
@@ -194,17 +205,25 @@
     if (!ws || ws.agentState !== 'waiting') return false;
     if (ws.tmuxActive === false) return false;
     const supportsLivePerm = Boolean(ws.capabilities && ws.capabilities.supportsLivePermissionControl);
-    const detectedPrompt = Boolean(activity && activity.hasApprovalPrompt);
+    const detectedPrompt = Boolean(activity?.hasApprovalPrompt &&
+      parseTimestampMs(activity.capturedAt) >= parseTimestampMs(ws.agentStateUpdatedAt));
     return supportsLivePerm || detectedPrompt;
+  }
+
+  function waitingPreview(ws, activity) {
+    if (ws.agentState !== 'waiting' || ws.tmuxActive === false || !activity) return '';
+    if (parseTimestampMs(activity.capturedAt) < parseTimestampMs(ws.agentStateUpdatedAt)) return '';
+    // The last line can be a shortcut hint rather than the question above it.
+    const tail = Array.isArray(activity.milestones) ? activity.milestones.slice(-3) : [];
+    return tail.reverse().find(item => item.kind === 'prompt')?.title || activity.summaryLine || '';
   }
 
   function resolveStatusCopy(ws) {
     if (!ws) {
       return {
         pillClass: 'offline',
-        pillLabel: 'Offline',
-        explanation: 'Workstream is unavailable.',
-        nextActionCue: 'View'
+        pillLabel: localize('Offline'),
+        explanation: localize('Workstream is unavailable.')
       };
     }
 
@@ -216,58 +235,53 @@
     if (state === 'waiting') {
       return {
         pillClass: 'waiting',
-        pillLabel: 'Needs you',
+        pillLabel: localize('Needs you'),
         explanation: ws.tmuxActive === false
-          ? 'The agent reported it needs input, but its tmux session is not attached for remote replies.'
-          : 'The agent paused and is waiting for your reply or approval to continue.',
-        nextActionCue: 'Respond'
+          ? localize('The agent reported it needs input, but its tmux session is not attached for remote replies.')
+          : localize('The agent paused and is waiting for your reply or approval to continue.')
       };
     }
 
     if (state === 'working') {
       const helperNote = subCount > 0
-        ? ` Actively running with ${subCount} verified helper${subCount === 1 ? '' : 's'}.`
+        ? ' ' + countLabel(subCount, '{count} verified helper active.', '{count} verified helpers active.')
         : '';
       return {
         pillClass: 'working',
-        pillLabel: 'Working',
-        explanation: `The agent is actively working on this task.${helperNote}`,
-        nextActionCue: 'Inspect'
+        pillLabel: localize('Working'),
+        explanation: localize('The agent is actively working on this task.') + helperNote
       };
     }
 
     if (state === 'unknown') {
       return {
         pillClass: 'unknown',
-        pillLabel: 'Running',
-        explanation: `${ws.codingCLIName || 'This agent'} session is attached, but detailed waiting/working status hooks are not available for this CLI.`,
-        nextActionCue: 'Check output'
+        pillLabel: localize('Running'),
+        explanation: localize('{name} session is attached, but detailed waiting/working status hooks are not available for this CLI.',
+          { name: ws.codingCLIName || localize('This agent') })
       };
     }
 
     if (state === 'offline' || (ws.tmuxActive === false && ws.hasLiveAgent === false)) {
       return {
         pillClass: 'offline',
-        pillLabel: 'Offline',
-        explanation: 'No live agent session is attached on your Mac.',
-        nextActionCue: 'Details'
+        pillLabel: localize('Offline'),
+        explanation: localize('No live agent session is attached on your Mac.')
       };
     }
 
     if (ws.stage === 'review') {
       return {
         pillClass: 'review',
-        pillLabel: 'In review',
-        explanation: 'Ready for your review or follow-up.',
-        nextActionCue: 'Review'
+        pillLabel: localize('In review'),
+        explanation: localize('Ready for your review or follow-up.')
       };
     }
 
     return {
       pillClass: 'idle',
-      pillLabel: 'Ready',
-      explanation: 'Finished its last turn and is ready for your next instruction.',
-      nextActionCue: 'Continue'
+      pillLabel: localize('Ready'),
+      explanation: localize('Finished its last turn and is ready for your next instruction.')
     };
   }
 
@@ -300,14 +314,14 @@
     const ts = typeof isoOrMs === 'number' ? isoOrMs : parseTimestampMs(isoOrMs);
     if (!ts) return '';
     const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
-    if (diffSec < 5) return 'Just now';
-    if (diffSec < 60) return `${diffSec}s ago`;
+    if (diffSec < 5) return localize('Just now');
+    if (diffSec < 60) return localize('{count}s ago', { count: diffSec });
     const diffMin = Math.floor(diffSec / 60);
-    if (diffMin < 60) return `${diffMin}m ago`;
+    if (diffMin < 60) return localize('{count}m ago', { count: diffMin });
     const diffHr = Math.floor(diffMin / 60);
-    if (diffHr < 24) return `${diffHr}h ago`;
+    if (diffHr < 24) return localize('{count}h ago', { count: diffHr });
     const diffDays = Math.floor(diffHr / 24);
-    return `${diffDays}d ago`;
+    return localize('{count}d ago', { count: diffDays });
   }
 
   function isSnapshotStale(lastConfirmedAtMs, nowMs = Date.now(), thresholdMs = 15000) {
@@ -324,143 +338,181 @@
       .replace(/'/g, '&#039;');
   }
 
-  function xterm256Color(n) {
-    if (n < 16) {
-      const std = ['#000', '#c00', '#0c0', '#c60', '#00c', '#c0c', '#0cc', '#ccc', '#666', '#f33', '#3f3', '#ff3', '#33f', '#f3f', '#3ff', '#fff'];
-      return std[n] || '#fff';
-    }
-    if (n >= 232) {
-      const g = 8 + (n - 232) * 10;
-      return `rgb(${g},${g},${g})`;
-    }
-    const idx = n - 16;
-    const r = Math.floor(idx / 36) * 51;
-    const g = Math.floor((idx % 36) / 6) * 51;
-    const b = (idx % 6) * 51;
-    return `rgb(${r},${g},${b})`;
+  // Match the terminal surface. Resolve both sides of a colored span together:
+  // a desktop CLI can use a light theme or invert its currently selected row.
+  const TERMINAL_INK = [226, 232, 240];
+  const TERMINAL_PAPER = [5, 7, 10];
+  const channels = hex => [hex >> 16, (hex >> 8) & 255, hex & 255];
+  const ANSI_FG = [
+    0x919aa6, 0xff7b72, 0x54cf78, 0xd29922, 0x58a6ff, 0xbc8cff, 0x39c5cf, 0xf0f6fc,
+    0xa0abba, 0xffa198, 0x56d364, 0xe3b341, 0x79c0ff, 0xd2a8ff, 0x56d4dd, 0xffffff
+  ].map(channels);
+  const ANSI_BG = [
+    0x21262d, 0xda3633, 0x238636, 0x9e6a03, 0x1768dc, 0x8957e5, 0x1b7c83, 0xf0f6fc,
+    0x30363d, 0xb62324, 0x1a7f37, 0x845306, 0x0969da, 0x8250df, 0x1b7c83, 0xffffff
+  ].map(channels);
+
+  function xterm256Color(n, palette) {
+    if (n < 16) return palette[n];
+    if (n >= 232) return Array(3).fill(8 + (n - 232) * 10);
+    const i = n - 16;
+    const levels = [0, 95, 135, 175, 215, 255];
+    return [levels[Math.floor(i / 36)], levels[Math.floor(i / 6) % 6], levels[i % 6]];
   }
 
-  const ANSI_CODE_TO_CLASS = {
-    1: 'ansi-bold', 2: 'ansi-dim', 3: 'ansi-italic', 4: 'ansi-underline',
-    30: 'ansi-black', 31: 'ansi-red', 32: 'ansi-green', 33: 'ansi-yellow',
-    34: 'ansi-blue', 35: 'ansi-magenta', 36: 'ansi-cyan', 37: 'ansi-white',
-    40: 'ansi-bg-black', 41: 'ansi-bg-red', 42: 'ansi-bg-green', 43: 'ansi-bg-yellow',
-    44: 'ansi-bg-blue', 45: 'ansi-bg-magenta', 46: 'ansi-bg-cyan', 47: 'ansi-bg-white',
-    90: 'ansi-bright-black', 91: 'ansi-bright-red', 92: 'ansi-bright-green', 93: 'ansi-bright-yellow',
-    94: 'ansi-bright-blue', 95: 'ansi-bright-magenta', 96: 'ansi-bright-cyan', 97: 'ansi-bright-white',
-    100: 'ansi-bg-bright-black', 101: 'ansi-bg-bright-red', 102: 'ansi-bg-bright-green', 103: 'ansi-bg-bright-yellow',
-    104: 'ansi-bg-bright-blue', 105: 'ansi-bg-bright-magenta', 106: 'ansi-bg-bright-cyan', 107: 'ansi-bg-bright-white'
-  };
+  const linearChannel = Array.from({length: 256}, (_, n) => {
+    const s = n / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  });
 
-  function parseAnsiTokens(str) {
+  function luminance([r, g, b]) {
+    return 0.2126 * linearChannel[r] + 0.7152 * linearChannel[g] + 0.0722 * linearChannel[b];
+  }
+
+  function readableInk(fg, bg, dim) {
+    // Preserve the original hue and background whenever possible. Apply
+    // dimming to the text alone, before checking the final contrast.
+    if (dim) fg = fg.map((c, i) => Math.round(c * 0.86 + bg[i] * 0.14));
+    const surface = luminance(bg) + 0.05;
+    const contrast = color => {
+      const ink = luminance(color) + 0.05;
+      return Math.max(ink / surface, surface / ink);
+    };
+    if (contrast(fg) >= 4.5) return fg;
+    const target = 1.05 / surface > surface / 0.05 ? 255 : 0;
+    for (let step = 1; step <= 10; ++step) {
+      const color = fg.map(c => Math.round(c + (target - c) * step / 10));
+      if (contrast(color) >= 4.5) return color;
+    }
+    return [target, target, target];
+  }
+
+  const ANSI_ATTRIBUTES = { 1: 'ansi-bold', 3: 'ansi-italic', 4: 'ansi-underline', 9: 'ansi-strike' };
+
+  function applyAnsiCodes(style, codes) {
+    for (let i = 0; i < codes.length; ++i) {
+      const code = codes[i];
+      if (code === 0) {
+        style.attributes.clear();
+        style.fg = style.bg = null;
+      } else if (code === 22) {
+        style.attributes.delete(1);
+        style.attributes.delete(2);
+      } else if (code === 23 || code === 24 || code === 27 || code === 29) {
+        style.attributes.delete(code - 20);
+      } else if (code === 38 || code === 48 || code === 58) {
+        // Consume underline color (58) too. Its RGB values aren't SGR flags.
+        const type = codes[++i];
+        const count = type === 2 ? 3 : type === 5 ? 1 : 0;
+        const values = codes.slice(i + 1, i + 1 + count);
+        i += count;
+        if (code === 58 || !count || values.length !== count || values.some(n => n > 255)) continue;
+        style[code === 38 ? 'fg' : 'bg'] = type === 2
+          ? values : xterm256Color(values[0], code === 38 ? ANSI_FG : ANSI_BG);
+      } else if (code === 39 || code === 49) {
+        style[code === 39 ? 'fg' : 'bg'] = null;
+      } else if ((code >= 30 && code <= 37) || (code >= 90 && code <= 97)) {
+        style.fg = ANSI_FG[code >= 90 ? code - 90 + 8 : code - 30];
+      } else if ((code >= 40 && code <= 47) || (code >= 100 && code <= 107)) {
+        style.bg = ANSI_BG[code >= 100 ? code - 100 + 8 : code - 40];
+      } else if (code === 2 || code === 7 || ANSI_ATTRIBUTES[code]) {
+        style.attributes.add(code);
+      }
+    }
+  }
+
+  // tmux -J can keep SGR attributes active across newlines.
+  function parseAnsiTokens(str, style, isChange) {
     let result = '';
-    const currentClasses = new Set();
-    let currentFgStyle = '';
-    let currentBgStyle = '';
-
-    const tokens = str.split(/(\x1b\[[0-9;]*m)/g);
-
-    for (const token of tokens) {
+    let background;
+    for (const token of str.split(/(\x1b\[[0-9;]*m)/g)) {
+      if (!token) continue;
       if (token.startsWith('\x1b[')) {
-        const rawCodes = token.slice(2, -1).split(';').map(n => parseInt(n, 10) || 0);
-        let i = 0;
-        while (i < rawCodes.length) {
-          const code = rawCodes[i];
-          if (code === 0) {
-            currentClasses.clear();
-            currentFgStyle = '';
-            currentBgStyle = '';
-            i++;
-          } else if (code === 38 && rawCodes[i + 1] === 2 && i + 4 < rawCodes.length) {
-            currentFgStyle = `color: rgb(${rawCodes[i + 2]}, ${rawCodes[i + 3]}, ${rawCodes[i + 4]});`;
-            i += 5;
-          } else if (code === 48 && rawCodes[i + 1] === 2 && i + 4 < rawCodes.length) {
-            currentBgStyle = `background-color: rgb(${rawCodes[i + 2]}, ${rawCodes[i + 3]}, ${rawCodes[i + 4]});`;
-            i += 5;
-          } else if (code === 38 && rawCodes[i + 1] === 5 && i + 2 < rawCodes.length) {
-            currentFgStyle = `color: ${xterm256Color(rawCodes[i + 2])};`;
-            i += 3;
-          } else if (code === 48 && rawCodes[i + 1] === 5 && i + 2 < rawCodes.length) {
-            currentBgStyle = `background-color: ${xterm256Color(rawCodes[i + 2])};`;
-            i += 3;
-          } else if (ANSI_CODE_TO_CLASS[code]) {
-            currentClasses.add(ANSI_CODE_TO_CLASS[code]);
-            i++;
-          } else {
-            i++;
-          }
-        }
-      } else if (token) {
-        const classAttr = currentClasses.size > 0 ? ` class="${Array.from(currentClasses).join(' ')}"` : '';
-        const styleStr = (currentFgStyle + ' ' + currentBgStyle).trim();
-        const styleAttr = styleStr ? ` style="${styleStr}"` : '';
-        if (classAttr || styleAttr) {
-          result += `<span${classAttr}${styleAttr}>${escapeHtml(token)}</span>`;
-        } else {
-          result += escapeHtml(token);
-        }
+        applyAnsiCodes(style, token.slice(2, -1).split(';').map(Number));
+        continue;
       }
+      const inverse = style.attributes.has(7);
+      const dim = style.attributes.has(2);
+      const bg = inverse ? (style.fg || TERMINAL_INK) : style.bg;
+      const fg = inverse ? (style.bg || TERMINAL_PAPER) : style.fg;
+      const fill = bg ? 'rgb(' + bg.join(',') + ')' : '';
+      if (background === undefined) background = fill;
+      else if (background !== fill) background = '';
+      const classes = Array.from(style.attributes, code => ANSI_ATTRIBUTES[code]).filter(Boolean).join(' ');
+      let colors = '';
+      if (fg || bg || dim) {
+        const color = readableInk(fg || TERMINAL_INK, bg || TERMINAL_PAPER, dim);
+        colors = 'color: rgb(' + color.join(',') + ');';
+        if (fill) colors += 'background-color: ' + fill + ';';
+      }
+      // Allow breaks between method calls without altering copied source.
+      const text = isChange ? escapeHtml(token).replace(/([.(,])/g, '$1<wbr>') : escapeHtml(token);
+      if (!classes && !colors) result += text;
+      else result += '<span' + (classes ? ' class="' + classes + '"' : '') +
+        (colors ? ' style="' + colors + '"' : '') + '>' + text + '</span>';
     }
-    return result;
+    return { html: result, background };
   }
 
-  function isArtLine(line, plain) {
-    const graphicCount = (plain.match(/[\u2580-\u259F\u2500-\u257F\u2800-\u28FF\u25A0-\u25FF]/g) || []).length;
-    if (graphicCount >= 2) return true;
-    const hasBg = /\x1b\[(?:4[0-7]|10[0-7]|48[;0-9]*)m/.test(line);
-    if (hasBg && plain.length >= 6) return true;
-    const asciiArtChars = (plain.match(/[/\\|_#`~^]/g) || []).length;
-    if (asciiArtChars >= 6 && asciiArtChars / (plain.length || 1) >= 0.3) return true;
-    return false;
+  // tmux emits colon-separated subparameters for underline styles (4:3).
+  // Normalize these before splitting the text, including ISO RGB with the
+  // optional color-space field. Otherwise the text after the escape can vanish.
+  function normalizeAnsiSubparameters(_, parameters) {
+    const codes = parameters.split(';').map(field => {
+      if (!field.includes(':')) return field;
+      const [code, type, ...values] = field.split(':');
+      if (code === '4' && type === '0') return '24';
+      if (code === '38' || code === '48' || code === '58') {
+        return [code, type, ...values.slice(type === '2' ? -3 : -1)].join(';');
+      }
+      return code;
+    });
+    return '\x1b[' + codes.join(';') + 'm';
   }
 
-  function ansiToHtml(str) {
+  function ansiToHtml(str, wrap = true) {
     if (!str) return '';
+    const rawLines = str.replace(/\r\n?/g, '\n')
+      .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '') // OSC links and titles
+      .replace(/\x1b\[([0-9;]*:[0-9;:]*)m/g, normalizeAnsiSubparameters)
+      .replace(/\x1b\[[0-?]*[ -/]*[@-ln-~]/g, '') // Non-SGR cursor and display controls
+      .split('\n');
+    const stripStyles = line => line.replace(/\x1b\[[0-9;]*m/g, '');
+    while (rawLines.length && !stripStyles(rawLines[rawLines.length - 1]).trim()) rawLines.pop();
 
-    let text = str.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-    text = text.replace(/\x1b\[\?25[hl]/g, '');
-    text = text.replace(/\x1b\[[0-9;]*[HfABCDsuJK]/g, '');
-
-    const rawLines = text.split('\n');
-    while (rawLines.length > 0 && rawLines[rawLines.length - 1].replace(/\x1b\[[0-9;]*m/g, '').trim() === '') {
-      rawLines.pop();
-    }
-    if (rawLines.length === 0) return '';
-
-    let html = '';
-    let currentArtLines = [];
-
-    function flushArt() {
-      if (currentArtLines.length > 0) {
-        html += `<div class="term-art-block">${currentArtLines.join('')}</div>`;
-        currentArtLines = [];
+    const style = { attributes: new Set(), fg: null, bg: null };
+    return rawLines.map(line => {
+      const unstyled = stripStyles(line);
+      const plain = unstyled.trim();
+      // A pane-wide rule should occupy one row on a phone. Never classify
+      // highlighted text, file paths or code as graphics based on their color.
+      const divider = wrap && /^[╭╰┌├└╔╚╠]?[─━═_\-—┄┈=]{8,}[╮╯┐┤┘╗╝╣]?$/.test(plain);
+      if (wrap) {
+        line = line.replace(/[ \t]+((?:\x1b\[[0-9;]*m)*)$/, '$1');
+        if (/^[│┃║].+[│┃║]$/.test(plain)) {
+          line = line.replace(/ {2,}(?=(?:\x1b\[[0-9;]*m)*[│┃║](?:\x1b\[[0-9;]*m)*$)/, ' ');
+        }
       }
-    }
+      // Align continuations with the source in a numbered diff, keeping
+      // both the line number and the +/- marker in the selectable text.
+      const gutter = wrap && unstyled.match(/^ {0,8}\d{1,6} ?[+-] {1,2}/);
+      const {html, background} = parseAnsiTokens(line, style, Boolean(gutter));
+      if (divider) return '<div class="term-line term-divider" aria-hidden="true"></div>';
+      const styles = (wrap && background ? `background-color: ${background};` : '') +
+        (gutter ? `--gutter: ${gutter[0].length}ch;` : '');
+      return `<div class="term-line${gutter ? ' term-change' : ''}"${styles ? ` style="${styles}"` : ''}>${html}</div>`;
+    }).join('');
+  }
 
-    for (const line of rawLines) {
-      const plain = line.replace(/\x1b\[[0-9;]*m/g, '').trim();
-      const isSeparator = /^([─━═_\-—┄┈=])\1{7,}$/.test(plain) ||
-                          /^[\s─━═_\-—┄┈=]{12,}$/.test(plain) ||
-                          /^[┌├└][─━═_\-—┄┈=]{8,}[┐┤┘]?$/.test(plain);
+  function terminalKeyInput(key) {
+    if (key === 'enter') return { text: '', pressEnter: true };
+    const keys = { tab: '\t', esc: '\x1b', up: '\x1b[A', down: '\x1b[B' };
+    return Object.hasOwn(keys, key) ? { text: keys[key], pressEnter: false } : null;
+  }
 
-      if (isSeparator) {
-        flushArt();
-        const parsed = parseAnsiTokens(line);
-        const content = parsed.length > 0 ? parsed : '&nbsp;';
-        html += `<div class="term-line term-divider">${content}</div>`;
-      } else if (isArtLine(line, plain)) {
-        const parsed = parseAnsiTokens(line);
-        const content = parsed.length > 0 ? parsed : '&nbsp;';
-        currentArtLines.push(`<div class="term-line term-art">${content}</div>`);
-      } else {
-        flushArt();
-        const parsed = parseAnsiTokens(line);
-        const content = parsed.length > 0 ? parsed : '&nbsp;';
-        html += `<div class="term-line">${content}</div>`;
-      }
-    }
-    flushArt();
-    return html;
+  function terminalFontSize(value) {
+    const size = Number(value);
+    return Number.isInteger(size) && size >= 12 && size <= 20 ? size : 14;
   }
 
   function resolveAllowedGitOrigin(hostname) {
@@ -512,25 +564,25 @@
     if (summary === 'passed') {
       return {
         tone: 'passed',
-        label: total > 0 ? `Checks ${passed}/${total}` : 'Checks passed'
+        label: total > 0 ? localize('Checks {passed}/{total}', { passed, total }) : localize('Checks passed')
       };
     }
     if (summary === 'failed' || summary === 'cancelled') {
       return {
         tone: 'failed',
-        label: failed > 0 ? `${failed} check${failed === 1 ? '' : 's'} failed` : 'Checks failed'
+        label: failed > 0 ? countLabel(failed, '{count} check failed', '{count} checks failed') : localize('Checks failed')
       };
     }
     if (summary === 'pending') {
       return {
         tone: 'pending',
-        label: pending > 0 ? `${pending} check${pending === 1 ? '' : 's'} running` : 'Checks running'
+        label: pending > 0 ? countLabel(pending, '{count} check running', '{count} checks running') : localize('Checks running')
       };
     }
     if (summary === 'skipped') {
-      return { tone: 'skipped', label: 'Checks skipped' };
+      return { tone: 'skipped', label: localize('Checks skipped') };
     }
-    return { tone: 'unknown', label: 'Checks unavailable' };
+    return { tone: 'unknown', label: localize('Checks unavailable') };
   }
 
   function hasOutcomeEvidence(outcome) {
@@ -545,7 +597,7 @@
   }
 
   function resolveProviderTruthNote(ws, providerDetail) {
-    const cliName = (providerDetail && providerDetail.codingCLIName) || (ws && ws.codingCLIName) || 'This agent';
+    const cliName = (providerDetail && providerDetail.codingCLIName) || (ws && ws.codingCLIName) || localize('This agent');
     const stateRep = providerDetail
       ? providerDetail.stateReporting
       : (ws && ws.capabilities && ws.capabilities.reportsMainAgentState ? 'hooks' : 'unavailable');
@@ -554,22 +606,22 @@
       : (ws && ws.capabilities && ws.capabilities.reportsSubagentState ? 'verified' : 'unavailable');
 
     if (stateRep === 'unavailable') {
-      return `${cliName} does not report lifecycle or helper hooks — milestones below are extracted from terminal output.`;
+      return localize('{name} does not report lifecycle or helper hooks — milestones are extracted from terminal output.', { name: cliName });
     }
     if (subRep === 'unavailable' && ws && (ws.agentState === 'working' || ws.agentState === 'waiting')) {
-      return `Subagent breakdown is unavailable for ${cliName} — showing main session milestones.`;
+      return localize('Subagent breakdown is unavailable for {name} — showing main session milestones.', { name: cliName });
     }
     return null;
   }
 
   function milestoneKindMeta(kind) {
     switch (kind) {
-      case 'prompt': return { label: 'Needs input', tone: 'prompt' };
-      case 'error': return { label: 'Issue', tone: 'error' };
-      case 'success': return { label: 'Milestone', tone: 'success' };
-      case 'edit': return { label: 'File activity', tone: 'edit' };
-      case 'command': return { label: 'Command', tone: 'command' };
-      default: return { label: 'Update', tone: 'progress' };
+      case 'prompt': return { label: localize('Needs input'), tone: 'prompt' };
+      case 'error': return { label: localize('Issue'), tone: 'error' };
+      case 'success': return { label: localize('Milestone'), tone: 'success' };
+      case 'edit': return { label: localize('File activity'), tone: 'edit' };
+      case 'command': return { label: localize('Command'), tone: 'command' };
+      default: return { label: localize('Update'), tone: 'progress' };
     }
   }
 
@@ -588,12 +640,15 @@
     markAttentionSeen,
     buildInboxGroups,
     canShowApprovalControls,
+    waitingPreview,
     resolveStatusCopy,
     createReplyIdTracker,
     formatRelativeTime,
     isSnapshotStale,
     escapeHtml,
     ansiToHtml,
+    terminalFontSize,
+    terminalKeyInput,
     isSafeExternalUrl,
     sanitizeGitHostUrl,
     formatChecksBadge,
@@ -617,6 +672,22 @@
   // =========================================================================
   // Browser Application
   // =========================================================================
+
+  // Translate the static shell exactly once, before inserting any user text,
+  // project names, prompts or terminal output. The HTML is the English fallback.
+  if (globalScope.DOCKYARD_STRINGS) {
+    const root = document.getElementById('app');
+    const nodes = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+      const key = node.data.trim();
+      if (key && Object.hasOwn(strings, key)) node.data = node.data.replace(key, () => strings[key]);
+    }
+    for (const attr of ['aria-label', 'title', 'placeholder', 'alt']) {
+      for (const element of root.querySelectorAll('[' + attr + ']')) {
+        element.setAttribute(attr, localize(element.getAttribute(attr)));
+      }
+    }
+  }
 
   const SEEN_STORAGE_KEY = 'dockyard_seen_attention_v1';
   const OUTBOX_STORAGE_KEY = 'dockyard_reply_outbox_v1';
@@ -682,7 +753,6 @@
     activityMode: 'timeline', // 'timeline' | 'raw'
     outcomeDetailsExpanded: false,
     homeFilter: 'all', // 'all' | 'needs_you' | 'working'
-    hasAnimatedHome: false,
     connected: false,
     wsState: 'connecting', // 'live' | 'connecting' | 'reconnecting' | 'offline' | 'unauthorized'
     lastConfirmedAt: 0,
@@ -708,8 +778,7 @@
     activityByWorkstream: new Map(), // id -> { lines, summaryLine, hasApprovalPrompt, capturedAt, tmuxActive, fetchedAt }
     autoScroll: true,
     wrapMode: safeStorageGet(localStorage, 'dockyard_term_wrap') !== 'false',
-    fontSize: parseFloat(safeStorageGet(localStorage, 'dockyard_term_fontsize')) || 11.5,
-    isListeningVoice: false,
+    fontSize: terminalFontSize(safeStorageGet(localStorage, 'dockyard_term_fontsize')),
     speechRecognition: null,
     isSendingReply: false,
     isSendingAction: false,
@@ -817,15 +886,14 @@
   // DOM References
   const els = {
     app: document.getElementById('app'),
+    header: document.querySelector('.app-header'),
     menuBtn: document.getElementById('menu-btn'),
     backInboxBtn: document.getElementById('back-inbox-btn'),
     backInboxBadge: document.getElementById('back-inbox-badge'),
     homeTitleWrap: document.getElementById('home-title-wrap'),
-    inboxUnreadBadge: document.getElementById('inbox-unread-badge'),
-    homeSubtitle: document.getElementById('home-subtitle'),
     taskTitleWrap: document.getElementById('task-title-wrap'),
     currentWsName: document.getElementById('current-ws-name'),
-    currentWsBranch: document.getElementById('current-ws-branch'),
+    currentWsProject: document.getElementById('current-ws-project'),
     modelUsageStrip: document.getElementById('model-usage-strip'),
     connectionPill: document.getElementById('connection-pill'),
     connectionText: document.getElementById('connection-text'),
@@ -835,7 +903,6 @@
 
     // Home view
     viewHome: document.getElementById('view-home'),
-    homeControls: document.getElementById('home-controls'),
     homeFilters: document.getElementById('home-filters'),
     countAll: document.getElementById('count-all'),
     countNeedsYou: document.getElementById('count-needs-you'),
@@ -859,13 +926,13 @@
     taskStatusLabel: document.getElementById('task-status-label'),
     taskFreshness: document.getElementById('task-freshness'),
     taskHeroTitle: document.getElementById('task-hero-title'),
+    taskFullProject: document.getElementById('task-full-project'),
     taskStatusExplanation: document.getElementById('task-status-explanation'),
     taskGoalText: document.getElementById('task-goal-text'),
     taskMetaChips: document.getElementById('task-meta-chips'),
     taskApprovalBar: document.getElementById('task-approval-bar'),
     btnApprove: document.getElementById('btn-approve'),
     btnDeny: document.getElementById('btn-deny'),
-    taskSecondaryActions: document.getElementById('task-secondary-actions'),
     btnFocusReply: document.getElementById('btn-focus-reply'),
     btnInterruptSafe: document.getElementById('btn-interrupt-safe'),
     taskOfflineNotice: document.getElementById('task-offline-notice'),
@@ -897,7 +964,13 @@
     terminalMirror: document.getElementById('terminal-mirror'),
     scrollBottomBtn: document.getElementById('scroll-bottom-btn'),
     btnToggleWrap: document.getElementById('btn-toggle-wrap'),
-    btnFontSize: document.getElementById('btn-font-size'),
+    terminalKeys: document.getElementById('terminal-keys'),
+    terminalSettingsBtn: document.getElementById('terminal-settings-btn'),
+    terminalSettings: document.getElementById('terminal-settings'),
+    btnFontSmaller: document.getElementById('btn-font-smaller'),
+    btnFontLarger: document.getElementById('btn-font-larger'),
+    terminalFontSize: document.getElementById('terminal-font-size'),
+    btnClearTerminal: document.getElementById('btn-clear-terminal'),
 
     // Composer
     composerStatusBanner: document.getElementById('composer-status-banner'),
@@ -979,7 +1052,7 @@
     promptsResetBtn: document.getElementById('prompts-reset-btn'),
     promptsEditorView: document.getElementById('prompts-editor-view'),
     promptEditorBackBtn: document.getElementById('prompt-editor-back-btn'),
-    promptEditorHeading: document.getElementById('prompt-editor-heading'),
+    promptsSheetTitle: document.getElementById('prompts-sheet-title'),
     promptReorderControls: document.getElementById('prompt-reorder-controls'),
     promptMoveUpBtn: document.getElementById('prompt-move-up-btn'),
     promptMoveDownBtn: document.getElementById('prompt-move-down-btn'),
@@ -987,7 +1060,6 @@
     promptEditText: document.getElementById('prompt-edit-text'),
     promptIconPicker: document.getElementById('prompt-icon-picker'),
     promptDeleteBtn: document.getElementById('prompt-delete-btn'),
-    promptCancelBtn: document.getElementById('prompt-cancel-btn'),
     promptSaveBtn: document.getElementById('prompt-save-btn'),
 
     // Mobile Push modal
@@ -1022,7 +1094,7 @@
       toast.id = 'usage-toast';
       toast.className = 'usage-toast';
       toast.setAttribute('role', 'status');
-      document.body.appendChild(toast);
+      els.app.appendChild(toast);
     }
     toast.textContent = text;
     toast.classList.add('visible');
@@ -1057,56 +1129,61 @@
   // =========================================================================
 
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (SpeechRecognition) {
-    const recognition = new SpeechRecognition();
-    recognition.continuous = false;
-    recognition.interimResults = true;
-    recognition.lang = navigator.language || 'en-US';
+  els.micBtn.hidden = !SpeechRecognition;
 
-    recognition.onresult = (event) => {
-      for (let i = event.resultIndex; i < event.results.length; ++i) {
-        if (event.results[i].isFinal) {
-          const transcript = event.results[i][0].transcript;
-          const sep = els.promptInput.value && !els.promptInput.value.endsWith(' ') ? ' ' : '';
-          els.promptInput.value += sep + transcript;
-          onComposerInputChanged();
-        }
-      }
-    };
+  function setDictationSession(session) {
+    state.speechRecognition = session;
+    els.micBtn.classList.toggle('listening', Boolean(session));
+    els.micBtn.setAttribute('aria-pressed', String(Boolean(session)));
+    els.micBtn.setAttribute('aria-label', session ? localize('Stop dictation') : localize('Voice dictation'));
+    renderComposerState();
+  }
 
-    recognition.onend = () => {
-      state.isListeningVoice = false;
-      els.micBtn.classList.remove('listening');
-      els.micBtn.setAttribute('aria-pressed', 'false');
-    };
-
-    recognition.onerror = () => {
-      state.isListeningVoice = false;
-      els.micBtn.classList.remove('listening');
-      els.micBtn.setAttribute('aria-pressed', 'false');
-    };
-
-    state.speechRecognition = recognition;
-  } else if (els.micBtn) {
-    els.micBtn.hidden = true;
+  function cancelDictation() {
+    const session = state.speechRecognition;
+    if (!session) return;
+    // Invalidate callbacks before aborting. Safari can return a final
+    // transcript after the user has left the workstream.
+    setDictationSession(null);
+    try { session.abort(); } catch { /* The browser may have already stopped it. */ }
   }
 
   function toggleVoiceDictation() {
-    if (!state.speechRecognition) return;
-    if (state.isListeningVoice) {
-      state.speechRecognition.stop();
-      state.isListeningVoice = false;
-      els.micBtn.classList.remove('listening');
-      els.micBtn.setAttribute('aria-pressed', 'false');
-    } else {
-      try {
-        state.speechRecognition.start();
-        state.isListeningVoice = true;
-        els.micBtn.classList.add('listening');
-        els.micBtn.setAttribute('aria-pressed', 'true');
-      } catch (err) {
-        console.error('Speech recognition error:', err);
+    if (!SpeechRecognition) return;
+    const fallback = localize('Dictation is unavailable. Try the microphone on your keyboard.');
+    try {
+      if (state.speechRecognition) {
+        state.speechRecognition.stop();
+        return;
       }
+      const session = new SpeechRecognition();
+      session.lang = navigator.language || 'en-US';
+      session.onresult = event => {
+        if (state.speechRecognition !== session) return;
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          if (!event.results[i].isFinal) continue;
+          const transcript = event.results[i][0].transcript.trim();
+          if (!transcript) continue;
+          const sep = /\S$/.test(els.promptInput.value) ? ' ' : '';
+          els.promptInput.value += sep + transcript;
+          onComposerInputChanged();
+        }
+      };
+      session.onend = () => {
+        if (state.speechRecognition === session) setDictationSession(null);
+      };
+      session.onerror = event => {
+        if (state.speechRecognition !== session) return;
+        setDictationSession(null);
+        if (event.error === 'aborted') return;
+        showToast(event.error === 'not-allowed' ? localize('Allow microphone access in the browser to dictate.')
+          : event.error === 'no-speech' ? localize('No speech detected. Tap the microphone to try again.') : fallback);
+      };
+      setDictationSession(session);
+      session.start();
+    } catch {
+      setDictationSession(null);
+      showToast(fallback);
     }
   }
 
@@ -1148,6 +1225,10 @@
   }
 
   function renderConnectionUI() {
+    if (!state.connected) cancelQueuedKeys();
+    if (state.view === 'task' && state.taskTab === 'terminal') {
+      updateTerminalKeys(findWorkstream(state.selectedWorkstreamId)?.workstream);
+    }
     const now = Date.now();
     const stale = state.connected && isSnapshotStale(state.lastConfirmedAt, now, 15000);
 
@@ -1156,38 +1237,38 @@
 
     if (state.wsState === 'unauthorized') {
       els.connectionPill.classList.add('offline');
-      els.connectionText.textContent = 'Pair';
+      els.connectionText.textContent = localize('Pair');
       els.connectionBanner.classList.add('offline');
-      els.connectionBannerText.textContent = 'Enter the 6-digit pairing code shown in Dockyard on your Mac.';
-      els.btnReconnect.textContent = 'Enter Code';
+      els.connectionBannerText.textContent = localize('Enter the 6-digit pairing code shown in Dockyard on your Mac.');
+      els.btnReconnect.textContent = localize('Enter Code');
       els.connectionBanner.hidden = false;
       return;
     }
 
     if (!state.connected || state.wsState === 'offline' || state.wsState === 'reconnecting') {
       els.connectionPill.classList.add('offline');
-      els.connectionText.textContent = state.wsState === 'reconnecting' ? 'Reconnecting' : 'Offline';
+      els.connectionText.textContent = state.wsState === 'reconnecting' ? localize('Reconnecting') : localize('Offline');
       els.connectionBanner.classList.add('offline');
-      const age = state.lastConfirmedAt ? ` Last confirmed ${formatRelativeTime(state.lastConfirmedAt, now)}.` : '';
-      els.connectionBannerText.textContent = state.wsState === 'reconnecting'
-        ? `Reconnecting to your Mac…${age}`
-        : `Offline — showing last confirmed state.${age}`;
-      els.btnReconnect.textContent = 'Reconnect';
+      const age = state.lastConfirmedAt ? ' ' + localize('Last confirmed {time}.', { time: formatRelativeTime(state.lastConfirmedAt, now) }) : '';
+      els.connectionBannerText.textContent = (state.wsState === 'reconnecting'
+        ? localize('Reconnecting to your Mac…')
+        : localize('Offline — showing last confirmed state.')) + age;
+      els.btnReconnect.textContent = localize('Reconnect');
       els.connectionBanner.hidden = false;
       return;
     }
 
     if (stale) {
       els.connectionPill.classList.add('stale');
-      els.connectionText.textContent = 'Stale';
-      els.connectionBannerText.textContent = `Status may be out of date — last confirmed ${formatRelativeTime(state.lastConfirmedAt, now)}.`;
-      els.btnReconnect.textContent = 'Refresh';
+      els.connectionText.textContent = localize('Stale');
+      els.connectionBannerText.textContent = localize('Status may be out of date — last confirmed {time}.', { time: formatRelativeTime(state.lastConfirmedAt, now) });
+      els.btnReconnect.textContent = localize('Refresh');
       els.connectionBanner.hidden = false;
       return;
     }
 
     els.connectionPill.classList.add('connected');
-    els.connectionText.textContent = state.wsState === 'live' ? 'Live' : (state.host?.name || 'Connected');
+    els.connectionText.textContent = state.wsState === 'live' ? localize('Live') : localize('Connected');
     els.connectionBanner.hidden = true;
   }
 
@@ -1214,11 +1295,26 @@
     return null;
   }
 
+  // A browser swipe, notification, or removal on the Mac can navigate
+  // without tapping a close button. Don't leave actions for the old task.
+  function dismissTaskControls() {
+    cancelDictation();
+    if (state.isPromptsSheetOpen) closePromptsSheet();
+    if (!els.confirmModal.hidden) closeArchiveModal();
+    if (!els.newWsModal.hidden) closeNewWorkstreamModal();
+    if (!els.pushModal.hidden) closePushModal();
+  }
+
   function navigateToHome(updateHash = true) {
+    dismissTaskControls();
+    cancelTerminalRequest();
+    cancelQueuedKeys();
     state.view = 'home';
     state.failedSendInfo = null;
     state.interruptArmedUntil = 0;
     els.app.dataset.view = 'home';
+    els.promptInput.blur();
+    setTerminalSettingsOpen(false);
     els.viewHome.hidden = false;
     els.viewTask.hidden = true;
     els.menuBtn.hidden = false;
@@ -1244,7 +1340,9 @@
       return;
     }
 
+    const fromInbox = state.view === 'home' && !window.location.hash;
     const switchingTask = state.selectedWorkstreamId !== found.workstream.id;
+    if (switchingTask || state.view !== 'task') dismissTaskControls();
     state.selectedWorkstreamId = found.workstream.id;
     state.view = 'task';
     state.taskTab = tab === 'terminal' ? 'terminal' : 'overview';
@@ -1259,10 +1357,9 @@
     if (switchingTask) {
       state.failedSendInfo = null;
       state.outcomeDetailsExpanded = false;
-      clearAttachment(false);
+      clearAttachment();
       els.promptInput.value = loadDraftForWorkstream(found.workstream.id);
-      autoResizeTextarea();
-      els.terminalMirror.textContent = 'Loading terminal…';
+      resetTerminal();
     }
 
     els.app.dataset.view = 'task';
@@ -1272,26 +1369,30 @@
     els.backInboxBtn.hidden = false;
     els.homeTitleWrap.hidden = true;
     els.taskTitleWrap.hidden = false;
+    if (switchingTask) els.panelOverview.scrollTop = 0;
+    autoResizeTextarea();
 
     if (updateHash) {
       const targetHash = `#task/${found.workstream.id}`;
       if (window.location.hash !== targetHash) {
-        history.pushState(null, '', targetHash);
+        history.pushState({ dockyardFromInbox: fromInbox }, '', targetHash);
       }
     }
 
     closeSidebar();
     updateTaskTabUI();
     renderAll();
-    fetchWorkstreamActivity(found.workstream.id);
     if (state.taskTab === 'terminal') {
       fetchCurrentTerminal();
+    } else {
+      fetchWorkstreamActivity(found.workstream.id);
     }
   }
 
   function setTaskTab(tab) {
     state.taskTab = tab === 'terminal' ? 'terminal' : 'overview';
     updateTaskTabUI();
+    renderTaskOverview();
     if (state.taskTab === 'terminal') {
       fetchCurrentTerminal();
     } else if (state.selectedWorkstreamId) {
@@ -1300,6 +1401,7 @@
   }
 
   function updateTaskTabUI() {
+    cancelQueuedKeys();
     const isTerminal = state.taskTab === 'terminal';
     els.tabOverview.classList.toggle('active', !isTerminal);
     els.tabOverview.setAttribute('aria-selected', String(!isTerminal));
@@ -1307,6 +1409,17 @@
     els.tabTerminal.setAttribute('aria-selected', String(isTerminal));
     els.panelOverview.hidden = isTerminal;
     els.panelTerminal.hidden = !isTerminal;
+    els.terminalKeys.hidden = !isTerminal;
+    els.quickPromptsStrip.hidden = isTerminal;
+    els.taskArchiveBtn.hidden = isTerminal;
+    els.terminalSettingsBtn.hidden = !isTerminal;
+    els.promptInput.setAttribute('autocorrect', isTerminal ? 'off' : 'on');
+    els.promptInput.autocapitalize = isTerminal ? 'off' : 'sentences';
+    els.promptInput.spellcheck = !isTerminal;
+    state.interruptArmedUntil = 0;
+    setTerminalSettingsOpen(false);
+    if (!isTerminal) cancelTerminalRequest();
+    if (isTerminal && state.autoScroll) scrollToBottom();
   }
 
   // =========================================================================
@@ -1314,19 +1427,20 @@
   // =========================================================================
 
   const SECTION_META = {
-    needs_you: { label: 'Needs you', emptyHint: '' },
-    working: { label: 'Working', emptyHint: '' },
-    ready: { label: 'Ready & In Review', emptyHint: '' },
-    offline: { label: 'Offline on Mac', emptyHint: '' }
+    needs_you: { label: localize('Needs you'), emptyHint: '' },
+    working: { label: localize('Working'), emptyHint: '' },
+    ready: { label: localize('Ready & In Review'), emptyHint: '' },
+    offline: { label: localize('Offline on Mac'), emptyHint: '' }
   };
 
   function renderAll() {
     renderConnectionUI();
-    renderModelUsage();
     renderHeaderBadges();
-    renderHomeInbox();
-    renderSidebar();
-    if (state.view === 'task') {
+    if (state.view === 'home') {
+      renderModelUsage();
+      renderHomeInbox();
+      if (!els.sidebarDrawer.inert) renderSidebar();
+    } else {
       renderTaskOverview();
       renderComposerState();
     }
@@ -1334,28 +1448,6 @@
 
   function renderHeaderBadges() {
     const { counts } = buildInboxGroups(state.projects, state.seenAttention, 'all');
-
-    // Home header unread / waiting count
-    if (counts.needs_you > 0) {
-      els.inboxUnreadBadge.textContent = String(counts.needs_you);
-      els.inboxUnreadBadge.hidden = false;
-    } else {
-      els.inboxUnreadBadge.hidden = true;
-    }
-
-    // Home subtitle summary
-    if (counts.all === 0) {
-      els.homeSubtitle.textContent = state.connected ? 'No active workstreams' : 'Connecting…';
-    } else {
-      const parts = [];
-      if (counts.needs_you > 0) parts.push(`${counts.needs_you} ${counts.needs_you === 1 ? 'needs' : 'need'} you`);
-      if (counts.working > 0) parts.push(`${counts.working} working`);
-      if (parts.length === 0) parts.push(`${counts.all} workstream${counts.all === 1 ? '' : 's'}`);
-      if (state.lastConfirmedAt > 0) {
-        parts.push(`Updated ${formatRelativeTime(state.lastConfirmedAt).toLowerCase()}`);
-      }
-      els.homeSubtitle.textContent = parts.join(' · ');
-    }
 
     // Back button badge: count *other* tasks needing attention while viewing one task
     let otherWaiting = 0;
@@ -1369,8 +1461,10 @@
     if (otherWaiting > 0) {
       els.backInboxBadge.textContent = String(otherWaiting);
       els.backInboxBadge.hidden = false;
+      els.backInboxBtn.setAttribute('aria-label', localize('Back to inbox') + ' · ' + localize('Needs you') + ' ' + otherWaiting);
     } else {
       els.backInboxBadge.hidden = true;
+      els.backInboxBtn.setAttribute('aria-label', localize('Back to inbox'));
     }
 
     // Drawer inbox badge
@@ -1383,6 +1477,7 @@
     els.drawerInboxBtn.classList.toggle('active', state.view === 'home');
   }
 
+  let lastInboxContent;
   function renderHomeInbox() {
     const { sections, counts, totalVisible } = buildInboxGroups(
       state.projects,
@@ -1406,37 +1501,58 @@
       btn.setAttribute('aria-selected', String(active));
     });
 
-    els.homeNewWsBtn.hidden = state.projects.length === 0;
+    els.homeNewWsBtn.hidden = counts.all === 0;
+    // Keep button focus, in-progress taps and scroll position across polls.
+    // Relative timestamps are the only labels that change on a quiet Mac.
+    const content = JSON.stringify([state.homeFilter, sections.map(({bucket, items}) => [
+      bucket, items.map(({project, workstream: ws, title, unread}) => [
+        ws.id, title, unread, project.name, ws.codingCLI, ws.tmuxActive, ws.agentState,
+        Boolean(ws.agentStateUpdatedAt || ws.lastAccessedAt), ws.stage, ws.pr?.number,
+        ws.pr?.state, ws.pr?.isDraft, ws.pr?.checksSummary, ws.pr?.checksPassed,
+        ws.pr?.checksTotal, ws.pr?.checksPending, ws.pr?.checksFailed,
+        waitingPreview(ws, state.activityByWorkstream.get(ws.id))
+      ])
+    ])]);
+    if (totalVisible && content === lastInboxContent) {
+      const current = new Map(sections.flatMap(section => section.items.map(({ workstream: ws }) =>
+        [ws.id, ws.agentStateUpdatedAt || ws.lastAccessedAt])));
+      for (const time of els.inboxSections.querySelectorAll('time')) {
+        const timestamp = current.get(time.closest('.inbox-card').dataset.workstreamId);
+        if (time.dateTime !== timestamp) time.dateTime = timestamp;
+        const label = '· ' + formatRelativeTime(time.dateTime);
+        if (time.textContent !== label) time.textContent = label;
+      }
+      return;
+    }
+    lastInboxContent = content;
     els.inboxSections.replaceChildren();
 
     if (totalVisible === 0) {
       els.homeEmptyState.hidden = false;
       if (state.projects.length === 0) {
-        els.emptyStateTitle.textContent = 'No projects on this Mac';
-        els.emptyStateBody.textContent = 'Add a project in Dockyard on your Mac and your workstreams will appear here automatically.';
+        els.emptyStateTitle.textContent = localize('No projects on this Mac');
+        els.emptyStateBody.textContent = localize('Add a project in Dockyard on your Mac and your workstreams will appear here automatically.');
         els.emptyStateAction.hidden = true;
       } else if (counts.all === 0) {
-        els.emptyStateTitle.textContent = 'Nothing on deck';
-        els.emptyStateBody.textContent = 'Start a workstream to launch a coding agent from your phone.';
-        els.emptyStateAction.textContent = 'Start a workstream';
+        els.emptyStateTitle.textContent = localize('Nothing on deck');
+        els.emptyStateBody.textContent = localize('Start a workstream to launch a coding agent from your phone.');
+        els.emptyStateAction.textContent = localize('Start a workstream');
         els.emptyStateAction.hidden = false;
       } else if (state.homeFilter === 'needs_you') {
-        els.emptyStateTitle.textContent = 'Nothing needs you right now';
+        els.emptyStateTitle.textContent = localize('Nothing needs you right now');
         els.emptyStateBody.textContent = counts.working > 0
-          ? `${counts.working} agent${counts.working === 1 ? ' is' : 's are'} working smoothly in the background.`
-          : 'All agents are clear. Switch to All to pick up another workstream.';
+          ? countLabel(counts.working, '{count} agent is working in the background.', '{count} agents are working in the background.')
+          : localize('All agents are clear. Switch to All to pick up another workstream.');
         els.emptyStateAction.hidden = true;
       } else {
-        els.emptyStateTitle.textContent = 'No agents currently working';
-        els.emptyStateBody.textContent = 'Switch to All to see idle or offline workstreams, or start a new one.';
+        els.emptyStateTitle.textContent = localize('No agents currently working');
+        els.emptyStateBody.textContent = localize('Switch to All to see idle or offline workstreams, or start a new one.');
         els.emptyStateAction.hidden = true;
       }
       return;
     }
 
     els.homeEmptyState.hidden = true;
-    const shouldStagger = !state.hasAnimatedHome;
-    let cardIndex = 0;
 
     for (const section of sections) {
       const sectionEl = document.createElement('section');
@@ -1444,6 +1560,7 @@
 
       const headerEl = document.createElement('div');
       headerEl.className = 'inbox-section-header';
+      headerEl.hidden = state.homeFilter !== 'all';
 
       const heading = document.createElement('h2');
       heading.className = `section-heading ${section.bucket}`;
@@ -1461,182 +1578,101 @@
       listEl.className = 'inbox-card-list';
 
       for (const item of section.items) {
-        const card = buildInboxCard(item, shouldStagger, cardIndex);
-        cardIndex += 1;
-        listEl.appendChild(card);
+        listEl.appendChild(buildInboxCard(item));
       }
 
       sectionEl.appendChild(listEl);
       els.inboxSections.appendChild(sectionEl);
     }
-
-    if (shouldStagger && cardIndex > 0) {
-      state.hasAnimatedHome = true;
-    }
   }
 
-  function buildInboxCard(item, shouldStagger, cardIndex) {
-    const { project, workstream: ws, bucket, unread, title } = item;
+  function buildInboxCard({ project, workstream: ws, bucket, unread, title }) {
     const copy = resolveStatusCopy(ws);
-    const activity = state.activityByWorkstream.get(ws.id);
-
+    const row = document.createElement('div');
+    row.className = 'inbox-row ' + bucket;
     const card = document.createElement('button');
     card.type = 'button';
-    card.className = `inbox-card ${bucket}${shouldStagger ? ' stagger-in' : ''}`;
-    if (shouldStagger) {
-      card.style.setProperty('--stagger-delay', `${Math.min(cardIndex, 6) * 45}ms`);
-    }
+    card.className = 'inbox-card ' + bucket;
     card.dataset.workstreamId = ws.id;
+    card.addEventListener('click', () => openTask(ws.id));
+    row.appendChild(card);
 
-    // Top row: project + provider + title + status pill
-    const topRow = document.createElement('div');
-    topRow.className = 'inbox-card-top';
-
-    const titleGroup = document.createElement('div');
-    titleGroup.className = 'inbox-card-title-group';
-
-    const projRow = document.createElement('div');
-    projRow.className = 'inbox-card-project-row';
-
+    const titleEl = document.createElement('span');
+    titleEl.className = 'inbox-card-title';
     if (unread) {
       const dot = document.createElement('span');
       dot.className = 'unread-indicator';
-      dot.setAttribute('aria-label', 'Unread attention item');
-      projRow.appendChild(dot);
+      dot.setAttribute('aria-label', localize('Unread attention item'));
+      titleEl.appendChild(dot);
     }
+    titleEl.appendChild(document.createTextNode(title));
+    card.appendChild(titleEl);
 
-    const providerWrap = document.createElement('span');
-    providerWrap.className = 'provider-inline';
-    providerWrap.appendChild(createProviderIconSpan(ws.codingCLI));
-    const projNameSpan = document.createElement('span');
-    projNameSpan.textContent = project.name || 'Project';
-    providerWrap.appendChild(projNameSpan);
-    projRow.appendChild(providerWrap);
+    const context = document.createElement('span');
+    context.className = 'inbox-card-project-row';
+    context.appendChild(createProviderIconSpan(ws.codingCLI));
+    const projectName = document.createElement('span');
+    projectName.className = 'inbox-project-name';
+    projectName.textContent = project.name || localize('Project');
+    context.appendChild(projectName);
 
-    const timeRef = ws.agentStateUpdatedAt || ws.lastAccessedAt;
-    const relTime = formatRelativeTime(timeRef);
-    if (relTime) {
-      const sep = document.createElement('span');
-      sep.textContent = '·';
-      const timeSpan = document.createElement('span');
-      timeSpan.textContent = relTime;
-      projRow.appendChild(sep);
-      projRow.appendChild(timeSpan);
+    const time = formatRelativeTime(ws.agentStateUpdatedAt || ws.lastAccessedAt);
+    if (time) {
+      const timestamp = document.createElement('time');
+      timestamp.dateTime = ws.agentStateUpdatedAt || ws.lastAccessedAt;
+      timestamp.className = 'inbox-timestamp';
+      timestamp.textContent = '· ' + time;
+      context.appendChild(timestamp);
     }
+    card.appendChild(context);
 
-    const titleEl = document.createElement('div');
-    titleEl.className = 'inbox-card-title';
-    titleEl.textContent = title;
-
-    titleGroup.appendChild(projRow);
-    titleGroup.appendChild(titleEl);
-
-    const pill = document.createElement('span');
-    pill.className = `status-pill ${copy.pillClass}`;
-    const pillDot = document.createElement('span');
-    pillDot.className = 'dot';
-    pillDot.setAttribute('aria-hidden', 'true');
-    pill.appendChild(pillDot);
-    pill.appendChild(document.createTextNode(copy.pillLabel));
-
-    topRow.appendChild(titleGroup);
-    topRow.appendChild(pill);
-    card.appendChild(topRow);
-
-    // Contextual preview line (especially valuable for Needs You!)
-    const previewText = (activity && activity.summaryLine)
-      ? activity.summaryLine
-      : (bucket === 'needs_you'
-          ? 'Waiting for your response — tap to answer.'
-          : (ws.initialPromptPreview && title === ws.name ? ws.initialPromptPreview : ''));
-
-    if (previewText) {
-      const previewEl = document.createElement('div');
-      previewEl.className = 'inbox-card-preview';
-      previewEl.textContent = previewText;
-      card.appendChild(previewEl);
-    }
-
-    // Bottom metadata & next action cue
-    const footer = document.createElement('div');
-    footer.className = 'inbox-card-footer';
-
-    const tags = document.createElement('div');
-    tags.className = 'inbox-card-tags';
-
-    if (ws.branch && ws.branch !== title) {
-      const branchPill = document.createElement('span');
-      branchPill.className = 'meta-pill mono';
-      branchPill.textContent = ws.branch;
-      tags.appendChild(branchPill);
-    }
-
-    if (ws.pr && ws.pr.number) {
+    // The section already conveys ordinary status. Surface questions and
+    // review results here, with branch and git details on the task itself.
+    if (bucket === 'needs_you') {
+      const preview = document.createElement('span');
+      preview.className = 'inbox-card-preview';
+      preview.textContent = waitingPreview(ws, state.activityByWorkstream.get(ws.id)) || copy.explanation;
+      card.appendChild(preview);
+    } else if (ws.pr?.number) {
       const checks = formatChecksBadge(ws.pr);
-      const prTone = checks
-        ? (checks.tone === 'passed' ? 'pr-passed' : (checks.tone === 'failed' ? 'pr-failed' : (checks.tone === 'pending' ? 'pr-pending' : 'pr-neutral')))
-        : 'pr-neutral';
-      const prPill = document.createElement('span');
-      prPill.className = `meta-pill ${prTone}`;
-      const prStateText = ws.pr.state === 'MERGED' ? 'merged' : (ws.pr.isDraft ? 'draft' : (checks && checks.tone !== 'unknown' ? checks.label.toLowerCase() : 'open'));
-      prPill.textContent = `PR #${ws.pr.number} · ${prStateText}`;
-      tags.appendChild(prPill);
+      const stateLabel = ws.pr.state === 'MERGED' ? localize('merged') : ws.pr.state === 'CLOSED' ? localize('closed')
+        : ws.pr.isDraft ? localize('draft') : checks && checks.tone !== 'unknown' ? checks.label.toLowerCase() : localize('open');
+      const pr = document.createElement('span');
+      pr.className = 'inbox-review ' + (checks?.tone || '');
+      pr.textContent = 'PR #' + ws.pr.number + ' · ' + stateLabel;
+      card.appendChild(pr);
+    } else if (copy.pillClass === 'review' || copy.pillClass === 'unknown') {
+      const status = document.createElement('span');
+      status.className = 'inbox-review';
+      status.textContent = copy.pillLabel;
+      card.appendChild(status);
     }
 
-    if (ws.gitSummary) {
-      const ahead = Number(ws.gitSummary.commitsAhead) || 0;
-      const dirty = Number(ws.gitSummary.uncommittedCount) || 0;
-      if (ahead > 0) {
-        const cPill = document.createElement('span');
-        cPill.className = 'meta-pill';
-        cPill.textContent = `${ahead} commit${ahead === 1 ? '' : 's'}`;
-        tags.appendChild(cPill);
-      }
-      if (dirty > 0) {
-        const dPill = document.createElement('span');
-        dPill.className = 'meta-pill';
-        dPill.textContent = `±${dirty} file${dirty === 1 ? '' : 's'}`;
-        tags.appendChild(dPill);
-      }
+    if (ws.tmuxActive !== false) {
+      const terminal = document.createElement('button');
+      terminal.type = 'button';
+      terminal.className = 'inbox-terminal';
+      terminal.setAttribute('aria-label', localize('Open terminal') + ' · ' + title);
+      terminal.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="4"/><path d="m6.5 9 3 3-3 3M13 15h4"/></svg>';
+      terminal.addEventListener('click', () => openTask(ws.id, {tab: 'terminal'}));
+      row.appendChild(terminal);
     }
+    return row;
+  }
 
-    if (ws.capabilities?.reportsSubagentState && ws.activeSubagents > 0) {
-      const subPill = document.createElement('span');
-      subPill.className = 'meta-pill helper';
-      subPill.textContent = `${ws.activeSubagents} helper${ws.activeSubagents === 1 ? '' : 's'}`;
-      tags.appendChild(subPill);
-    }
+  function updateTerminalKeys(ws) {
+    const enabled = ws && ws.tmuxActive !== false && state.connected && !state.isSendingAction;
+    if (!enabled) cancelQueuedKeys();
+    for (const key of els.terminalKeys.children) key.disabled = !enabled;
+    els.terminalKeys.querySelector('[data-key="ctrl-c"]').classList.toggle('armed', Date.now() < state.interruptArmedUntil);
+  }
 
-    if (ws.chromeActive) {
-      const chromePill = document.createElement('span');
-      chromePill.className = 'meta-pill chrome';
-      chromePill.textContent = 'Browser active';
-      tags.appendChild(chromePill);
-    }
-
-    if (Array.isArray(ws.listeningPorts) && ws.listeningPorts.length > 0) {
-      const firstPort = parseInt(ws.listeningPorts[0], 10);
-      if (firstPort > 0 && firstPort <= 65535) {
-        const portPill = document.createElement('span');
-        portPill.className = 'meta-pill';
-        portPill.textContent = `:${firstPort}`;
-        tags.appendChild(portPill);
-      }
-    }
-
-    const cta = document.createElement('span');
-    cta.className = 'inbox-cta-cue';
-    cta.textContent = `${copy.nextActionCue} →`;
-
-    footer.appendChild(tags);
-    footer.appendChild(cta);
-    card.appendChild(footer);
-
-    card.addEventListener('click', () => {
-      openTask(ws.id, { tab: 'overview' });
-    });
-
-    return card;
+  function fitTaskTitle() {
+    const { currentWsName, currentWsProject, taskHeroTitle, taskFullProject } = els;
+    if (!currentWsName.clientWidth || state.taskTab !== 'overview') return;
+    taskHeroTitle.hidden = taskHeroTitle.textContent === currentWsName.textContent &&
+      currentWsName.scrollHeight <= currentWsName.clientHeight + 1;
+    taskFullProject.hidden = currentWsProject.scrollHeight <= currentWsProject.clientHeight + 1;
   }
 
   function renderTaskOverview() {
@@ -1652,8 +1688,12 @@
 
     const displayTitle = workstreamDisplayTitle(ws);
     // Header title
-    els.currentWsName.textContent = displayTitle;
-    els.currentWsBranch.textContent = `${project.name} · ${ws.branch || ws.name}`;
+    if (els.currentWsName.textContent !== displayTitle) els.currentWsName.textContent = displayTitle;
+    if (els.currentWsProject.textContent !== project.name) els.currentWsProject.textContent = project.name;
+    if (state.taskTab === 'terminal') {
+      updateTerminalKeys(ws);
+      return;
+    }
 
     // Status hero card
     els.taskStatusCard.classList.toggle('waiting', ws.agentState === 'waiting');
@@ -1662,21 +1702,23 @@
 
     const updatedRef = ws.agentStateUpdatedAt || state.serverGeneratedAt || state.lastConfirmedAt;
     const rel = formatRelativeTime(updatedRef);
-    els.taskFreshness.textContent = rel ? `Updated ${rel.toLowerCase()}` : 'Live';
+    els.taskFreshness.textContent = rel || localize('Live');
 
-    if (els.taskHeroTitle) {
-      els.taskHeroTitle.textContent = displayTitle;
-    }
-    els.taskStatusExplanation.textContent = copy.explanation;
+    // Only repeat a title in the scrollable area if it did not fit above.
+    const description = typeof ws.taskDescription === 'string' ? ws.taskDescription.trim() : '';
+    const [fullTitle, ...body] = (description || displayTitle).split(/\r?\n/);
+    els.taskHeroTitle.textContent = fullTitle;
+    els.taskFullProject.textContent = project.name;
+    fitTaskTitle();
+    const question = waitingPreview(ws, activity);
+    els.taskStatusExplanation.textContent = question || copy.explanation;
+    els.taskStatusExplanation.hidden = ['working', 'idle', 'review', 'offline'].includes(copy.pillClass);
+    els.taskStatusExplanation.classList.toggle('question', Boolean(question));
 
     // Task goal / description (only if richer than title or explicitly present)
-    const fullDesc = typeof ws.taskDescription === 'string' ? ws.taskDescription.trim() : '';
-    if (fullDesc && fullDesc !== workstreamDisplayTitle(ws)) {
-      els.taskGoalText.textContent = fullDesc;
-      els.taskGoalText.hidden = false;
-    } else {
-      els.taskGoalText.hidden = true;
-    }
+    const goal = description ? body.join('\n').trim() : ws.initialPromptPreview;
+    els.taskGoalText.hidden = !goal || goal === displayTitle;
+    els.taskGoalText.textContent = goal || '';
 
     // Meta chips: provider, branch, ports
     els.taskMetaChips.replaceChildren();
@@ -1684,7 +1726,7 @@
     const providerChip = document.createElement('span');
     providerChip.className = 'meta-pill';
     providerChip.appendChild(createProviderIconSpan(ws.codingCLI));
-    providerChip.appendChild(document.createTextNode(ws.codingCLIName || ws.codingCLI || 'Agent'));
+    providerChip.appendChild(document.createTextNode(ws.codingCLIName || ws.codingCLI || localize('Agent')));
     els.taskMetaChips.appendChild(providerChip);
 
     if (ws.branch) {
@@ -1697,7 +1739,7 @@
     if (ws.chromeActive) {
       const chromeChip = document.createElement('span');
       chromeChip.className = 'meta-pill chrome';
-      chromeChip.textContent = 'Browser tool active';
+      chromeChip.textContent = localize('Browser tool active');
       els.taskMetaChips.appendChild(chromeChip);
     }
 
@@ -1712,22 +1754,22 @@
     const showStopAgent = ws.agentState === 'working' && ws.tmuxActive !== false;
     els.btnFocusReply.hidden = !showFocusReply;
     els.btnInterruptSafe.hidden = !showStopAgent;
-    els.taskSecondaryActions.hidden = !showFocusReply && !showStopAgent;
+    els.btnInterruptSafe.disabled = !state.connected || state.isSendingAction;
 
     const isArmed = Date.now() < state.interruptArmedUntil;
     els.btnInterruptSafe.classList.toggle('armed', isArmed);
-    els.btnInterruptSafe.textContent = isArmed ? 'Tap again to interrupt (Ctrl+C)' : 'Stop agent';
+    els.btnInterruptSafe.textContent = isArmed ? localize('Tap again to interrupt (Ctrl+C)') : localize('Stop agent');
 
     // Offline notice
     const isOffline = ws.tmuxActive === false;
     els.taskOfflineNotice.hidden = !isOffline;
     if (isOffline) {
       if (state.host && state.host.tmuxInstalled === false) {
-        els.taskOfflineText.textContent = 'Tmux is not installed on your Mac. Install tmux (brew install tmux) to control agents remotely.';
+        els.taskOfflineText.textContent = localize('Tmux is not installed on your Mac. Install tmux (brew install tmux) to control agents remotely.');
       } else if (state.host && state.host.tmuxEnabled === false) {
-        els.taskOfflineText.textContent = 'Persistent Sessions (Tmux Mode) is disabled in Dockyard Mac settings. Enable it and reopen this workstream to reply from your phone.';
+        els.taskOfflineText.textContent = localize('Persistent Sessions (Tmux Mode) is disabled in Dockyard Mac settings. Enable it and reopen this workstream to reply from your phone.');
       } else {
-        els.taskOfflineText.textContent = 'This workstream is not currently attached to a tmux session on your Mac, so remote replies cannot be delivered yet.';
+        els.taskOfflineText.textContent = localize('This workstream is not currently attached to a tmux session on your Mac, so remote replies cannot be delivered yet.');
       }
     }
 
@@ -1748,11 +1790,11 @@
         dot.className = 'helper-dot';
         dot.setAttribute('aria-hidden', 'true');
         nameWrap.appendChild(dot);
-        nameWrap.appendChild(document.createTextNode(sub.type || 'Helper'));
+        nameWrap.appendChild(document.createTextNode(sub.type || localize('Helper')));
 
         const timeSpan = document.createElement('span');
         timeSpan.className = 'helper-time';
-        timeSpan.textContent = formatRelativeTime(sub.updatedAt) || 'Active';
+        timeSpan.textContent = formatRelativeTime(sub.updatedAt) || localize('Active');
 
         li.appendChild(nameWrap);
         li.appendChild(timeSpan);
@@ -1772,6 +1814,7 @@
     renderOutboxCard(ws);
   }
 
+  let lastOutcome;
   function renderOutcomeCard(ws, activity) {
     const outcome = (activity && activity.outcome) ? activity.outcome : {
       branch: ws.branch || ws.name,
@@ -1786,6 +1829,9 @@
       listeningPorts: Array.isArray(ws.listeningPorts) ? ws.listeningPorts : []
     };
 
+    const content = JSON.stringify([ws.id, ws.agentState, outcome, state.outcomeDetailsExpanded]);
+    if (content === lastOutcome) return;
+    lastOutcome = content;
     if (!hasOutcomeEvidence(outcome)) {
       els.taskOutcomeCard.hidden = true;
       return;
@@ -1800,47 +1846,53 @@
 
     // Right-hand outcome badge
     if (outcome.pr && outcome.pr.state === 'MERGED') {
-      els.taskOutcomeBadge.textContent = 'Merged';
+      els.taskOutcomeBadge.textContent = localize('Merged');
     } else if (ws.agentState === 'idle' && (outcome.commitsAhead > 0 || outcome.uncommittedCount > 0)) {
-      els.taskOutcomeBadge.textContent = 'Ready to verify';
+      els.taskOutcomeBadge.textContent = localize('Ready to verify');
     } else if (ws.agentState === 'working') {
-      els.taskOutcomeBadge.textContent = 'In progress';
+      els.taskOutcomeBadge.textContent = localize('In progress');
     } else {
-      els.taskOutcomeBadge.textContent = outcome.baseBranch ? `vs ${outcome.baseBranch}` : '';
+      els.taskOutcomeBadge.textContent = outcome.baseBranch ? localize('vs {branch}', { branch: outcome.baseBranch }) : '';
     }
 
     // Stats row
     els.taskOutcomeStats.replaceChildren();
     const commitsAhead = Number(outcome.commitsAhead) || 0;
     const uncommittedCount = Number(outcome.uncommittedCount) || 0;
+    const recentCommits = Array.isArray(outcome.recentCommits) ? outcome.recentCommits : [];
+    const changedFiles = Array.isArray(outcome.changedFiles) ? outcome.changedFiles : [];
 
-    if (commitsAhead > 0) {
+    const commitLabel = countLabel(commitsAhead || recentCommits.length, '{count} commit ahead', '{count} commits ahead');
+    const fileLabel = countLabel(uncommittedCount || changedFiles.length, '{count} uncommitted file', '{count} uncommitted files');
+    if (commitsAhead > 0 && !recentCommits.length) {
       const pill = document.createElement('span');
       pill.className = 'outcome-stat-pill';
-      pill.textContent = `${commitsAhead} commit${commitsAhead === 1 ? '' : 's'} ahead`;
+      pill.textContent = commitLabel;
       els.taskOutcomeStats.appendChild(pill);
     }
 
-    if (uncommittedCount > 0) {
+    if (uncommittedCount > 0 && !changedFiles.length) {
       const pill = document.createElement('span');
       pill.className = 'outcome-stat-pill warn';
-      pill.textContent = `${uncommittedCount} uncommitted file${uncommittedCount === 1 ? '' : 's'}`;
+      pill.textContent = fileLabel;
       els.taskOutcomeStats.appendChild(pill);
     }
 
     if (outcome.hasUnpushedCommits) {
       const pill = document.createElement('span');
       pill.className = 'outcome-stat-pill';
-      pill.textContent = 'Unpushed commits';
+      pill.textContent = localize('Unpushed commits');
       els.taskOutcomeStats.appendChild(pill);
     }
 
     if (outcome.pr && outcome.pr.hasConflicts) {
       const pill = document.createElement('span');
       pill.className = 'outcome-stat-pill danger';
-      pill.textContent = 'Merge conflicts';
+      pill.textContent = localize('Merge conflicts');
       els.taskOutcomeStats.appendChild(pill);
     }
+
+    els.taskOutcomeStats.hidden = !els.taskOutcomeStats.childElementCount;
 
     // Evidence links row (PR, CI checks, GitHub branch, local preview ports)
     els.taskOutcomeLinks.replaceChildren();
@@ -1848,7 +1900,7 @@
 
     if (outcome.pr && outcome.pr.number) {
       const pr = outcome.pr;
-      const prState = pr.state === 'MERGED' ? 'Merged' : (pr.isDraft ? 'Draft' : (pr.state === 'CLOSED' ? 'Closed' : 'Open'));
+      const prState = pr.state === 'MERGED' ? localize('Merged') : (pr.isDraft ? localize('Draft') : (pr.state === 'CLOSED' ? localize('Closed') : localize('open')));
       const safePrUrl = sanitizeGitHostUrl(pr.url);
       if (safePrUrl) {
         const a = document.createElement('a');
@@ -1882,7 +1934,7 @@
       a.href = safeBranchUrl;
       a.target = '_blank';
       a.rel = 'noopener noreferrer';
-      a.textContent = 'GitHub branch ↗';
+      a.textContent = localize('GitHub branch ↗');
       els.taskOutcomeLinks.appendChild(a);
       linkCount += 1;
     }
@@ -1896,7 +1948,7 @@
           a.href = `http://${window.location.hostname}:${portNum}`;
           a.target = '_blank';
           a.rel = 'noopener noreferrer';
-          a.textContent = `Preview :${portNum} ↗`;
+          a.textContent = localize('Preview :{port} ↗', { port: portNum });
           els.taskOutcomeLinks.appendChild(a);
           linkCount += 1;
         }
@@ -1906,8 +1958,6 @@
     els.taskOutcomeLinks.hidden = linkCount === 0;
 
     // Progressive disclosure for recent commits & modified files
-    const recentCommits = Array.isArray(outcome.recentCommits) ? outcome.recentCommits : [];
-    const changedFiles = Array.isArray(outcome.changedFiles) ? outcome.changedFiles : [];
     if (recentCommits.length === 0 && changedFiles.length === 0) {
       els.taskOutcomeDisclosureWrap.hidden = true;
       return;
@@ -1915,9 +1965,9 @@
 
     els.taskOutcomeDisclosureWrap.hidden = false;
     const summaryParts = [];
-    if (recentCommits.length > 0) summaryParts.push(`${recentCommits.length} commit${recentCommits.length === 1 ? '' : 's'}`);
-    if (changedFiles.length > 0) summaryParts.push(`${uncommittedCount || changedFiles.length} file${(uncommittedCount || changedFiles.length) === 1 ? '' : 's'}`);
-    els.outcomeDisclosureLabel.textContent = `Inspect ${summaryParts.join(' & ')}`;
+    if (recentCommits.length > 0) summaryParts.push(commitLabel);
+    if (changedFiles.length > 0) summaryParts.push(fileLabel);
+    els.outcomeDisclosureLabel.textContent = summaryParts.join(' · ');
     els.btnToggleOutcomeDetails.setAttribute('aria-expanded', String(state.outcomeDetailsExpanded));
     els.taskOutcomeDetails.hidden = !state.outcomeDetailsExpanded;
 
@@ -1928,7 +1978,7 @@
         const block = document.createElement('div');
         const subhead = document.createElement('div');
         subhead.className = 'outcome-subhead';
-        subhead.textContent = 'Recent commits';
+        subhead.textContent = localize('Recent commits');
         block.appendChild(subhead);
 
         const ul = document.createElement('ul');
@@ -1954,7 +2004,7 @@
         const block = document.createElement('div');
         const subhead = document.createElement('div');
         subhead.className = 'outcome-subhead';
-        subhead.textContent = 'Uncommitted changes';
+        subhead.textContent = localize('Uncommitted changes');
         block.appendChild(subhead);
 
         const ul = document.createElement('ul');
@@ -1965,7 +2015,7 @@
           const tag = document.createElement('span');
           const status = f.status === 'untracked' ? 'untracked' : 'modified';
           tag.className = `file-status-tag ${status}`;
-          tag.textContent = status === 'untracked' ? 'NEW' : 'MOD';
+          tag.textContent = status === 'untracked' ? localize('NEW') : localize('MOD');
           const filePath = document.createElement('span');
           filePath.className = 'file-path-text';
           filePath.textContent = f.path || '';
@@ -1977,7 +2027,7 @@
         if (outcome.changedFilesTruncated && uncommittedCount > changedFiles.length) {
           const more = document.createElement('div');
           more.className = 'outcome-truncated-note';
-          more.textContent = `+${uncommittedCount - changedFiles.length} more files on disk`;
+          more.textContent = localize('+{count} more files on disk', { count: uncommittedCount - changedFiles.length });
           block.appendChild(more);
         }
         els.taskOutcomeDetails.appendChild(block);
@@ -1985,8 +2035,24 @@
     }
   }
 
+  let lastActivityContent;
   function renderActivityCard(ws, activity) {
     const isRaw = state.activityMode === 'raw';
+    els.taskActivityTime.textContent = activity?.capturedAt ? formatRelativeTime(activity.capturedAt) : '';
+    const truthNote = resolveProviderTruthNote(ws, activity?.providerDetail);
+    const content = JSON.stringify([
+      ws.id, ws.tmuxActive, isRaw, truthNote, activity?.tmuxActive, activity?.groupedNoiseCount,
+      isRaw ? activity?.lines : activity?.milestones
+    ]);
+    if (content === lastActivityContent) return;
+    if (isRaw && els.taskActivityBody.dataset.workstreamId === ws.id &&
+        hasTerminalSelection(els.taskActivityBody)) return;
+    lastActivityContent = content;
+    const raw = els.taskActivityBody;
+    const wasReading = raw.dataset.workstreamId === ws.id && !raw.hidden &&
+      raw.scrollHeight - raw.scrollTop - raw.clientHeight > 12;
+    raw.dataset.workstreamId = ws.id;
+    const previousTop = raw.scrollTop;
     els.btnActivityTimeline.classList.toggle('active', !isRaw);
     els.btnActivityTimeline.setAttribute('aria-selected', String(!isRaw));
     els.btnActivityRaw.classList.toggle('active', isRaw);
@@ -1995,7 +2061,6 @@
     els.taskTimelineList.hidden = isRaw;
     els.taskActivityBody.hidden = !isRaw;
 
-    const truthNote = resolveProviderTruthNote(ws, activity && activity.providerDetail);
     if (truthNote) {
       els.taskProviderTruthNote.textContent = truthNote;
       els.taskProviderTruthNote.hidden = false;
@@ -2011,8 +2076,8 @@
       els.taskActivityTime.textContent = '';
       els.taskTimelineMeta.textContent = '';
       const msg = ws.tmuxActive === false
-        ? 'No live activity while session is offline.'
-        : 'Fetching latest activity…';
+        ? localize('No live activity while session is offline.')
+        : localize('Fetching latest activity…');
       if (isRaw) {
         els.taskActivityBody.classList.add('muted');
         els.taskActivityBody.textContent = msg;
@@ -2025,11 +2090,9 @@
       return;
     }
 
-    els.taskActivityTime.textContent = activity.capturedAt ? formatRelativeTime(activity.capturedAt) : '';
-
     if (activity.tmuxActive === false) {
-      els.taskTimelineMeta.textContent = 'Session offline';
-      const msg = 'Session is currently offline on your Mac.';
+      els.taskTimelineMeta.textContent = localize('Session offline');
+      const msg = localize('Session is currently offline on your Mac.');
       if (isRaw) {
         els.taskActivityBody.classList.add('muted');
         els.taskActivityBody.textContent = msg;
@@ -2044,18 +2107,14 @@
 
     // Populate raw lines panel
     const lines = Array.isArray(activity.lines) ? activity.lines : [];
-    if (lines.length === 0) {
+    if (isRaw && lines.length === 0) {
       els.taskActivityBody.classList.add('muted');
-      els.taskActivityBody.textContent = 'No recent output lines yet.';
-    } else {
-      for (const line of lines) {
-        const div = document.createElement('div');
-        div.className = 'activity-line';
-        div.textContent = line;
-        els.taskActivityBody.appendChild(div);
-      }
-      els.taskActivityBody.scrollTop = els.taskActivityBody.scrollHeight;
+      els.taskActivityBody.textContent = localize('No recent output lines yet.');
+    } else if (isRaw) {
+      raw.innerHTML = ansiToHtml(lines.join('\n'));
+      raw.scrollTop = wasReading ? previousTop : raw.scrollHeight;
     }
+    if (isRaw) return;
 
     // Populate grouped milestone timeline
     const milestones = Array.isArray(activity.milestones) ? activity.milestones : [];
@@ -2066,15 +2125,15 @@
       const li = document.createElement('li');
       li.className = 'timeline-empty';
       li.textContent = lines.length > 0
-        ? 'No major milestones yet — switch to Raw to view recent lines.'
-        : 'Waiting for agent activity…';
+        ? localize('No major milestones yet — switch to Raw to view recent lines.')
+        : localize('Waiting for agent activity…');
       els.taskTimelineList.appendChild(li);
       return;
     }
 
-    const metaParts = [`${milestones.length} milestone${milestones.length === 1 ? '' : 's'}`];
+    const metaParts = [countLabel(milestones.length, '{count} milestone', '{count} milestones')];
     if (groupedNoise > 0) {
-      metaParts.push(`${groupedNoise} verbose line${groupedNoise === 1 ? '' : 's'} grouped`);
+      metaParts.push(countLabel(groupedNoise, '{count} verbose line grouped', '{count} verbose lines grouped'));
     }
     els.taskTimelineMeta.textContent = metaParts.join(' · ');
 
@@ -2107,7 +2166,7 @@
       if (grouped > 1) {
         const gPill = document.createElement('span');
         gPill.className = 'timeline-grouped-pill';
-        gPill.textContent = `×${grouped} grouped`;
+        gPill.textContent = localize('×{count} grouped', { count: grouped });
         topRow.appendChild(gPill);
       }
 
@@ -2172,14 +2231,14 @@
       const statusSpan = document.createElement('span');
       statusSpan.className = `outbox-status ${entry.status}`;
       if (entry.status === 'pending') {
-        statusSpan.textContent = 'Sending to Mac…';
+        statusSpan.textContent = localize('Sending to Mac…');
       } else if (entry.status === 'resumed') {
-        statusSpan.textContent = `Accepted · agent working (${formatRelativeTime(entry.deliveredAt || entry.createdAt)})`;
+        statusSpan.textContent = localize('Accepted · agent working ({time})', { time: formatRelativeTime(entry.deliveredAt || entry.createdAt) });
       } else if (entry.status === 'delivered') {
-        const dupNote = entry.duplicate ? ' (already delivered)' : '';
-        statusSpan.textContent = `Delivered to session${dupNote} · ${formatRelativeTime(entry.deliveredAt || entry.createdAt)}`;
+        const dupNote = entry.duplicate ? localize(' (already delivered)') : '';
+        statusSpan.textContent = localize('Delivered to session') + dupNote + ' · ' + formatRelativeTime(entry.deliveredAt || entry.createdAt);
       } else {
-        statusSpan.textContent = entry.error || 'Delivery failed';
+        statusSpan.textContent = entry.error || localize('Delivery failed');
       }
       footer.appendChild(statusSpan);
 
@@ -2187,7 +2246,7 @@
         const retryBtn = document.createElement('button');
         retryBtn.type = 'button';
         retryBtn.className = 'outbox-retry-btn';
-        retryBtn.textContent = 'Retry';
+        retryBtn.textContent = localize('Retry');
         retryBtn.addEventListener('click', () => {
           retryOutboxEntry(ws.id, entry.clientMessageId);
         });
@@ -2205,33 +2264,32 @@
     const isOffline = !ws || ws.tmuxActive === false;
     const hasText = els.promptInput.value.trim().length > 0;
     const hasReadyAttachment = Boolean(state.pendingAttachment && state.pendingAttachment.status === 'ready');
-    const isUploading = Boolean(state.pendingAttachment && state.pendingAttachment.status === 'uploading');
+    const attachmentUnavailable = state.pendingAttachment && !hasReadyAttachment;
 
-    if (ws && ws.agentState === 'waiting' && ws.tmuxActive !== false) {
-      els.promptInput.placeholder = 'Reply to agent…';
+    const banner = state.failedSendInfo?.workstreamId === state.selectedWorkstreamId ? state.failedSendInfo : null;
+    const delivered = banner?.type === 'success' && !state.speechRecognition && !hasText && !state.pendingAttachment;
+    els.sendBtn.classList.toggle('delivered', delivered);
+    els.promptInput.classList.toggle('delivered', delivered);
+    if (state.speechRecognition) {
+      els.promptInput.placeholder = localize('Listening…');
+    } else if (delivered) {
+      els.promptInput.placeholder = localize('Delivered to session');
+    } else if (ws && ws.agentState === 'waiting' && ws.tmuxActive !== false) {
+      els.promptInput.placeholder = localize('Reply to agent…');
     } else if (isOffline) {
-      els.promptInput.placeholder = 'Offline — draft saved…';
+      els.promptInput.placeholder = localize('Offline — draft saved…');
     } else {
-      els.promptInput.placeholder = 'Message agent…';
+      els.promptInput.placeholder = localize('Message agent…');
     }
 
-    els.sendBtn.disabled = state.isSendingReply || isUploading || (!hasText && !hasReadyAttachment);
+    els.sendBtn.disabled = state.isSendingReply || Boolean(state.speechRecognition) || attachmentUnavailable || (!hasText && !hasReadyAttachment);
 
-    if (state.isSendingReply) {
-      els.sendBtn.replaceChildren();
-      const spinner = document.createElement('span');
-      spinner.className = 'btn-spinner';
-      spinner.setAttribute('aria-hidden', 'true');
-      els.sendBtn.appendChild(spinner);
-    } else {
-      els.sendBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>';
-    }
+    els.sendBtn.setAttribute('aria-busy', String(state.isSendingReply));
 
-    // Composer inline banner
-    const banner = state.failedSendInfo;
-    if (banner && banner.workstreamId === state.selectedWorkstreamId) {
+    // Keep successful sends in the existing row. Reserve extra space for
+    // failures that require an action, without shifting the terminal twice.
+    if (banner?.type === 'error') {
       els.composerStatusBanner.hidden = false;
-      els.composerStatusBanner.className = `composer-status-banner ${banner.type || 'error'}`;
       els.composerStatusText.textContent = banner.message;
       els.composerRetryBtn.hidden = !banner.canRetry;
     } else {
@@ -2246,15 +2304,15 @@
       if (att.previewUrl && els.attachmentThumb.src !== att.previewUrl) {
         els.attachmentThumb.src = att.previewUrl;
       }
-      els.attachmentName.textContent = att.name || 'Photo';
+      els.attachmentName.textContent = att.name || localize('Photo');
       if (att.status === 'uploading') {
-        els.attachmentState.textContent = 'Uploading to Mac…';
+        els.attachmentState.textContent = localize('Uploading to Mac…');
         els.attachmentRetryBtn.hidden = true;
       } else if (att.status === 'ready') {
-        els.attachmentState.textContent = 'Attached · ready to send';
+        els.attachmentState.textContent = localize('Attached · ready to send');
         els.attachmentRetryBtn.hidden = true;
       } else {
-        els.attachmentState.textContent = att.error || 'Upload failed';
+        els.attachmentState.textContent = att.error || localize('Upload failed');
         els.attachmentRetryBtn.hidden = false;
       }
     } else {
@@ -2262,13 +2320,19 @@
     }
   }
 
+  let lastDrawerContent;
   function renderSidebar() {
+    const content = JSON.stringify(state.projects.map(proj => [proj.id, proj.name,
+      (proj.workstreams || []).map(ws => [ws.id, ws.name, workstreamDisplayTitle(ws), ws.branch,
+        ws.agentState, ws.tmuxActive, ws.stage, ws.capabilities?.reportsMainAgentState])]));
+    if (content === lastDrawerContent) return;
+    lastDrawerContent = content;
     els.drawerContent.replaceChildren();
 
     if (!state.projects || state.projects.length === 0) {
       const emptyMsg = document.createElement('div');
       emptyMsg.className = 'empty-projects-msg';
-      emptyMsg.textContent = 'No active projects found';
+      emptyMsg.textContent = localize('No active projects found');
       els.drawerContent.appendChild(emptyMsg);
       return;
     }
@@ -2282,14 +2346,14 @@
 
       const titleEl = document.createElement('div');
       titleEl.className = 'project-title';
-      titleEl.textContent = proj.name || 'Untitled';
+      titleEl.textContent = proj.name || localize('Untitled');
       headerEl.appendChild(titleEl);
 
       const addBtn = document.createElement('button');
       addBtn.type = 'button';
       addBtn.className = 'add-ws-btn';
-      addBtn.title = `New workstream in ${proj.name}`;
-      addBtn.setAttribute('aria-label', `New workstream in ${proj.name}`);
+      addBtn.title = localize('New workstream in {project}', { project: proj.name });
+      addBtn.setAttribute('aria-label', addBtn.title);
       addBtn.textContent = '+';
       addBtn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -2299,8 +2363,13 @@
       headerEl.appendChild(addBtn);
       groupEl.appendChild(headerEl);
 
+      const titleCounts = new Map();
       for (const ws of (proj.workstreams || [])) {
-        const isSelected = state.view === 'task' && ws.id === state.selectedWorkstreamId;
+        const title = workstreamDisplayTitle(ws);
+        titleCounts.set(title, (titleCounts.get(title) || 0) + 1);
+      }
+
+      for (const ws of (proj.workstreams || [])) {
         const copy = resolveStatusCopy(ws);
 
         const row = document.createElement('div');
@@ -2308,11 +2377,8 @@
 
         const card = document.createElement('button');
         card.type = 'button';
-        card.className = `workstream-card ${isSelected ? 'selected' : ''}`;
+        card.className = 'workstream-card';
         card.dataset.id = ws.id;
-
-        const rowTop = document.createElement('div');
-        rowTop.className = 'ws-row-top';
 
         const nameSpan = document.createElement('span');
         nameSpan.className = 'ws-name';
@@ -2326,14 +2392,15 @@
         badge.appendChild(dot);
         badge.appendChild(document.createTextNode(copy.pillLabel));
 
-        rowTop.appendChild(nameSpan);
-        rowTop.appendChild(badge);
-        card.appendChild(rowTop);
-
-        const branchEl = document.createElement('div');
-        branchEl.className = 'ws-branch';
-        branchEl.textContent = ws.branch || ws.name || '';
-        card.appendChild(branchEl);
+        card.append(nameSpan, badge);
+        // Branches are always in the overview. Keep them here when needed
+        // to tell two workstreams with the same title apart.
+        if (titleCounts.get(nameSpan.textContent) > 1) {
+          const branchEl = document.createElement('span');
+          branchEl.className = 'ws-branch';
+          branchEl.textContent = ws.branch || ws.name || '';
+          card.appendChild(branchEl);
+        }
 
         card.addEventListener('click', () => {
           openTask(ws.id, { tab: 'overview' });
@@ -2342,9 +2409,9 @@
         const closeBtn = document.createElement('button');
         closeBtn.type = 'button';
         closeBtn.className = 'close-ws-btn';
-        closeBtn.title = `Archive ${ws.name}`;
-        closeBtn.setAttribute('aria-label', `Archive ${ws.name}`);
-        closeBtn.textContent = '✕';
+        closeBtn.title = localize('Archive {name}', { name: ws.name });
+        closeBtn.setAttribute('aria-label', closeBtn.title);
+        closeBtn.appendChild(els.taskArchiveBtn.querySelector('svg').cloneNode(true));
         closeBtn.addEventListener('click', (e) => {
           e.stopPropagation();
           openArchiveModal(proj, ws, closeBtn);
@@ -2385,11 +2452,16 @@
     }
   }
 
+  let lastUsageContent;
   function renderModelUsage() {
     if (!els.modelUsageStrip) return;
+    const usageList = state.modelUsage || [];
+    const content = JSON.stringify(usageList.map(item => [item.provider, item.name, item.fiveHourRemaining,
+      item.weeklyRemaining, item.resetsAt5h, item.resetsAtWeekly]));
+    if (content === lastUsageContent) return;
+    lastUsageContent = content;
     els.modelUsageStrip.replaceChildren();
 
-    const usageList = state.modelUsage || [];
     if (!usageList.length) {
       els.modelUsageStrip.hidden = true;
       return;
@@ -2411,22 +2483,26 @@
         ? `${item.weeklyRemaining}%`
         : '--';
 
-      const summaryLabel = `${item.name || providerKey}: ${fiveHourText} 5-hour remaining, ${weeklyText} weekly remaining`;
+      const summaryLabel = localize('{model} · {recent} remaining for 5 hours, {weekly} for the week',
+        { model: item.name || providerKey, recent: fiveHourText, weekly: weeklyText });
       pill.title = summaryLabel;
-      pill.setAttribute('aria-label', summaryLabel);
 
       pill.appendChild(createProviderIconSpan(providerKey));
+      const name = document.createElement('span');
+      name.className = 'sr-only';
+      name.textContent = item.name || providerKey;
+      pill.appendChild(name);
 
       const numbersDiv = document.createElement('span');
       numbersDiv.className = 'model-usage-numbers';
 
       const hSpan = document.createElement('span');
       hSpan.className = `model-usage-val ${remainingHealthClass(item.fiveHourRemaining)}`;
-      hSpan.textContent = fiveHourText;
+      hSpan.textContent = localize('5h') + ' ' + fiveHourText;
 
       const wSpan = document.createElement('span');
       wSpan.className = `model-usage-val ${remainingHealthClass(item.weeklyRemaining)}`;
-      wSpan.textContent = weeklyText;
+      wSpan.textContent = localize('7d') + ' ' + weeklyText;
 
       numbersDiv.appendChild(hSpan);
       numbersDiv.appendChild(wSpan);
@@ -2434,10 +2510,10 @@
 
       pill.addEventListener('click', (e) => {
         e.stopPropagation();
-        let details = `${item.name || providerKey}\n5h remaining: ${fiveHourText}\nWeekly remaining: ${weeklyText}`;
-        if (item.resetsAt5h) details += `\n5h resets: ${formatResetTime(item.resetsAt5h)}`;
-        if (item.resetsAtWeekly) details += `\nWeekly resets: ${formatResetTime(item.resetsAtWeekly)}`;
-        showToast(details);
+        const details = [item.name || providerKey, localize('5h remaining') + ' · ' + fiveHourText, localize('Weekly remaining') + ' · ' + weeklyText];
+        if (item.resetsAt5h) details.push(localize('5h resets') + ' · ' + formatResetTime(item.resetsAt5h));
+        if (item.resetsAtWeekly) details.push(localize('Weekly resets') + ' · ' + formatResetTime(item.resetsAtWeekly));
+        showToast(details.join('\n'));
         triggerUsageRefresh();
       });
 
@@ -2471,22 +2547,22 @@
 
   function friendlyDeliveryError(status, json, networkErr) {
     if (networkErr) {
-      return 'Connection lost — message was not confirmed. Your draft is safe; tap Retry when back online.';
+      return localize('Connection lost — message was not confirmed. Your draft is safe. Tap Retry when back online.');
     }
     const reason = json && json.reason;
     if (reason === 'session_offline' || status === 409) {
-      return 'Agent session is offline on your Mac. Open this workstream on Mac, then tap Retry.';
+      return localize('Agent session is offline on your Mac. Open this workstream on Mac, then tap Retry.');
     }
     if (reason === 'workstream_not_found' || status === 404) {
-      return 'This workstream was removed on your Mac.';
+      return localize('This workstream was removed on your Mac.');
     }
     if (reason === 'delivery_failed' || status === 502) {
-      return 'Your Mac could not deliver input to the terminal pane. Tap Retry.';
+      return localize('Your Mac could not deliver input to the terminal pane. Tap Retry.');
     }
     if (status === 200 && json && json.ok === true && json.delivered === undefined) {
-      return 'Dockyard on your Mac needs a restart to finish updating before mobile confirmations work.';
+      return localize('Dockyard on your Mac needs a restart to finish updating before mobile confirmations work.');
     }
-    return (json && json.error) || `Delivery failed (HTTP ${status}). Your draft is preserved.`;
+    return (json && json.error) || localize('Delivery failed (HTTP {status}). Your draft is preserved.', { status });
   }
 
   function composeReplyPayload() {
@@ -2503,25 +2579,19 @@
     }
 
     const displayLabel = attPath
-      ? (rawText ? `${rawText} [Photo attached]` : '[Photo attached]')
+      ? [rawText, localize('[Photo attached]')].filter(Boolean).join(' ')
       : rawText;
 
     return { text: combinedText, label: displayLabel };
   }
 
-  async function sendPrompt(overridePayload = null) {
+  async function sendPrompt(quickPayload = null) {
     const wsId = state.selectedWorkstreamId;
-    if (!wsId || state.isSendingReply) return false;
+    if (state.view !== 'task' || !wsId || state.isSendingReply) return false;
 
-    const explicitQuick = Boolean(overridePayload && typeof overridePayload.text === 'string');
-    const retryQuick = !explicitQuick && !composeReplyPayload()
-      && state.failedSendInfo
-      && state.failedSendInfo.workstreamId === wsId
-      && state.failedSendInfo.retryQuickPayload;
-    const isQuickPrompt = explicitQuick || Boolean(retryQuick);
-    const payload = explicitQuick
-      ? overridePayload
-      : (retryQuick ? state.failedSendInfo.retryQuickPayload : composeReplyPayload());
+    const isQuickPrompt = Boolean(quickPayload);
+    if (!isQuickPrompt && (state.speechRecognition || (state.pendingAttachment && state.pendingAttachment.status !== 'ready'))) return false;
+    const payload = quickPayload || composeReplyPayload();
     if (!payload || !payload.text) return false;
 
     const found = findWorkstream(wsId);
@@ -2529,7 +2599,7 @@
       state.failedSendInfo = {
         workstreamId: wsId,
         type: 'error',
-        message: 'Agent session is offline on your Mac. Your draft is saved — reconnect the session on Mac, then tap Retry.',
+        message: localize('Agent session is offline on your Mac. Your draft is saved — reconnect the session on Mac, then tap Retry.'),
         canRetry: true,
         retryQuickPayload: isQuickPrompt ? payload : null
       };
@@ -2537,14 +2607,17 @@
       return false;
     }
 
+    const submittedDraft = els.promptInput.value;
+    const submittedAttachment = state.pendingAttachment;
     const clientMessageId = replyIdTracker.getOrCreateId(wsId, payload.text);
     state.isSendingReply = true;
     state.failedSendInfo = {
       workstreamId: wsId,
       type: 'info',
-      message: isQuickPrompt ? `Sending "${payload.label}"…` : 'Sending reply to your Mac…',
+      message: isQuickPrompt ? localize('Sending "{label}"…', payload) : localize('Sending reply to your Mac…'),
       canRetry: false
     };
+    announce(state.failedSendInfo.message);
     renderComposerState();
 
     recordOutboxEntry(wsId, {
@@ -2575,12 +2648,16 @@
       if (res.ok && json.delivered) {
         deliveredOk = true;
         replyIdTracker.clear(wsId);
-        // Clear draft & attachment ONLY for normal composer replies (preserve any draft when sending a quick prompt)
-        if (!isQuickPrompt && state.selectedWorkstreamId === wsId) {
-          els.promptInput.value = '';
-          saveDraftForWorkstream(wsId, '');
-          autoResizeTextarea();
-          clearAttachment(false);
+        // A slow delivery must not erase a newer draft or attachment.
+        if (!isQuickPrompt) {
+          if (loadDraftForWorkstream(wsId) === submittedDraft) saveDraftForWorkstream(wsId, '');
+          if (state.selectedWorkstreamId === wsId) {
+            if (els.promptInput.value === submittedDraft) {
+              els.promptInput.value = '';
+              autoResizeTextarea();
+            }
+            if (state.pendingAttachment === submittedAttachment) clearAttachment();
+          }
         }
         recordOutboxEntry(wsId, {
           clientMessageId,
@@ -2594,17 +2671,22 @@
           workstreamId: wsId,
           type: 'success',
           message: isQuickPrompt
-            ? `Sent "${payload.label}" to agent session.`
-            : (json.duplicate ? 'Already delivered to session.' : 'Delivered to agent session.'),
+            ? localize('Sent "{label}" to agent session.', payload)
+            : (json.duplicate ? localize('Already delivered to session.') : localize('Delivered to agent session.')),
           canRetry: false
         };
-        if (isQuickPrompt) {
-          showToast(`Sent: ${payload.label}`);
-        }
-        announce('Reply delivered to agent session');
         schedulePostActionRefresh(wsId);
+        const confirmation = state.failedSendInfo;
+        // A preserved draft or attachment occupies the space where the
+        // delivery checkmark and placeholder normally appear.
+        if (state.view === 'task' && state.selectedWorkstreamId === wsId &&
+            (els.promptInput.value.trim() || state.pendingAttachment)) {
+          showToast(confirmation.message);
+        } else {
+          announce(confirmation.message);
+        }
         setTimeout(() => {
-          if (state.failedSendInfo && state.failedSendInfo.type === 'success' && state.failedSendInfo.workstreamId === wsId) {
+          if (state.failedSendInfo === confirmation) {
             state.failedSendInfo = null;
             renderComposerState();
           }
@@ -2669,12 +2751,9 @@
     if (!els.promptInput) return;
     const cleanText = String(text || '').trim();
     if (!cleanText) return;
-    els.promptInput.value = cleanText;
-    if (state.selectedWorkstreamId) {
-      saveDraftForWorkstream(state.selectedWorkstreamId, cleanText);
-    }
-    autoResizeTextarea();
-    renderComposerState();
+    const draft = els.promptInput.value;
+    els.promptInput.value = draft.trim() ? draft + '\n' + cleanText : cleanText;
+    onComposerInputChanged();
     els.promptInput.focus();
     const len = els.promptInput.value.length;
     try {
@@ -2683,7 +2762,7 @@
       // Ignore selection range errors
     }
     if (label) {
-      showToast(`Loaded "${label}" — edit & send`);
+      showToast(localize('Loaded "{label}" — edit & send', { label }));
     }
   }
 
@@ -2699,7 +2778,7 @@
     if (!Array.isArray(prompts)) return;
     if (JSON.stringify(state.quickPrompts) === JSON.stringify(prompts)) return;
     state.quickPrompts = prompts;
-    saveJsonStorage(localStorage, QUICK_PROMPTS_STORAGE_KEY, prompts);
+    safeStorageSet(localStorage, QUICK_PROMPTS_STORAGE_KEY, JSON.stringify(prompts));
     renderQuickPromptsStrip();
     if (state.isPromptsSheetOpen && !state.isEditingPrompt) {
       renderPromptsSheetList();
@@ -2715,8 +2794,7 @@
       const chip = document.createElement('button');
       chip.type = 'button';
       chip.className = 'prompt-chip';
-      chip.setAttribute('role', 'listitem');
-      chip.title = `${item.prompt}\n(Hold to draft in input)`;
+      chip.title = item.prompt + '\n' + localize('Hold to draft in input');
 
       const iconEl = document.createElement('span');
       iconEl.className = 'prompt-chip-icon';
@@ -2729,7 +2807,7 @@
       chip.appendChild(labelEl);
 
       let holdTimer = null;
-      let didLongPress = false;
+      let suppressClick = false;
       let startX = 0;
       let startY = 0;
       let lastSentAt = 0;
@@ -2743,13 +2821,13 @@
 
       chip.addEventListener('pointerdown', (e) => {
         if (e.button && e.button !== 0) return;
-        didLongPress = false;
+        suppressClick = false;
         startX = e.clientX;
         startY = e.clientY;
         cancelHold();
         holdTimer = setTimeout(() => {
           holdTimer = null;
-          didLongPress = true;
+          suppressClick = true;
           draftQuickPrompt(item.prompt, item.title);
         }, 450);
       });
@@ -2757,6 +2835,7 @@
       chip.addEventListener('pointermove', (e) => {
         if (!holdTimer) return;
         if (Math.hypot(e.clientX - startX, e.clientY - startY) > 10) {
+          suppressClick = true;
           cancelHold();
         }
       });
@@ -2767,8 +2846,8 @@
 
       chip.addEventListener('click', async () => {
         cancelHold();
-        if (didLongPress) {
-          didLongPress = false;
+        if (suppressClick) {
+          suppressClick = false;
           return;
         }
         const now = Date.now();
@@ -2787,14 +2866,15 @@
     const addChip = document.createElement('button');
     addChip.type = 'button';
     addChip.className = 'prompt-chip add-chip';
-    addChip.setAttribute('aria-label', 'Add quick prompt');
-    addChip.textContent = '+ New';
+    addChip.title = localize('Add quick prompt');
+    addChip.textContent = localize('+ New');
     addChip.addEventListener('click', () => openPromptsSheet(true));
     els.quickPromptsStrip.appendChild(addChip);
   }
 
   function openPromptsSheet(startInCreateMode = false) {
     state.isPromptsSheetOpen = true;
+    els.promptsSheetBtn.setAttribute('aria-expanded', 'true');
     if (els.promptsOverlay) {
       els.promptsOverlay.classList.add('open');
       els.promptsOverlay.setAttribute('aria-hidden', 'false');
@@ -2802,17 +2882,19 @@
     if (els.promptsSheet) {
       els.promptsSheet.classList.add('open');
       els.promptsSheet.setAttribute('aria-hidden', 'false');
-      els.promptsSheet.removeAttribute('inert');
+      updateLayerAccess();
     }
     if (startInCreateMode) {
       openPromptEditor(null);
     } else {
       showPromptsListView();
+      els.promptsCloseBtn.focus();
     }
   }
 
   function closePromptsSheet() {
     state.isPromptsSheetOpen = false;
+    els.promptsSheetBtn.setAttribute('aria-expanded', 'false');
     state.isEditingPrompt = false;
     state.editingPromptId = null;
     if (els.promptsOverlay) {
@@ -2822,17 +2904,29 @@
     if (els.promptsSheet) {
       els.promptsSheet.classList.remove('open');
       els.promptsSheet.setAttribute('aria-hidden', 'true');
-      els.promptsSheet.setAttribute('inert', '');
+      updateLayerAccess();
+      els.promptsSheetBtn.focus({preventScroll: true});
     }
   }
 
+  function setPromptEditorVisible(editing) {
+    state.isEditingPrompt = editing;
+    els.promptsListView.hidden = editing;
+    els.promptsAddBtn.hidden = editing;
+    els.promptsCountBadge.hidden = editing;
+    els.promptsEditorView.hidden = !editing;
+    els.promptSaveBtn.hidden = !editing;
+    els.promptEditorBackBtn.hidden = !editing;
+    els.promptsSheetTitle.textContent = editing
+      ? (state.editingPromptId ? localize('Edit Prompt') : localize('New Prompt'))
+      : localize('Quick Prompts');
+  }
+
   function showPromptsListView() {
-    state.isEditingPrompt = false;
     state.editingPromptId = null;
-    if (els.promptsListView) els.promptsListView.style.display = 'flex';
-    if (els.promptsEditorView) els.promptsEditorView.style.display = 'none';
-    if (els.promptsAddBtn) els.promptsAddBtn.style.display = '';
+    setPromptEditorVisible(false);
     renderPromptsSheetList();
+    if (state.isPromptsSheetOpen) els.promptsAddBtn.focus({preventScroll: true});
   }
 
   function renderPromptsSheetList() {
@@ -2847,7 +2941,7 @@
     if (prompts.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'prompts-empty-state';
-      empty.textContent = 'No quick prompts yet. Tap "+ New" to create one or reset defaults.';
+      empty.textContent = localize('No quick prompts yet. Tap "+ New" to create one or reset defaults.');
       els.promptsList.appendChild(empty);
       return;
     }
@@ -2859,7 +2953,10 @@
       const mainBtn = document.createElement('button');
       mainBtn.type = 'button';
       mainBtn.className = 'prompt-card-main';
-      mainBtn.setAttribute('aria-label', `Send ${item.title}`);
+      const sendLabel = document.createElement('span');
+      sendLabel.className = 'sr-only';
+      sendLabel.textContent = localize('Send immediately');
+      mainBtn.appendChild(sendLabel);
 
       const iconWrap = document.createElement('span');
       iconWrap.className = 'prompt-card-icon';
@@ -2892,8 +2989,8 @@
       const draftBtn = document.createElement('button');
       draftBtn.type = 'button';
       draftBtn.className = 'prompt-card-action';
-      draftBtn.title = 'Draft in input';
-      draftBtn.setAttribute('aria-label', `Draft ${item.title} in input`);
+      draftBtn.title = localize('Draft in input');
+      draftBtn.setAttribute('aria-label', localize('Draft {title} in input', item));
       draftBtn.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>';
       draftBtn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -2904,8 +3001,8 @@
       const editBtn = document.createElement('button');
       editBtn.type = 'button';
       editBtn.className = 'prompt-card-action';
-      editBtn.title = 'Edit preset';
-      editBtn.setAttribute('aria-label', `Edit ${item.title}`);
+      editBtn.title = localize('Edit preset');
+      editBtn.setAttribute('aria-label', localize('Edit {title}', item));
       editBtn.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>';
       editBtn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -2928,11 +3025,15 @@
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `icon-pick-btn${state.editingPromptIcon === key ? ' selected' : ''}`;
-      btn.setAttribute('aria-label', `Icon ${key}`);
+      btn.setAttribute('aria-label', localize('Icon {name}', { name: key }));
+      btn.setAttribute('aria-pressed', String(state.editingPromptIcon === key));
       btn.innerHTML = quickPromptIconSvg(key);
       btn.addEventListener('click', () => {
         state.editingPromptIcon = key;
-        renderIconPicker();
+        for (const choice of els.promptIconPicker.children) {
+          choice.classList.toggle('selected', choice === btn);
+          choice.setAttribute('aria-pressed', String(choice === btn));
+        }
       });
       els.promptIconPicker.appendChild(btn);
     }
@@ -2942,51 +3043,34 @@
     if (!els.promptReorderControls || !state.editingPromptId) return;
     const idx = (state.quickPrompts || []).findIndex(p => p.id === state.editingPromptId);
     if (idx === -1) {
-      els.promptReorderControls.style.display = 'none';
+      els.promptReorderControls.hidden = true;
       return;
     }
-    els.promptReorderControls.style.display = 'flex';
+    els.promptReorderControls.hidden = false;
     if (els.promptMoveUpBtn) els.promptMoveUpBtn.disabled = idx <= 0 || state.isSavingPrompts;
     if (els.promptMoveDownBtn) els.promptMoveDownBtn.disabled = idx >= state.quickPrompts.length - 1 || state.isSavingPrompts;
   }
 
   function openPromptEditor(promptItem) {
-    state.isEditingPrompt = true;
     state.editingPromptId = promptItem ? promptItem.id : null;
     state.editingPromptIcon = promptItem ? (promptItem.icon || 'message') : 'zap';
-
-    if (els.promptsListView) els.promptsListView.style.display = 'none';
-    if (els.promptsEditorView) els.promptsEditorView.style.display = 'flex';
-    if (els.promptsAddBtn) els.promptsAddBtn.style.display = 'none';
-
-    if (els.promptEditorHeading) {
-      els.promptEditorHeading.textContent = promptItem ? 'Edit Prompt' : 'New Prompt';
-    }
-    if (els.promptEditTitle) {
-      els.promptEditTitle.value = promptItem ? promptItem.title : '';
-    }
-    if (els.promptEditText) {
-      els.promptEditText.value = promptItem ? promptItem.prompt : '';
-    }
-    if (els.promptDeleteBtn) {
-      els.promptDeleteBtn.style.display = promptItem ? 'inline-flex' : 'none';
-    }
-    if (els.promptReorderControls) {
-      els.promptReorderControls.style.display = promptItem ? 'flex' : 'none';
-    }
+    setPromptEditorVisible(true);
+    els.promptsEditorView.scrollTop = 0;
+    els.promptEditTitle.value = promptItem?.title || '';
+    els.promptEditText.value = promptItem?.prompt || '';
+    els.promptDeleteBtn.hidden = !promptItem;
+    els.promptReorderControls.hidden = !promptItem;
     updateReorderButtonsState();
     renderIconPicker();
 
-    setTimeout(() => {
-      if (els.promptEditTitle) els.promptEditTitle.focus();
-    }, 80);
+    els.promptEditTitle.focus({preventScroll: true});
   }
 
   async function persistQuickPrompts(updatedPrompts) {
     state.isSavingPrompts = true;
     if (els.promptSaveBtn) {
       els.promptSaveBtn.disabled = true;
-      els.promptSaveBtn.textContent = 'Saving…';
+      els.promptSaveBtn.textContent = localize('Saving…');
     }
     try {
       const res = await apiFetch('/api/quick-prompts', {
@@ -2997,20 +3081,18 @@
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       if (Array.isArray(data.prompts)) {
-        state.quickPrompts = data.prompts;
-        saveJsonStorage(localStorage, QUICK_PROMPTS_STORAGE_KEY, data.prompts);
-        renderQuickPromptsStrip();
+        syncQuickPromptsFromServer(data.prompts);
       }
       return true;
     } catch (err) {
       console.error('Failed to save quick prompts:', err);
-      showToast('Failed to save quick prompts');
+      showToast(localize('Failed to save quick prompts'));
       return false;
     } finally {
       state.isSavingPrompts = false;
       if (els.promptSaveBtn) {
         els.promptSaveBtn.disabled = false;
-        els.promptSaveBtn.textContent = 'Save';
+        els.promptSaveBtn.textContent = localize('Save');
       }
       updateReorderButtonsState();
     }
@@ -3023,7 +3105,7 @@
     const title = (els.promptEditTitle ? els.promptEditTitle.value : '').trim();
     const prompt = (els.promptEditText ? els.promptEditText.value : '').trim();
     if (!title || !prompt) {
-      showToast('Enter both a label and prompt text');
+      showToast(localize('Enter both a label and prompt text'));
       return;
     }
 
@@ -3041,7 +3123,7 @@
     const ok = await persistQuickPrompts(updated);
     if (ok) {
       showPromptsListView();
-      showToast(wasEditing ? 'Prompt updated' : 'Prompt added');
+      showToast(wasEditing ? localize('Prompt updated') : localize('Prompt added'));
     }
   }
 
@@ -3051,7 +3133,7 @@
     const ok = await persistQuickPrompts(updated);
     if (ok) {
       showPromptsListView();
-      showToast('Prompt removed');
+      showToast(localize('Prompt removed'));
     }
   }
 
@@ -3077,15 +3159,13 @@
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       if (Array.isArray(data.prompts)) {
-        state.quickPrompts = data.prompts;
-        saveJsonStorage(localStorage, QUICK_PROMPTS_STORAGE_KEY, data.prompts);
-        renderQuickPromptsStrip();
+        syncQuickPromptsFromServer(data.prompts);
         renderPromptsSheetList();
-        showToast('Default prompts restored');
+        showToast(localize('Default prompts restored'));
       }
     } catch (err) {
       console.error('Failed to reset quick prompts:', err);
-      showToast('Failed to reset prompts');
+      showToast(localize('Failed to reset prompts'));
     } finally {
       state.isSavingPrompts = false;
     }
@@ -3126,11 +3206,11 @@
       if (res.ok && json.delivered) {
         if (replyIdTracker.peek(wsId)?.clientMessageId === clientMessageId) {
           replyIdTracker.clear(wsId);
-          if (state.selectedWorkstreamId === wsId) {
+          if (state.selectedWorkstreamId === wsId && composeReplyPayload()?.text === entry.retryPayload.text) {
             els.promptInput.value = '';
             saveDraftForWorkstream(wsId, '');
             autoResizeTextarea();
-            clearAttachment(false);
+            clearAttachment();
             state.failedSendInfo = null;
           }
         }
@@ -3163,7 +3243,7 @@
 
   async function sendAction(action, explicitMessageId = null) {
     const wsId = state.selectedWorkstreamId;
-    if (!wsId || state.isSendingAction) return;
+    if (state.view !== 'task' || !wsId || state.isSendingAction) return;
 
     const safeAction = validateAction(action);
     const found = findWorkstream(wsId);
@@ -3171,9 +3251,9 @@
     const clientMessageId = explicitMessageId || actionIdTracker.getOrCreateId(wsId, `${safeAction}:${turnSig}`);
 
     const actionLabels = {
-      approve: 'Approved (y)',
-      deny: 'Denied (n)',
-      interrupt: 'Sent interrupt (Ctrl+C)'
+      approve: localize('Approved (y)'),
+      deny: localize('Denied (n)'),
+      interrupt: localize('Sent interrupt (Ctrl+C)')
     };
 
     state.isSendingAction = true;
@@ -3210,7 +3290,7 @@
           deliveredAt: json.deliveredAt || new Date().toISOString(),
           retryPayload: null
         });
-        showToast(json.duplicate ? `${actionLabels[safeAction]} (already delivered)` : actionLabels[safeAction]);
+        showToast(actionLabels[safeAction] + (json.duplicate ? localize(' (already delivered)') : ''));
         schedulePostActionRefresh(wsId);
       } else {
         const errMsg = friendlyDeliveryError(res.status, json, false);
@@ -3241,24 +3321,40 @@
     }
   }
 
-  async function sendRawKey(key) {
-    if (!state.selectedWorkstreamId) return;
+  let keyQueue = Promise.resolve();
+  let keyGeneration = 0;
+
+  function cancelQueuedKeys() {
+    ++keyGeneration;
+    keyQueue = Promise.resolve();
+    state.interruptArmedUntil = 0;
+  }
+
+  async function sendRawKey(workstreamId, input, generation) {
+    if (generation !== keyGeneration) return;
+    if (state.view !== 'task' || state.taskTab !== 'terminal' || !state.connected ||
+        state.selectedWorkstreamId !== workstreamId || findWorkstream(workstreamId)?.workstream.tmuxActive === false) return;
     try {
-      const wsId = validateWorkstreamId(state.selectedWorkstreamId);
+      const wsId = validateWorkstreamId(workstreamId);
       const res = await apiFetch(`/api/workstreams/${wsId}/input`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: key, pressEnter: false })
+        body: JSON.stringify(input)
       });
-      if (!res.ok) {
-        const json = await res.json().catch(() => ({}));
+      const json = await res.json().catch(() => ({}));
+      if (generation !== keyGeneration) return;
+      if (!res.ok || !json.delivered) {
+        // Never send a queued Enter if a preceding arrow failed.
+        cancelQueuedKeys();
         showToast(friendlyDeliveryError(res.status, json, false));
       } else {
         scheduleFastTerminalUpdates();
       }
     } catch (err) {
+      if (generation !== keyGeneration) return;
+      cancelQueuedKeys();
       if (!err || err.code !== 'unauthorized') {
-        showToast('Could not send key — check connection.');
+        showToast(localize('Could not send key — check connection.'));
       }
     }
   }
@@ -3283,8 +3379,8 @@
   // Photo / Image Upload Attachment Chip (P0.2)
   // =========================================================================
 
-  function clearAttachment(revoke = true) {
-    if (state.pendingAttachment && state.pendingAttachment.previewUrl && revoke) {
+  function clearAttachment() {
+    if (state.pendingAttachment?.previewUrl) {
       URL.revokeObjectURL(state.pendingAttachment.previewUrl);
     }
     state.pendingAttachment = null;
@@ -3310,18 +3406,16 @@
         const MAX_DIM = 2048;
         let { width, height } = img;
 
-        if (width <= MAX_DIM && height <= MAX_DIM) {
+        // Safari may supply an HEIC photo even when it already fits.
+        const supported = /^image\/(png|jpe?g|gif|webp)$/i.test(file.type);
+        if (supported && width <= MAX_DIM && height <= MAX_DIM) {
           resolve({ blob: file, type: file.type || 'image/png' });
           return;
         }
 
-        if (width > height) {
-          height = Math.round((height * MAX_DIM) / width);
-          width = MAX_DIM;
-        } else {
-          width = Math.round((width * MAX_DIM) / height);
-          height = MAX_DIM;
-        }
+        const scale = Math.min(1, MAX_DIM / Math.max(width, height));
+        width = Math.max(1, Math.round(width * scale));
+        height = Math.max(1, Math.round(height * scale));
 
         const canvas = document.createElement('canvas');
         canvas.width = width;
@@ -3333,9 +3427,10 @@
         }
         ctx.drawImage(img, 0, 0, width, height);
 
-        const mime = (file.type === 'image/jpeg' || file.type === 'image/webp') ? file.type : 'image/png';
+        const mime = /^image\/(heif|heic|jpe?g)$/i.test(file.type) ? 'image/jpeg'
+          : file.type === 'image/webp' ? 'image/webp' : 'image/png';
         canvas.toBlob((blob) => {
-          resolve(blob ? { blob, type: mime } : { blob: file, type: file.type || 'image/png' });
+          resolve(blob ? { blob, type: blob.type || mime } : { blob: file, type: file.type || 'image/png' });
         }, mime, 0.85);
       };
 
@@ -3358,7 +3453,7 @@
     }
 
     const previewUrl = URL.createObjectURL(file);
-    state.pendingAttachment = {
+    const attachment = {
       file,
       name: file.name || 'Screenshot.png',
       previewUrl,
@@ -3366,6 +3461,7 @@
       path: null,
       error: null
     };
+    state.pendingAttachment = attachment;
     els.imageBtn.classList.add('uploading');
     els.imageBtn.disabled = true;
     renderComposerState();
@@ -3373,6 +3469,7 @@
     try {
       const wsId = validateWorkstreamId(state.selectedWorkstreamId);
       const { blob, type } = await downscaleImageIfNeeded(file);
+      if (state.pendingAttachment !== attachment) return;
 
       const res = await apiFetch(`/api/workstreams/${wsId}/image`, {
         method: 'POST',
@@ -3381,26 +3478,25 @@
       });
 
       const json = await res.json().catch(() => ({}));
+      if (state.pendingAttachment !== attachment) return;
       if (!res.ok || !json.ok || !json.path) {
-        throw new Error(json.error || `Upload failed (HTTP ${res.status})`);
+        if (res.status === 400) throw new Error(localize('Unsupported image. Try a JPEG or PNG.'));
+        throw new Error(json.error || localize('Upload failed (HTTP {status})', { status: res.status }));
       }
 
-      if (state.pendingAttachment && state.pendingAttachment.file === file) {
-        state.pendingAttachment.status = 'ready';
-        state.pendingAttachment.path = json.path;
-        state.pendingAttachment.error = null;
-      }
-      announce('Photo attached and ready to send');
+      attachment.status = 'ready';
+      attachment.path = json.path;
+      announce(localize('Photo attached and ready to send'));
     } catch (err) {
-      if (state.pendingAttachment && state.pendingAttachment.file === file) {
-        state.pendingAttachment.status = 'error';
-        state.pendingAttachment.error = (err && err.message) || 'Upload failed — tap Retry';
-      }
+      attachment.status = 'error';
+      attachment.error = (err && err.message) || localize('Upload failed — tap Retry');
     } finally {
-      els.imageBtn.classList.remove('uploading');
-      els.imageBtn.disabled = false;
-      if (els.imageInput) els.imageInput.value = '';
-      renderComposerState();
+      if (state.pendingAttachment === attachment) {
+        els.imageBtn.classList.remove('uploading');
+        els.imageBtn.disabled = false;
+        if (els.imageInput) els.imageInput.value = '';
+        renderComposerState();
+      }
     }
   }
 
@@ -3447,7 +3543,7 @@
 
     // If viewing a task that was removed, return gracefully to Inbox
     if (state.view === 'task' && state.selectedWorkstreamId && !findWorkstream(state.selectedWorkstreamId)) {
-      showToast('That workstream was closed on your Mac.');
+      showToast(localize('That workstream was closed on your Mac.'));
       navigateToHome(true);
       return;
     }
@@ -3549,78 +3645,156 @@
     }
   }
 
-  let isFetchingTerminal = false;
+  // Only the visible workstream may update the mirror. Hold the most recent
+  // snapshot while someone is reading scrollback or copying a selection.
+  let terminalRequest = null;
+  let terminalRefreshTimers = [];
+  let latestTerminalText = null;
+  let displayedTerminalText = null;
+  let displayedWrapMode = null;
+
+  function cancelTerminalRequest() {
+    terminalRequest?.abort();
+    terminalRequest = null;
+    terminalRefreshTimers.forEach(clearTimeout);
+    terminalRefreshTimers = [];
+  }
+
+  function resetTerminal() {
+    cancelTerminalRequest();
+    latestTerminalText = displayedTerminalText = null;
+    displayedWrapMode = null;
+    state.autoScroll = true;
+    els.scrollBottomBtn.hidden = true;
+    els.terminalMirror.textContent = localize('Loading terminal…');
+    els.terminalMirror.scrollLeft = 0;
+  }
+
   async function fetchCurrentTerminal() {
-    if (!state.selectedWorkstreamId || isFetchingTerminal) return;
+    if (!state.selectedWorkstreamId || terminalRequest) return;
     if (state.view !== 'task' || state.taskTab !== 'terminal') return;
     if (document.visibilityState !== 'visible') return;
-    isFetchingTerminal = true;
+    const wsId = validateWorkstreamId(state.selectedWorkstreamId);
+    const request = new AbortController();
+    terminalRequest = request;
     try {
-      const wsId = validateWorkstreamId(state.selectedWorkstreamId);
-      const res = await apiFetch(`/api/workstreams/${wsId}/terminal?lines=150`);
-      if (res.ok) {
-        const text = await res.text();
-        renderTerminal(text);
-      }
+      const query = state.wrapMode ? '?lines=150&join=1' : '?lines=150';
+      const res = await apiFetch('/api/workstreams/' + wsId + '/terminal' + query, { signal: request.signal });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const text = await res.text();
+      if (request.signal.aborted || state.selectedWorkstreamId !== wsId) return;
+      renderTerminal(text);
     } catch (err) {
-      console.error('Failed to fetch terminal:', err);
+      if (!request.signal.aborted && latestTerminalText === null && err.code !== 'unauthorized') {
+        els.terminalMirror.textContent = localize('Reconnecting to terminal…');
+      }
     } finally {
-      isFetchingTerminal = false;
+      if (terminalRequest === request) terminalRequest = null;
     }
   }
 
   function scheduleFastTerminalUpdates() {
     fetchCurrentTerminal();
-    setTimeout(fetchCurrentTerminal, 160);
-    setTimeout(fetchCurrentTerminal, 450);
-    setTimeout(fetchCurrentTerminal, 950);
+    terminalRefreshTimers.forEach(clearTimeout);
+    terminalRefreshTimers = [160, 450, 950].map(ms => setTimeout(fetchCurrentTerminal, ms));
+  }
+
+  function hasTerminalSelection(container = els.terminalMirror) {
+    const selection = window.getSelection();
+    return selection && !selection.isCollapsed && container.contains(selection.anchorNode);
+  }
+
+  function terminalProgress() {
+    const mirror = els.terminalMirror;
+    return mirror.scrollTop / Math.max(1, mirror.scrollHeight - mirror.clientHeight);
   }
 
   function renderTerminal(text) {
-    els.terminalMirror.innerHTML = ansiToHtml(text);
-    if (state.autoScroll) {
-      scrollToBottom();
+    const modeChanged = displayedWrapMode !== state.wrapMode;
+    // Clear affects this view only. Resume automatically with new output.
+    if (displayedTerminalText === null && latestTerminalText !== null && latestTerminalText !== text) {
+      state.autoScroll = true;
+      els.scrollBottomBtn.hidden = true;
+    }
+    latestTerminalText = text;
+    if (hasTerminalSelection() || (!modeChanged && (!state.autoScroll || displayedTerminalText === text))) return;
+    const progress = state.autoScroll ? 1 : terminalProgress();
+    displayedTerminalText = text;
+    displayedWrapMode = state.wrapMode;
+    els.terminalMirror.innerHTML = ansiToHtml(text, state.wrapMode);
+    restoreTerminalScroll(progress);
+  }
+
+  let followedHeight = 0;
+  function scrollToBottom() {
+    const mirror = els.terminalMirror;
+    followedHeight = mirror.clientHeight;
+    const last = mirror.lastElementChild;
+    if (!followedHeight || !last) return;
+
+    // Fit whole rows between the header and keyboard. Only adjust the space
+    // after the last line, so scrolling back to read never moves earlier text.
+    const css = getComputedStyle(mirror);
+    const top = last.offsetTop + last.offsetHeight + parseFloat(css.paddingBottom) - followedHeight;
+    let first = last;
+    while (first && first.offsetTop > top) first = first.previousElementSibling;
+    let space = 0;
+    if (first?.firstChild && first.offsetTop + first.offsetHeight > top) {
+      const rows = Math.max(1, Math.round(first.offsetHeight / parseFloat(css.lineHeight)));
+      const lineHeight = first.offsetHeight / rows;
+      const cut = (top - first.offsetTop) % lineHeight;
+      if (cut > 0) space = lineHeight - cut;
+    }
+    last.style.marginBottom = space + 'px';
+    mirror.scrollTop = mirror.scrollHeight;
+  }
+
+  function restoreTerminalScroll(progress) {
+    if (state.autoScroll) scrollToBottom();
+    else {
+      const mirror = els.terminalMirror;
+      mirror.scrollTop = progress * (mirror.scrollHeight - mirror.clientHeight);
     }
   }
 
-  function scrollToBottom() {
-    els.terminalMirror.scrollTop = els.terminalMirror.scrollHeight;
+  function followTerminal() {
+    state.autoScroll = true;
+    els.scrollBottomBtn.hidden = true;
+    if (latestTerminalText !== null) renderTerminal(latestTerminalText);
+    scrollToBottom();
+  }
+
+  function setTerminalSettingsOpen(open) {
+    els.terminalSettings.hidden = !open;
+    els.terminalSettingsBtn.setAttribute('aria-expanded', String(open));
   }
 
   function updateTerminalViewMode() {
-    if (state.wrapMode) {
-      els.terminalMirror.classList.add('wrap-mode');
-      els.terminalMirror.classList.remove('raw-mode');
-      if (els.btnToggleWrap) {
-        els.btnToggleWrap.textContent = 'Wrap ↩';
-        els.btnToggleWrap.classList.add('active');
-      }
-    } else {
-      els.terminalMirror.classList.remove('wrap-mode');
-      els.terminalMirror.classList.add('raw-mode');
-      if (els.btnToggleWrap) {
-        els.btnToggleWrap.textContent = 'Scroll ⇄';
-        els.btnToggleWrap.classList.remove('active');
-      }
-    }
-    els.terminalMirror.style.fontSize = `${state.fontSize}px`;
-    if (els.btnFontSize) {
-      els.btnFontSize.textContent = `Aa ${state.fontSize}px`;
-    }
+    const mirror = els.terminalMirror;
+    const progress = terminalProgress();
+    mirror.classList.toggle('wrap-mode', state.wrapMode);
+    mirror.classList.toggle('raw-mode', !state.wrapMode);
+    mirror.style.fontSize = state.fontSize + 'px';
+    els.taskActivityBody.style.fontSize = state.fontSize + 'px';
+    els.btnToggleWrap.setAttribute('aria-pressed', String(state.wrapMode));
+    els.terminalFontSize.value = state.fontSize + ' px';
+    els.btnFontSmaller.disabled = state.fontSize <= 12;
+    els.btnFontLarger.disabled = state.fontSize >= 20;
+    if (state.wrapMode) mirror.scrollLeft = 0;
+    restoreTerminalScroll(progress);
   }
 
   function toggleWrapMode() {
     state.wrapMode = !state.wrapMode;
-    safeStorageSet(localStorage, 'dockyard_term_wrap', state.wrapMode ? 'true' : 'false');
+    safeStorageSet(localStorage, 'dockyard_term_wrap', String(state.wrapMode));
+    cancelTerminalRequest();
     updateTerminalViewMode();
+    fetchCurrentTerminal();
   }
 
-  function cycleFontSize() {
-    const sizes = [10.5, 11.5, 13];
-    let currentIndex = sizes.indexOf(state.fontSize);
-    if (currentIndex === -1) currentIndex = 1;
-    state.fontSize = sizes[(currentIndex + 1) % sizes.length];
-    safeStorageSet(localStorage, 'dockyard_term_fontsize', state.fontSize.toString());
+  function changeTerminalSize(delta) {
+    state.fontSize = Math.max(12, Math.min(20, state.fontSize + delta));
+    safeStorageSet(localStorage, 'dockyard_term_fontsize', String(state.fontSize));
     updateTerminalViewMode();
   }
 
@@ -3628,13 +3802,32 @@
   // Accessible Drawer & Modals (PR #290 compliant + zero native dialogs)
   // =========================================================================
 
+  // Inert also prevents VoiceOver and keyboard users from activating a
+  // background action while the drawer, a sheet or a nested dialog is open.
+  function updateLayerAccess() {
+    const dialogs = [els.tokenModal, els.confirmModal, els.newWsModal, els.connectionModal, els.pushModal];
+    const dialog = dialogs.find(node => !node.hidden);
+    const drawerOpen = els.sidebarDrawer.classList.contains('open');
+    for (const node of dialogs) node.inert = Boolean(dialog && node !== dialog);
+    els.promptsSheet.inert = Boolean(dialog) || !state.isPromptsSheetOpen;
+    els.sidebarDrawer.inert = Boolean(dialog) || state.isPromptsSheetOpen || !drawerOpen;
+    const covered = Boolean(dialog) || state.isPromptsSheetOpen || drawerOpen;
+    for (const node of [els.header, els.connectionBanner, els.viewHome, els.viewTask]) node.inert = covered;
+  }
+
+  function setModalOpen(dialog, open) {
+    dialog.hidden = !open;
+    updateLayerAccess();
+  }
+
   function openSidebar(triggerEl = els.menuBtn) {
+    renderSidebar();
     state.lastDrawerTrigger = triggerEl || els.menuBtn;
-    els.sidebarDrawer.inert = false;
     els.sidebarDrawer.setAttribute('aria-hidden', 'false');
     els.menuBtn.setAttribute('aria-expanded', 'true');
     els.sidebarDrawer.classList.add('open');
     els.sidebarOverlay.classList.add('open');
+    updateLayerAccess();
     els.drawerCloseBtn.focus();
   }
 
@@ -3642,7 +3835,7 @@
     const wasOpen = els.sidebarDrawer.classList.contains('open');
     els.sidebarDrawer.classList.remove('open');
     els.sidebarOverlay.classList.remove('open');
-    els.sidebarDrawer.inert = true;
+    updateLayerAccess();
     els.sidebarDrawer.setAttribute('aria-hidden', 'true');
     els.menuBtn.setAttribute('aria-expanded', 'false');
     if (wasOpen) {
@@ -3662,8 +3855,8 @@
       pi: 'Pi'
     };
     const host = state.host || {};
-    const agentName = agentMap[host.defaultAgent] || (host.defaultAgent ? host.defaultAgent : 'Default agent');
-    const bypassText = host.defaultBypass ? 'YOLO permissions' : 'Default permissions';
+    const agentName = agentMap[host.defaultAgent] || (host.defaultAgent ? host.defaultAgent : localize('Default agent'));
+    const bypassText = host.defaultBypass ? localize('YOLO permissions') : localize('Default permissions');
     els.modalDefaultsText.textContent = `${agentName} • ${bypassText}`;
   }
 
@@ -3682,34 +3875,32 @@
       for (const p of state.projects) {
         const opt = document.createElement('option');
         opt.value = p.id;
-        opt.textContent = p.name || 'Untitled Project';
+        opt.textContent = p.name || localize('Untitled Project');
         els.wsProjectSelect.appendChild(opt);
       }
       els.wsProjectSelect.value = targetProject.id;
     } else {
       els.modalProjectSelectWrap.hidden = true;
       els.modalProjectName.hidden = false;
-      els.modalProjectName.textContent = targetProject.name || 'Untitled Project';
+      els.modalProjectName.textContent = targetProject.name || localize('Untitled Project');
     }
 
-    const suggested = generateRandomWorkstreamName();
-    els.wsNameInput.value = suggested;
-    els.wsNameInput.placeholder = suggested;
+    // Let the first keystroke replace the suggestion, even on iOS where
+    // tapping a preselected value moves the caret instead.
+    els.wsNameInput.value = '';
+    els.wsNameInput.placeholder = generateRandomWorkstreamName();
     updateModalDefaultsText();
-    els.newWsModal.hidden = false;
-    setTimeout(() => {
-      els.wsNameInput.focus();
-      els.wsNameInput.select();
-    }, 40);
+    setModalOpen(els.newWsModal, true);
+    els.wsNameInput.focus({preventScroll: true});
   }
 
   function closeNewWorkstreamModal() {
     const wasOpen = !els.newWsModal.hidden;
     state.activeNewWsProjectId = null;
-    els.newWsModal.hidden = true;
+    setModalOpen(els.newWsModal, false);
     els.newWsError.hidden = true;
     els.modalSubmitBtn.disabled = false;
-    els.modalSubmitBtn.textContent = 'Create';
+    els.modalSubmitBtn.textContent = localize('Create');
     if (wasOpen && state.lastModalTrigger && typeof state.lastModalTrigger.focus === 'function') {
       state.lastModalTrigger.focus();
     }
@@ -3722,9 +3913,9 @@
       : state.activeNewWsProjectId;
     if (!projectId || els.modalSubmitBtn.disabled) return;
 
-    const requestedName = (els.wsNameInput.value || '').trim();
+    const requestedName = els.wsNameInput.value.trim() || els.wsNameInput.placeholder;
     els.modalSubmitBtn.disabled = true;
-    els.modalSubmitBtn.textContent = 'Creating…';
+    els.modalSubmitBtn.textContent = localize('Creating…');
     els.newWsError.hidden = true;
 
     try {
@@ -3756,35 +3947,35 @@
         openTask(data.workstream.id, { tab: 'overview' });
         fetchStatusSilently();
       } else {
-        els.newWsError.textContent = data.error || 'Could not create workstream.';
+        els.newWsError.textContent = data.error || localize('Could not create workstream.');
         els.newWsError.hidden = false;
         els.modalSubmitBtn.disabled = false;
-        els.modalSubmitBtn.textContent = 'Create';
+        els.modalSubmitBtn.textContent = localize('Create');
       }
     } catch (err) {
-      els.newWsError.textContent = (err && err.message) || 'Network error while creating workstream.';
+      els.newWsError.textContent = (err && err.message) || localize('Network error while creating workstream.');
       els.newWsError.hidden = false;
       els.modalSubmitBtn.disabled = false;
-      els.modalSubmitBtn.textContent = 'Create';
+      els.modalSubmitBtn.textContent = localize('Create');
     }
   }
 
   function openArchiveModal(proj, ws, triggerEl) {
     state.lastModalTrigger = triggerEl || document.activeElement;
     state.pendingArchiveTarget = { project: proj, workstream: ws };
-    els.confirmModalTitle.textContent = `Archive "${ws.name}"?`;
-    els.confirmModalBody.textContent = 'This stops the workstream session and removes it from your active list. Your git worktree and branch remain safely on disk.';
+    els.confirmModalTitle.textContent = localize('Archive "{name}"?', ws);
+    els.confirmModalBody.textContent = localize('This stops the workstream session and removes it from your active list. Your git worktree and branch remain safely on disk.');
     els.confirmModalError.hidden = true;
     els.confirmOkBtn.disabled = false;
-    els.confirmOkBtn.textContent = 'Archive';
-    els.confirmModal.hidden = false;
+    els.confirmOkBtn.textContent = localize('Archive');
+    setModalOpen(els.confirmModal, true);
     els.confirmCancelBtn.focus();
   }
 
   function closeArchiveModal() {
     const wasOpen = !els.confirmModal.hidden;
     state.pendingArchiveTarget = null;
-    els.confirmModal.hidden = true;
+    setModalOpen(els.confirmModal, false);
     els.confirmModalError.hidden = true;
     if (wasOpen && state.lastModalTrigger && typeof state.lastModalTrigger.focus === 'function') {
       state.lastModalTrigger.focus();
@@ -3796,7 +3987,7 @@
     if (!target || els.confirmOkBtn.disabled) return;
 
     els.confirmOkBtn.disabled = true;
-    els.confirmOkBtn.textContent = 'Archiving…';
+    els.confirmOkBtn.textContent = localize('Archiving…');
     els.confirmModalError.hidden = true;
 
     try {
@@ -3804,7 +3995,7 @@
       const res = await apiFetch(`/api/workstreams/${wsId}/close`, { method: 'POST' });
       if (!res.ok) {
         const json = await res.json().catch(() => ({}));
-        throw new Error(json.error || `Archive failed (HTTP ${res.status})`);
+        throw new Error(json.error || localize('Archive failed (HTTP {status})', { status: res.status }));
       }
 
       if (target.project.workstreams) {
@@ -3818,12 +4009,12 @@
       } else {
         renderAll();
       }
-      showToast(`Archived ${target.workstream.name}`);
+      showToast(localize('Archived {name}', target.workstream));
     } catch (err) {
-      els.confirmModalError.textContent = (err && err.message) || 'Could not archive workstream.';
+      els.confirmModalError.textContent = (err && err.message) || localize('Could not archive workstream.');
       els.confirmModalError.hidden = false;
       els.confirmOkBtn.disabled = false;
-      els.confirmOkBtn.textContent = 'Archive';
+      els.confirmOkBtn.textContent = localize('Archive');
     }
   }
 
@@ -3834,7 +4025,7 @@
     if (els.tokenFallbackDetails) els.tokenFallbackDetails.open = false;
     els.tokenInput.value = authToken || '';
     els.tokenError.hidden = true;
-    els.tokenModal.hidden = false;
+    setModalOpen(els.tokenModal, true);
     setTimeout(() => {
       if (els.pairCodeInput) {
         els.pairCodeInput.focus();
@@ -3845,12 +4036,12 @@
   }
 
   function closeTokenModal() {
-    els.tokenModal.hidden = true;
+    setModalOpen(els.tokenModal, false);
     els.tokenError.hidden = true;
     state.isPairing = false;
     if (els.pairCodeSubmitBtn) {
       els.pairCodeSubmitBtn.disabled = false;
-      els.pairCodeSubmitBtn.textContent = 'Pair Device';
+      els.pairCodeSubmitBtn.textContent = localize('Pair Device');
     }
     if (state.lastModalTrigger && typeof state.lastModalTrigger.focus === 'function') {
       state.lastModalTrigger.focus();
@@ -3861,7 +4052,7 @@
     if (state.isPairing) return;
     const digits = normalizePairingCodeInput(rawValue);
     if (digits.length !== 6) {
-      els.tokenError.textContent = 'Enter all 6 digits shown in Dockyard on your Mac.';
+      els.tokenError.textContent = localize('Enter all 6 digits shown in Dockyard on your Mac.');
       els.tokenError.hidden = false;
       return;
     }
@@ -3870,7 +4061,7 @@
     els.tokenError.hidden = true;
     if (els.pairCodeSubmitBtn) {
       els.pairCodeSubmitBtn.disabled = true;
-      els.pairCodeSubmitBtn.textContent = 'Pairing…';
+      els.pairCodeSubmitBtn.textContent = localize('Pairing…');
     }
 
     try {
@@ -3887,10 +4078,10 @@
         closeTokenModal();
         state.wsState = 'connecting';
         renderConnectionUI();
-        showToast('Paired with Dockyard Mac');
+        showToast(localize('Paired with Dockyard Mac'));
         fetchInitialStatus().then(() => setupWebSocket());
       } else {
-        els.tokenError.textContent = data.error || 'Code did not match or expired. Check Dockyard on your Mac.';
+        els.tokenError.textContent = data.error || localize('Code did not match or expired. Check Dockyard on your Mac.');
         els.tokenError.hidden = false;
         if (els.pairCodeInput) {
           els.pairCodeInput.focus();
@@ -3898,13 +4089,13 @@
         }
       }
     } catch (_) {
-      els.tokenError.textContent = 'Could not reach your Mac. Check that both devices are on the same network.';
+      els.tokenError.textContent = localize('Could not reach your Mac. Check that both devices are on the same network.');
       els.tokenError.hidden = false;
     } finally {
       state.isPairing = false;
       if (els.pairCodeSubmitBtn) {
         els.pairCodeSubmitBtn.disabled = false;
-        els.pairCodeSubmitBtn.textContent = 'Pair Device';
+        els.pairCodeSubmitBtn.textContent = localize('Pair Device');
       }
     }
   }
@@ -3914,10 +4105,10 @@
     els.connectionDetailsList.replaceChildren();
 
     const rows = [
-      ['Host', state.host?.name || 'Not connected'],
-      ['Link', state.wsState === 'live' ? 'Live WebSocket' : (state.connected ? 'Polling' : 'Disconnected')],
-      ['Last confirmed', state.lastConfirmedAt ? formatRelativeTime(state.lastConfirmedAt) : 'Never'],
-      ['Tmux sessions', state.host ? (state.host.tmuxInstalled ? (state.host.tmuxEnabled ? 'Enabled' : 'Disabled in Settings') : 'Not installed') : 'Unknown']
+      [localize('Host'), state.host?.name || localize('Not connected')],
+      [localize('Link'), state.wsState === 'live' ? localize('Live WebSocket') : (state.connected ? localize('Polling') : localize('Disconnected'))],
+      [localize('Last confirmed'), state.lastConfirmedAt ? formatRelativeTime(state.lastConfirmedAt) : localize('Never')],
+      [localize('Tmux sessions'), state.host ? (state.host.tmuxInstalled ? (state.host.tmuxEnabled ? localize('Enabled') : localize('Disabled in Settings')) : localize('Not installed')) : localize('Unknown')]
     ];
 
     for (const [label, value] of rows) {
@@ -3929,21 +4120,21 @@
       els.connectionDetailsList.appendChild(dd);
     }
 
-    els.connectionModal.hidden = false;
+    setModalOpen(els.connectionModal, true);
     els.connectionRefreshBtn.focus();
   }
 
   function closeConnectionModal() {
-    els.connectionModal.hidden = true;
+    setModalOpen(els.connectionModal, false);
     if (state.lastModalTrigger && typeof state.lastModalTrigger.focus === 'function') {
       state.lastModalTrigger.focus();
     }
   }
 
   function closeAnyOpenModal() {
+    if (!els.tokenModal.hidden) { closeTokenModal(); return true; }
     if (!els.newWsModal.hidden) { closeNewWorkstreamModal(); return true; }
     if (!els.confirmModal.hidden) { closeArchiveModal(); return true; }
-    if (!els.tokenModal.hidden) { closeTokenModal(); return true; }
     if (!els.connectionModal.hidden) { closeConnectionModal(); return true; }
     if (els.pushModal && !els.pushModal.hidden) { closePushModal(); return true; }
     return false;
@@ -4002,7 +4193,7 @@
     }
     els.pushBtn.setAttribute(
       'aria-label',
-      isActive ? 'Mobile push notifications active' : 'Enable mobile push notifications'
+      isActive ? localize('Mobile push notifications active') : localize('Enable mobile push notifications')
     );
   }
 
@@ -4032,39 +4223,39 @@
 
     if (env.status === 'insecure') {
       els.pushStatusCard.classList.add('warning');
-      els.pushStatusTitle.textContent = 'HTTPS required for Push';
-      els.pushStatusSubtitle.textContent = 'Apple and browsers only allow Web Push over HTTPS. Open your custom HTTPS domain (instead of a local http:// IP) to enable notifications.';
+      els.pushStatusTitle.textContent = localize('HTTPS required for Push');
+      els.pushStatusSubtitle.textContent = localize('Apple and browsers only allow Web Push over HTTPS. Open your custom HTTPS domain (instead of a local http:// IP) to enable notifications.');
     } else if (env.status === 'ios_needs_install') {
       els.pushStatusCard.classList.add('warning');
-      els.pushStatusTitle.textContent = 'Add to Home Screen first';
-      els.pushStatusSubtitle.textContent = 'On iPhone and iPad, Apple only delivers Web Push notifications to web apps opened from the Home Screen.';
+      els.pushStatusTitle.textContent = localize('Add to Home Screen first');
+      els.pushStatusSubtitle.textContent = localize('On iPhone and iPad, Apple only delivers Web Push notifications to web apps opened from the Home Screen.');
       if (els.pushIosGuide) els.pushIosGuide.hidden = false;
     } else if (env.status === 'unsupported') {
       els.pushStatusCard.classList.add('error');
-      els.pushStatusTitle.textContent = 'Not supported in this browser';
-      els.pushStatusSubtitle.textContent = 'Update to iOS 16.4+ or open Dockyard in a browser with Service Worker and Push API support.';
+      els.pushStatusTitle.textContent = localize('Not supported in this browser');
+      els.pushStatusSubtitle.textContent = localize('Update to iOS 16.4+ or open Dockyard in a browser with Service Worker and Push API support.');
     } else if (env.status === 'denied') {
       els.pushStatusCard.classList.add('error');
-      els.pushStatusTitle.textContent = 'Notifications blocked on this device';
-      els.pushStatusSubtitle.textContent = 'Re-enable notifications for Dockyard in your device Settings → Notifications, then return here.';
+      els.pushStatusTitle.textContent = localize('Notifications blocked on this device');
+      els.pushStatusSubtitle.textContent = localize('Re-enable notifications for Dockyard in your device Settings → Notifications, then return here.');
     } else if (isSubscribed) {
       if (state.pushEnabledOnServer) {
         els.pushStatusCard.classList.add('active');
-        els.pushStatusTitle.textContent = 'Push active on this device';
-        els.pushStatusSubtitle.textContent = 'Your Mac will push alerts here when a workstream needs input, finishes a turn, or stops with an error.';
+        els.pushStatusTitle.textContent = localize('Push active on this device');
+        els.pushStatusSubtitle.textContent = localize('Your Mac will push alerts here when a workstream needs input, finishes a turn, or stops with an error.');
       } else {
         els.pushStatusCard.classList.add('warning');
-        els.pushStatusTitle.textContent = 'Paused in Dockyard Mac Settings';
-        els.pushStatusSubtitle.textContent = 'This device is subscribed, but mobile push is toggled off in Dockyard Mac → Settings → Mobile Companion.';
+        els.pushStatusTitle.textContent = localize('Paused in Dockyard Mac Settings');
+        els.pushStatusSubtitle.textContent = localize('This device is subscribed, but mobile push is toggled off in Dockyard Mac → Settings → Mobile Companion.');
       }
       if (els.pushTestBtn) els.pushTestBtn.hidden = false;
       if (els.pushDisableBtn) els.pushDisableBtn.hidden = false;
     } else {
-      els.pushStatusTitle.textContent = 'Ready to enable';
-      els.pushStatusSubtitle.textContent = 'Get native lock-screen notifications straight from your Mac when agents wait for approval or finish — zero cloud required.';
+      els.pushStatusTitle.textContent = localize('Ready to enable');
+      els.pushStatusSubtitle.textContent = localize('Get native lock-screen notifications straight from your Mac when agents wait for approval or finish — zero cloud required.');
       if (els.pushEnableBtn) {
         els.pushEnableBtn.hidden = false;
-        els.pushEnableBtn.textContent = state.pushBusy ? 'Enabling…' : 'Enable Push';
+        els.pushEnableBtn.textContent = state.pushBusy ? localize('Enabling…') : localize('Enable Push');
       }
     }
   }
@@ -4073,13 +4264,15 @@
     if (!els.pushModal) return;
     setPushFeedback('');
     renderPushModal();
-    openModal(els.pushModal, els.pushBtn);
+    setModalOpen(els.pushModal, true);
+    els.pushCloseBtn.focus();
     refreshLocalPushSubscription(true);
   }
 
   function closePushModal() {
     if (!els.pushModal) return;
-    closeModal(els.pushModal);
+    setModalOpen(els.pushModal, false);
+    els.pushBtn.focus();
   }
 
   async function registerPushServiceWorker() {
@@ -4141,18 +4334,18 @@
       let vapidKey = state.pushVapidPublicKey;
       if (!vapidKey) {
         const cfgRes = await apiFetch('/api/push/config');
-        if (!cfgRes.ok) throw new Error(`Server error (HTTP ${cfgRes.status})`);
+        if (!cfgRes.ok) throw new Error(localize('Server error (HTTP {status})', { status: cfgRes.status }));
         const cfg = await cfgRes.json();
         vapidKey = cfg.vapidPublicKey;
         state.pushVapidPublicKey = vapidKey;
       }
       if (!vapidKey) {
-        throw new Error('Could not fetch VAPID public key from your Mac.');
+        throw new Error(localize('Could not fetch VAPID public key from your Mac.'));
       }
 
       const permission = await Notification.requestPermission();
       if (permission !== 'granted') {
-        setPushFeedback('Notification permission was not granted.', 'error');
+        setPushFeedback(localize('Notification permission was not granted.'), 'error');
         return;
       }
 
@@ -4170,7 +4363,7 @@
 
       const subJSON = sub.toJSON();
       if (!subJSON || !subJSON.endpoint || !subJSON.keys || !subJSON.keys.p256dh || !subJSON.keys.auth) {
-        throw new Error('Browser did not return encryption keys for push subscription.');
+        throw new Error(localize('Browser did not return encryption keys for push subscription.'));
       }
 
       const res = await apiFetch('/api/push/subscribe', {
@@ -4184,17 +4377,17 @@
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.ok) {
-        throw new Error(json.error || `Failed to save subscription (HTTP ${res.status})`);
+        throw new Error(json.error || localize('Failed to save subscription (HTTP {status})', { status: res.status }));
       }
 
       state.pushSubscription = sub;
       if (typeof json.subscriptionCount === 'number') state.pushSubscriptionCount = json.subscriptionCount;
       renderPushHeaderIndicator();
-      setPushFeedback('Push notifications enabled! Tap "Send Test" to verify lock-screen delivery.', 'success');
-      showToast('Push notifications enabled');
+      setPushFeedback(localize('Push notifications enabled! Tap "Send Test" to verify lock-screen delivery.'), 'success');
+      showToast(localize('Push notifications enabled'));
     } catch (err) {
       console.error('Enable push failed:', err);
-      setPushFeedback((err && err.message) || 'Could not enable push notifications.', 'error');
+      setPushFeedback((err && err.message) || localize('Could not enable push notifications.'), 'error');
     } finally {
       state.pushBusy = false;
       renderPushModal();
@@ -4222,8 +4415,8 @@
       }
       state.pushSubscription = null;
       renderPushHeaderIndicator();
-      setPushFeedback('Push notifications disabled on this device.', '');
-      showToast('Push disabled');
+      setPushFeedback(localize('Push notifications disabled on this device.'), '');
+      showToast(localize('Push disabled'));
     } finally {
       state.pushBusy = false;
       renderPushModal();
@@ -4233,7 +4426,7 @@
   async function sendTestMobilePush() {
     if (state.pushBusy || !state.pushSubscription) return;
     state.pushBusy = true;
-    setPushFeedback('Sending test push through Apple / browser push service…');
+    setPushFeedback(localize('Sending test push through Apple / browser push service…'));
     renderPushModal();
 
     try {
@@ -4244,16 +4437,16 @@
       });
       const json = await res.json().catch(() => ({}));
       if (res.ok && json.ok) {
-        setPushFeedback('Test push delivered! Check your notification center.', 'success');
+        setPushFeedback(localize('Test push delivered! Check your notification center.'), 'success');
       } else {
-        setPushFeedback(json.error || 'Could not deliver test push.', 'error');
+        setPushFeedback(json.error || localize('Could not deliver test push.'), 'error');
         if (json.removedExpired > 0) {
           state.pushSubscription = null;
           renderPushHeaderIndicator();
         }
       }
     } catch (err) {
-      setPushFeedback((err && err.message) || 'Network error sending test push.', 'error');
+      setPushFeedback((err && err.message) || localize('Network error sending test push.'), 'error');
     } finally {
       state.pushBusy = false;
       renderPushModal();
@@ -4268,7 +4461,11 @@
     const ta = els.promptInput;
     if (!ta) return;
     ta.style.height = 'auto';
-    ta.style.height = `${Math.min(124, Math.max(44, ta.scrollHeight))}px`;
+    ta.style.height = ta.scrollHeight + 'px';
+    if (ta.selectionStart === ta.value.length) ta.scrollTop = ta.scrollHeight;
+    // Measuring a multiline draft briefly shrinks it back to one row.
+    // WebKit can clamp the mirror scroll position during that layout.
+    if (state.taskTab === 'terminal' && state.autoScroll) scrollToBottom();
   }
 
   function onComposerInputChanged() {
@@ -4276,8 +4473,8 @@
     if (state.selectedWorkstreamId) {
       saveDraftForWorkstream(state.selectedWorkstreamId, els.promptInput.value);
     }
-    if (state.failedSendInfo && state.failedSendInfo.type === 'error') {
-      // Editing text after an error clears stale failure banner while keeping draft
+    if (state.failedSendInfo && state.failedSendInfo.type !== 'info') {
+      // Editing starts a new message.
       state.failedSendInfo = null;
     }
     renderComposerState();
@@ -4376,7 +4573,12 @@
   els.drawerCloseBtn.addEventListener('click', closeSidebar);
   els.sidebarOverlay.addEventListener('click', closeSidebar);
   els.drawerInboxBtn.addEventListener('click', () => navigateToHome(true));
-  els.backInboxBtn.addEventListener('click', () => navigateToHome(true));
+  els.backInboxBtn.addEventListener('click', () => {
+    // Reuse the original entry on internal visits. Deep links must stay
+    // inside the Companion even if the previous page was another site.
+    if (history.state?.dockyardFromInbox && parseTaskIdFromHash()) history.back();
+    else navigateToHome(true);
+  });
 
   els.connectionPill.addEventListener('click', openConnectionModal);
   els.btnReconnect.addEventListener('click', () => {
@@ -4392,6 +4594,7 @@
   els.homeFilters.querySelectorAll('.filter-pill').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.homeFilter = btn.dataset.filter || 'all';
+      els.viewHome.scrollTop = 0;
       renderHomeInbox();
     });
   });
@@ -4432,13 +4635,14 @@
     els.promptInput.focus();
   });
 
-  els.btnInterruptSafe.addEventListener('click', () => {
+  function requestInterrupt() {
     const now = Date.now();
     if (now < state.interruptArmedUntil) {
       state.interruptArmedUntil = 0;
       sendAction('interrupt');
     } else {
       state.interruptArmedUntil = now + 4000;
+      if (state.taskTab === 'terminal') showToast(localize('Tap again to interrupt (Ctrl+C)'));
       renderTaskOverview();
       setTimeout(() => {
         if (Date.now() >= state.interruptArmedUntil) {
@@ -4447,20 +4651,21 @@
         }
       }, 4100);
     }
-  });
+  }
+  els.btnInterruptSafe.addEventListener('click', requestInterrupt);
 
   // Composer events
   els.promptInput.addEventListener('input', onComposerInputChanged);
   els.promptInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       sendPrompt();
     }
   });
-  els.sendBtn.addEventListener('click', sendPrompt);
+  els.sendBtn.addEventListener('click', () => sendPrompt());
   els.micBtn.addEventListener('click', toggleVoiceDictation);
 
-  els.composerRetryBtn.addEventListener('click', sendPrompt);
+  els.composerRetryBtn.addEventListener('click', () => sendPrompt(state.failedSendInfo?.retryQuickPayload));
   els.composerDismissBtn.addEventListener('click', () => {
     state.failedSendInfo = null;
     renderComposerState();
@@ -4476,37 +4681,87 @@
       uploadImageFile(state.pendingAttachment.file);
     }
   });
-  els.attachmentRemoveBtn.addEventListener('click', () => clearAttachment(true));
+  els.attachmentRemoveBtn.addEventListener('click', () => clearAttachment());
 
   els.promptInput.addEventListener('paste', handlePaste);
   document.addEventListener('paste', handlePaste);
 
-  // Terminal quick keys & scroll
-  document.querySelectorAll('.key-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const key = btn.dataset.key;
-      if (key === 'ctrl-c') sendAction('interrupt');
-      else if (key === 'enter') sendRawKey('\n');
-      else if (key === 'tab') sendRawKey('\t');
-      else if (key === 'esc') sendRawKey('\x1b');
-      else if (key === 'clear') els.terminalMirror.replaceChildren();
-      else if (key === 'wrap') toggleWrapMode();
-      else if (key === 'font-size') cycleFontSize();
-    });
+  // Keep the keyboard in place when using the terminal accessory keys.
+  els.terminalKeys.addEventListener('pointerdown', event => {
+    if (document.activeElement === els.promptInput) event.preventDefault();
+  });
+  els.terminalKeys.addEventListener('click', event => {
+    const button = event.target.closest('[data-key]');
+    if (!button || button.disabled) return;
+    const key = button.dataset.key;
+    if (key === 'ctrl-c') {
+      requestInterrupt();
+      return;
+    }
+    const input = terminalKeyInput(key);
+    if (!input) return;
+    if (state.interruptArmedUntil) {
+      state.interruptArmedUntil = 0;
+      document.getElementById('usage-toast')?.classList.remove('visible');
+      button.parentElement.querySelector('.armed')?.classList.remove('armed');
+    }
+    // Preserve tap order for sequences such as Down, Down, Enter.
+    const wsId = state.selectedWorkstreamId;
+    const generation = keyGeneration;
+    keyQueue = keyQueue.then(() => sendRawKey(wsId, input, generation));
+  });
+
+  els.terminalSettingsBtn.addEventListener('click', () => setTerminalSettingsOpen(els.terminalSettings.hidden));
+  els.btnFontSmaller.addEventListener('click', () => changeTerminalSize(-1));
+  els.btnFontLarger.addEventListener('click', () => changeTerminalSize(1));
+  els.btnToggleWrap.addEventListener('click', toggleWrapMode);
+  els.btnClearTerminal.addEventListener('click', () => {
+    displayedTerminalText = null;
+    els.terminalMirror.replaceChildren();
+    setTerminalSettingsOpen(false);
+    state.autoScroll = false;
+    els.scrollBottomBtn.hidden = false;
   });
 
   els.terminalMirror.addEventListener('scroll', () => {
-    const threshold = 40;
-    const isAtBottom = els.terminalMirror.scrollHeight - els.terminalMirror.scrollTop - els.terminalMirror.clientHeight <= threshold;
-    state.autoScroll = isAtBottom;
-    els.scrollBottomBtn.classList.toggle('visible', !isAtBottom);
+    const mirror = els.terminalMirror;
+    if (!mirror.clientHeight || displayedTerminalText === null) return;
+    if (state.autoScroll && mirror.clientHeight !== followedHeight) {
+      scrollToBottom();
+      return;
+    }
+    const atBottom = mirror.scrollHeight - mirror.scrollTop - mirror.clientHeight <= 12;
+    if (atBottom && !state.autoScroll) followTerminal();
+    else if (!atBottom) {
+      state.autoScroll = false;
+      els.scrollBottomBtn.hidden = false;
+    }
+  }, {passive: true});
+
+  els.scrollBottomBtn.addEventListener('click', followTerminal);
+  document.addEventListener('selectionchange', () => {
+    if (state.view === 'task' && state.taskTab === 'terminal' && state.autoScroll &&
+        latestTerminalText !== null && !hasTerminalSelection()) renderTerminal(latestTerminalText);
   });
 
-  els.scrollBottomBtn.addEventListener('click', () => {
-    scrollToBottom();
-    state.autoScroll = true;
-    els.scrollBottomBtn.classList.remove('visible');
-  });
+  // Keyboard, multiline drafts, attachments and display controls all resize
+  // the mirror independently of window resize events.
+  if ('ResizeObserver' in window) {
+    // WebKit can report a zero-width title on the first frame after navigation.
+    new ResizeObserver(fitTaskTitle).observe(els.taskTitleWrap);
+    new ResizeObserver(() => {
+      if (state.autoScroll && !hasTerminalSelection()) scrollToBottom();
+    }).observe(els.terminalMirror);
+    // Rotation and dictation support change the available line width.
+    let inputWidth;
+    new ResizeObserver(([entry]) => {
+      const { width } = entry.contentRect;
+      if (width && width !== inputWidth) {
+        inputWidth = width;
+        requestAnimationFrame(autoResizeTextarea);
+      }
+    }).observe(els.promptInput);
+  }
 
   // Modals
   els.newWsModal.addEventListener('click', (e) => { if (e.target === els.newWsModal) closeNewWorkstreamModal(); });
@@ -4514,9 +4769,9 @@
   els.modalCancelBtn.addEventListener('click', closeNewWorkstreamModal);
   els.newWsForm.addEventListener('submit', handleNewWorkstreamSubmit);
   els.wsDiceBtn.addEventListener('click', () => {
-    els.wsNameInput.value = generateRandomWorkstreamName();
+    els.wsNameInput.value = '';
+    els.wsNameInput.placeholder = generateRandomWorkstreamName();
     els.wsNameInput.focus();
-    els.wsNameInput.select();
   });
 
   els.confirmModal.addEventListener('click', (e) => { if (e.target === els.confirmModal) closeArchiveModal(); });
@@ -4553,7 +4808,7 @@
     e.preventDefault();
     const candidate = (els.tokenInput.value || '').trim();
     if (!isValidToken(candidate)) {
-      els.tokenError.textContent = 'Enter a valid pairing token (letters, numbers, underscores or hyphens).';
+      els.tokenError.textContent = localize('Enter a valid pairing token (letters, numbers, underscores or hyphens).');
       els.tokenError.hidden = false;
       return;
     }
@@ -4607,7 +4862,6 @@
   if (els.promptsCloseBtn) els.promptsCloseBtn.addEventListener('click', closePromptsSheet);
   if (els.promptsAddBtn) els.promptsAddBtn.addEventListener('click', () => openPromptEditor(null));
   if (els.promptEditorBackBtn) els.promptEditorBackBtn.addEventListener('click', showPromptsListView);
-  if (els.promptCancelBtn) els.promptCancelBtn.addEventListener('click', showPromptsListView);
   if (els.promptsEditorView) els.promptsEditorView.addEventListener('submit', handlePromptFormSubmit);
   if (els.promptDeleteBtn) els.promptDeleteBtn.addEventListener('click', handleDeletePrompt);
   if (els.promptMoveUpBtn) els.promptMoveUpBtn.addEventListener('click', () => handleMovePrompt(-1));
@@ -4617,11 +4871,16 @@
   // Global keyboard shortcuts (Escape closes modal, quick prompts sheet, or drawer)
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
+      if (closeAnyOpenModal()) return;
       if (state.isPromptsSheetOpen) {
         closePromptsSheet();
         return;
       }
-      if (closeAnyOpenModal()) return;
+      if (!els.terminalSettings.hidden) {
+        setTerminalSettingsOpen(false);
+        els.terminalSettingsBtn.focus();
+        return;
+      }
       if (els.sidebarDrawer.classList.contains('open')) {
         closeSidebar();
       }
@@ -4640,6 +4899,32 @@
     }
   });
 
+  // iOS pans the visual viewport to reveal a focused field while keeping the
+  // layout viewport full-height. Fit the entire shell to the visible area.
+  // Leave native pinch zoom and panning alone.
+  const viewport = window.visualViewport;
+  if (viewport) {
+    let frame;
+    const fitViewport = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (viewport.scale !== 1) return;
+        // Standalone iOS reports the keyboard-reduced innerHeight as well
+        // as visualViewport.height. The root keeps its layout height.
+        const keyboard = document.documentElement.clientHeight - viewport.height > 100;
+        els.app.classList.toggle('keyboard-visible', keyboard);
+        els.app.classList.toggle('compact-keyboard', keyboard && viewport.width >= 640 && viewport.height < 180);
+        els.app.style.height = keyboard ? viewport.height + 'px' : '';
+        els.app.style.top = keyboard ? viewport.offsetTop + 'px' : '';
+      });
+    };
+    viewport.addEventListener('resize', fitViewport);
+    viewport.addEventListener('scroll', fitViewport);
+    window.addEventListener('resize', fitViewport);
+    window.addEventListener('pageshow', fitViewport);
+    fitViewport();
+  }
+
   // Network & visibility lifecycle
   window.addEventListener('offline', () => {
     state.connected = false;
@@ -4653,6 +4938,7 @@
   });
 
   document.addEventListener('visibilitychange', () => {
+    if (document.hidden) cancelDictation();
     if (document.visibilityState === 'visible') {
       fetchStatusSilently();
       if (state.view === 'task' && state.selectedWorkstreamId) {
