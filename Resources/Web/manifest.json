@@ -4,9 +4,8 @@
   "description": "Mobile companion for Dockyard Agent Development Environment",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#090d16",
-  "theme_color": "#090d16",
-  "orientation": "portrait",
+  "background_color": "#11141c",
+  "theme_color": "#11141c",
   "icons": [
     {
       "src": "/icon-192.png",

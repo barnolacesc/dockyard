@@ -12,7 +12,7 @@ from typing import Sequence
 
 
 SUPPORTED_LOCALES = ("en", "ca")
-RESOURCE_FILENAMES = ("Localizable.strings", "InfoPlist.strings")
+RESOURCE_FILENAMES = ("Localizable.strings", "InfoPlist.strings", "MobileCompanion.strings")
 BASELINE_FILENAME = "key-parity-baseline.json"
 
 

@@ -671,20 +671,13 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
                     return HTTPResponse(statusCode: .badRequest)
                 }
                 let lines = Int(request.query["lines"] ?? "") ?? 150
-                let text: String
-                if let captured = captureWorkstreamTerminal(workstreamID: id, lines: lines), !captured.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    text = captured
-                } else {
-                    let tmuxInstalled = (CommandLineTools.path(for: "tmux") ?? defaultTmuxPath()) != nil
-                    let tmuxEnabled = UserDefaults.standard.bool(forKey: "dockyard.tmuxMode")
-                    if !tmuxInstalled {
-                        text = "\u{001B}[1;31m● Tmux is not installed on this Mac.\u{001B}[0m\n\nInstall tmux to enable live mobile terminal streaming:\n  brew install tmux\n"
-                    } else if !tmuxEnabled {
-                        text = "\u{001B}[1;33m● Persistent Sessions (tmux) is disabled.\u{001B}[0m\n\nMobile mirroring requires persistent sessions.\nEnable Tmux Mode in Dockyard Settings > Persistent Sessions,\nthen relaunch Dockyard.\n"
-                    } else {
-                        text = "\u{001B}[1;36m┌────────────────────────────────────────────────────────┐\u{001B}[0m\n\u{001B}[1;36m│\u{001B}[0m  \u{001B}[1;33m● Agent not attached to tmux\u{001B}[0m                          \u{001B}[1;36m│\u{001B}[0m\n\u{001B}[1;36m└────────────────────────────────────────────────────────┘\u{001B}[0m\n\nThis agent was started before Tmux Mode was active,\nor the session is currently offline.\n\n\u{001B}[1;32mTo mirror this terminal to your phone:\u{001B}[0m\n  Restart Dockyard or switch to another workstream.\n  Active agents will automatically launch in tmux.\n"
-                    }
-                }
+                let joinWrappedLines = request.query["join"] == "1"
+                // A cleared pane is still connected. Only a failed capture needs a fallback.
+                let captured = captureWorkstreamTerminal(workstreamID: id, lines: lines, joinWrappedLines: joinWrappedLines)
+                let text = captured ?? terminalUnavailableMessage(
+                    tmuxInstalled: (CommandLineTools.path(for: "tmux") ?? defaultTmuxPath()) != nil,
+                    tmuxEnabled: UserDefaults.standard.bool(forKey: "dockyard.tmuxMode")
+                )
                 return HTTPResponse(statusCode: .ok, headers: [.contentType: "text/plain; charset=utf-8"], body: Data(text.utf8))
             }
 
@@ -1386,6 +1379,21 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
         return nil
     }
 
+    /// Localizes the Companion using the Mac's language and the web-specific strings table.
+    static func localizedCompanionIndex(_ html: String, language: String) -> String {
+        guard language == "ca",
+              let url = Bundle.main.url(forResource: "MobileCompanion", withExtension: "strings", subdirectory: nil, localization: language),
+              let data = try? Data(contentsOf: url),
+              let strings = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: String],
+              let json = try? JSONEncoder().encode(strings)
+        else { return html }
+
+        let payload = String(decoding: json, as: UTF8.self).replacingOccurrences(of: "<", with: "\\u003c")
+        return html
+            .replacingOccurrences(of: "<html lang=\"en\">", with: "<html lang=\"ca\">")
+            .replacingOccurrences(of: "</head>", with: "  <script>window.DOCKYARD_STRINGS = \(payload);</script>\n</head>")
+    }
+
     private static func handleIndexHTML(_ request: HTTPRequest) -> HTTPResponse {
         var headers: HTTPHeaders = [
             .contentType: "text/html; charset=utf-8",
@@ -1403,6 +1411,7 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
             return HTTPResponse(statusCode: .ok, headers: headers, body: Data("<!DOCTYPE html><html><body>Dockyard</body></html>".utf8))
         }
 
+        htmlString = localizedCompanionIndex(htmlString, language: Bundle.main.preferredLocalizations.first ?? "en")
         if isAuthorized(request) {
             htmlString = htmlString.replacingOccurrences(
                 of: "</head>",
@@ -2492,11 +2501,27 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
         return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
-    private static func captureWorkstreamTerminal(workstreamID: UUID, lines: Int) -> String? {
+    static func terminalUnavailableMessage(tmuxInstalled: Bool, tmuxEnabled: Bool) -> String {
+        let title: String
+        let detail: String
+        if !tmuxInstalled {
+            title = NSLocalizedString("tmux is missing", tableName: "MobileCompanion", comment: "")
+            detail = NSLocalizedString("Install tmux on your Mac to see live output.", tableName: "MobileCompanion", comment: "") + "\n\nbrew install tmux"
+        } else if !tmuxEnabled {
+            title = NSLocalizedString("Persistent sessions are off", tableName: "MobileCompanion", comment: "")
+            detail = NSLocalizedString("Turn on tmux in Dockyard settings on your Mac, then reopen this workstream.", tableName: "MobileCompanion", comment: "")
+        } else {
+            title = NSLocalizedString("Session offline", tableName: "MobileCompanion", comment: "")
+            detail = NSLocalizedString("Open this workstream in Dockyard on your Mac to reconnect.", tableName: "MobileCompanion", comment: "")
+        }
+        return "\u{001B}[1;33m● \(title)\u{001B}[0m\n\n\(detail)\n"
+    }
+
+    private static func captureWorkstreamTerminal(workstreamID: UUID, lines: Int, joinWrappedLines: Bool = false) -> String? {
         guard let (tmuxPath, sessionName) = resolveTmuxSession(for: workstreamID) else {
             return nil
         }
-        return TmuxSession.capturePane(tmuxPath: tmuxPath, sessionName: sessionName, lines: lines)
+        return TmuxSession.capturePane(tmuxPath: tmuxPath, sessionName: sessionName, lines: lines, joinWrappedLines: joinWrappedLines)
     }
 
     @discardableResult

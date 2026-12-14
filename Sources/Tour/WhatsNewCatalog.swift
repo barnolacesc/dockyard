@@ -86,6 +86,11 @@ enum WhatsNewCatalog {
         ]),
         WhatsNewRelease(version: "0.2.9", entries: [
             WhatsNewEntry(
+                symbol: "textformat.size",
+                titleKey: "More readable mobile terminals",
+                bodyKey: "Open a terminal directly from the inbox, adjust text size and line wrapping, and use the arrow keys above the iPhone keyboard."
+            ),
+            WhatsNewEntry(
                 symbol: "rectangle.stack",
                 titleKey: "Open Tabs in Sidebar",
                 bodyKey: "See open terminals, editors, browsers, and agent browsers directly under each workstream in the sidebar, and click any tab to jump straight to it."

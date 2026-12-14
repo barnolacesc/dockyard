@@ -6,6 +6,65 @@ import Darwin
 import XCTest
 
 final class TmuxSessionTests: XCTestCase {
+    private func startMobilePane(command: String, width: Int = 80) throws -> (String, String, String) {
+        guard let tmux = ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux"].first(where: {
+            FileManager.default.isExecutableFile(atPath: $0)
+        }) else { throw XCTSkip("tmux is unavailable") }
+        let socket = "dockyard-mobile-\(UUID().uuidString)"
+        let name = "mobile"
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: tmux)
+        process.arguments = [
+            "-L", socket, "-f", "/dev/null", "new-session", "-d",
+            "-x", String(width), "-y", "6", "-s", name, command,
+        ]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        addTeardownBlock { TmuxSession.killSession(tmuxPath: tmux, sessionName: name, socket: socket) }
+        XCTAssertEqual(process.terminationStatus, 0)
+        return (tmux, name, socket)
+    }
+
+    /// tmux can return before the child writes to the PTY or the input is echoed.
+    private func waitForPane(_ text: String, tmux: String, name: String, socket: String) throws -> String {
+        for _ in 0 ..< 50 {
+            let pane = try XCTUnwrap(TmuxSession.capturePane(tmuxPath: tmux, sessionName: name, socket: socket))
+            if pane.contains(text) { return pane }
+            usleep(20000)
+        }
+        XCTFail("Timed out waiting for \(text) in the mobile test pane")
+        return ""
+    }
+
+    func testMobileInputPreservesLeadingDashesAndEscapeSequences() throws {
+        let (tmux, name, socket) = try startMobilePane(command: "cat")
+        for text in ["- review mobile", "\u{1B}[A", "\u{1B}[B", "\t", "draft"] {
+            XCTAssertTrue(TmuxSession.sendKeys(
+                tmuxPath: tmux, sessionName: name, text: text, pressEnter: false, socket: socket
+            ))
+        }
+        let pane = try waitForPane("draft", tmux: tmux, name: name, socket: socket)
+        // The PTY echoes the escape bytes as ^[. No Enter between keys.
+        XCTAssertTrue(pane.contains("- review mobile^[[A^[[B"))
+    }
+
+    func testMobileCaptureJoinsSoftWrapsAndPreservesExplicitNewlinesAndColor() throws {
+        let text = "a-word-longer-than-the-desktop-pane"
+        let (tmux, name, socket) = try startMobilePane(
+            command: "printf '\\033[32m\(text)\\033[0m\\nsecond line\\n'; exec sleep 30", width: 18
+        )
+        let raw = try waitForPane("second line", tmux: tmux, name: name, socket: socket)
+        XCTAssertFalse(raw.contains(text))
+        let joined = try XCTUnwrap(TmuxSession.capturePane(
+            tmuxPath: tmux, sessionName: name, joinWrappedLines: true, socket: socket
+        ))
+        let lines = joined.components(separatedBy: "\n")
+        XCTAssertTrue(lines.first?.contains("\u{1B}[32m\(text)") == true)
+        XCTAssertTrue(lines.dropFirst().first?.contains("second line") == true)
+    }
+
     func testKillTargetsExactOwnedSessionAndPreservesSibling() throws {
         let tmux = "/opt/homebrew/bin/tmux"
         guard FileManager.default.isExecutableFile(atPath: tmux) else { throw XCTSkip("tmux is unavailable") }

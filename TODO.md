@@ -28,6 +28,7 @@
 
 ## UI improvements
 
+- [ ] Check the Mobile Companion header on a physical iPhone 15 in Safari and from the Home Screen, including after scrolling and closing the keyboard. The simulator reproduced the status bar overlap, but not the persistent blur in the device screenshot.
 - [x] **Refactor Cmd+N behavior**: Cmd+N goes straight to the directory picker (add existing folder), Cmd+Shift+N creates a new project, the + button offers both via a menu.
 - [x] **Declutter Sidebar**: Removed the Recent/A-Z segmented picker (sort defaults to recent).
 - [x] **Sidebar Density**: Added a status strip (project / workstream / open-PR / waiting-agent counts + Claude usage meter), global Open PRs section, Recent workstreams section, and richer rows (agent-state dot, branch, PR, ±N uncommitted-changes hint).
