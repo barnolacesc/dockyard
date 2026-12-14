@@ -57,6 +57,7 @@ Dockyard is a native macOS app built on [Ghostty](https://ghostty.org)'s GPU-ren
 - **Tmux Persistence** &mdash; Agent sessions survive app restarts via tmux on a dedicated socket.
 - **Setup & Run Scripts** &mdash; Configure setup, run, and teardown scripts per project via `.dockyard.json`. Environment tab with split-pane terminals, Start/Rerun (⌘⇧⏎).
 - **Embedded Browser** &mdash; WKWebView tab with automatic port detection. The browser navigates to the port your run script opens.
+- **Floating Attention Bar** &mdash; Use your regular browser and reply to waiting agents from a movable bar above it.
 - **Agent Browser** &mdash; Optional [Terminal Browser](https://terminal-browser.com/) tab that gives Claude Code or Codex a visible Chromium browser it can inspect and control. Install it separately with `brew install terminal-browser`; Dockyard never downloads or upgrades it automatically.
 - **Code Editor** &mdash; Launches your configured terminal editor (such as `nvim .`) directly in a native GPU-rendered terminal tab with ⌘O.
 - **Mac Dictation** &mdash; Press the Mac's Dictation key (F5/microphone) in Agent and Terminal tabs, just like in standalone Ghostty.
@@ -91,6 +92,24 @@ the workstream status active while one or more subagents run, displaying active 
 subagent identities, transcripts, and status timelines are not shown, and no
 other CLI currently claims subagent reporting. Broader status work remains
 tracked in [issue #54](https://github.com/barnolacesc/dockyard/issues/54).
+
+### Floating Attention Bar
+
+In **Attention**, choose **Open Brave** (or your browser's name) to bring
+your usual browser to the front with a floating bar above it. This keeps
+your browser profile, signed-in accounts, and extensions in the browser.
+The arrow next to the button offers YouTube and X shortcuts and a browser
+picker. The picker only affects Attention and defaults to the system browser.
+
+Choose **Floating bar** on its own if you already have the right window
+open or want to use another app. Drag the handle to move it. The bar shows
+only workstreams whose Coding Agent is waiting for input. Use the count
+to see the complete list.
+
+Select a workstream to read its live terminal, type a reply, or choose an
+option. The preview collapses when the agent resumes. **Open workstream**
+returns to Dockyard and can reconnect an unattached terminal. Closing the
+bar or leaving Attention does not close any browser windows.
 
 ### Agent Browser
 

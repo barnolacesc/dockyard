@@ -20,6 +20,8 @@ enum TourAnchorID: String, CaseIterable {
     case newWorkstreamButton
     case selectedWorkstreamRow
     case sidebarStatusStrip
+    case attentionBar
+    case attentionBrowser
     case workspaceTabBar
     case agentPicker
     case agentTab

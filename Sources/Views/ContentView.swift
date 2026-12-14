@@ -505,6 +505,9 @@ struct ContentView: View {
                 showWhatsNew = false
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                     guard let flow = TourFlowCatalog.make(flowID: flowID) else { return }
+                    if flowID == AttentionBrowserFlow.id {
+                        selection = .attention
+                    }
                     TourController.shared.start(flow)
                 }
             },

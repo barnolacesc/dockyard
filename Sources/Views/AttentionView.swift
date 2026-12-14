@@ -81,10 +81,34 @@ struct SidebarAttentionButton: View {
     }
 }
 
-private enum AttentionCategory: Int, CaseIterable, Identifiable {
+enum AttentionCategory: Int, CaseIterable, Identifiable {
     case needsYou, justFinished, inProgress, review, ready
     var id: Int {
         rawValue
+    }
+
+    static func category(for workstream: Workstream, state: AgentState?, unread: Set<UUID>) -> Self? {
+        guard workstream.stage != .done else { return nil }
+        switch state {
+        case .waiting: return .needsYou
+        case .working: return .inProgress
+        case .idle, nil:
+            if unread.contains(workstream.id) { return .justFinished }
+            return workstream.stage == .review ? .review : .ready
+        }
+    }
+
+    static func counts(in projects: [Project], states: [UUID: AgentState], unread: Set<UUID>) -> (waiting: Int, finished: Int) {
+        var waiting = 0
+        var finished = 0
+        for workstream in projects.lazy.flatMap(\.workstreams) {
+            switch category(for: workstream, state: states[workstream.id], unread: unread) {
+            case .needsYou: waiting += 1
+            case .justFinished: finished += 1
+            default: break
+            }
+        }
+        return (waiting, finished)
     }
 
     var title: LocalizedStringKey {
@@ -138,15 +162,54 @@ private enum AttentionCategory: Int, CaseIterable, Identifiable {
     }
 }
 
-private struct AttentionWorkstream: Identifiable {
+struct AttentionWorkstream: Identifiable, Equatable {
     let id: UUID
     let projectName: String
     let projectColor: ProjectColor?
     let workstreamName: String
     let lastAccessedAt: Date
     let category: AttentionCategory
-    var codingCLI: CodingCLI = .claude
-    var isMuted: Bool = false
+    let codingCLI: CodingCLI
+    let taskDescription: String?
+    let isMuted: Bool
+    var displayName: String {
+        taskDescription ?? workstreamName
+    }
+
+    static func grouped(
+        projects: [Project],
+        states: [UUID: AgentState],
+        tools: ToolStatus,
+        globalCLI: String,
+        unread: Set<UUID> = [],
+        muted: Set<UUID> = [],
+        taskDescription: (String?) -> String?
+    ) -> [AttentionCategory: [Self]] {
+        let rows: [Self] = projects.flatMap { project in
+            project.workstreams.compactMap { workstream in
+                guard let category = AttentionCategory.category(for: workstream, state: states[workstream.id], unread: unread) else { return nil }
+                return Self(
+                    id: workstream.id,
+                    projectName: project.name,
+                    projectColor: project.color,
+                    workstreamName: workstream.name,
+                    lastAccessedAt: workstream.lastAccessedAt,
+                    category: category,
+                    codingCLI: tools.resolvedCodingCLI(
+                        storedValue: effectiveCodingCLIRaw(workstream: workstream.codingCLI, global: globalCLI)
+                    ),
+                    taskDescription: taskDescription(workstream.worktreePath),
+                    isMuted: muted.contains(workstream.id)
+                )
+            }
+        }
+        return Dictionary(grouping: rows, by: \.category).mapValues { group in
+            group.sorted {
+                if $0.lastAccessedAt != $1.lastAccessedAt { return $0.lastAccessedAt > $1.lastAccessedAt }
+                return $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
+            }
+        }
+    }
 }
 
 struct AttentionView: View {
@@ -158,66 +221,55 @@ struct AttentionView: View {
     @AppStorage("dockyard.codingCLI") private var globalCodingCLIRaw: String = ""
     @AppStorage(DesktopNotificationPreferences.modeKey) private var notificationModeRaw: String = DesktopNotificationMode.all.rawValue
 
-    private var currentWorkstreams: [AttentionWorkstream] {
-        projects.flatMap { project in
-            project.workstreams.compactMap { workstream in
-                guard workstream.stage != .done else { return nil }
-                let resolvedCodingCLI = appEnv.toolStatus.resolvedCodingCLI(
-                    storedValue: effectiveCodingCLIRaw(workstream: workstream.codingCLI, global: globalCodingCLIRaw)
-                )
-                let displayName = appEnv.taskDescription(for: workstream.worktreePath) ?? workstream.name
-                return AttentionWorkstream(
-                    id: workstream.id,
-                    projectName: project.name,
-                    projectColor: project.color,
-                    workstreamName: displayName,
-                    lastAccessedAt: workstream.lastAccessedAt,
-                    category: category(for: workstream),
-                    codingCLI: resolvedCodingCLI,
-                    isMuted: attentionNotifier.isMuted(workstreamID: workstream.id)
-                )
-            }
-        }
-    }
-
-    private var waitingCount: Int {
-        workstreams(in: .needsYou).count
-    }
-
-    private var finishedUnreadCount: Int {
-        workstreams(in: .justFinished).count
-    }
-
-    private var attentionCount: Int {
-        waitingCount + finishedUnreadCount
-    }
+    @State private var compactHeader = false
 
     private var isDesktopNotificationsOff: Bool {
         (DesktopNotificationMode(rawValue: notificationModeRaw) ?? .all) == .off
     }
 
     var body: some View {
+        let groups = AttentionWorkstream.grouped(
+            projects: projects, states: agentStateStore.states, tools: appEnv.toolStatus,
+            globalCLI: globalCodingCLIRaw, unread: attentionNotifier.unreadCompletedWorkstreamIDs,
+            muted: attentionNotifier.mutedWorkstreamIDs, taskDescription: appEnv.taskDescription(for:)
+        )
+        let waiting = groups[.needsYou, default: []]
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 24) {
-                header
-                if currentWorkstreams.isEmpty {
+                header(waiting: waiting, finishedCount: groups[.justFinished, default: []].count)
+                if groups.isEmpty {
                     emptyState
                 } else {
-                    summary
+                    summary(groups)
                     ForEach(AttentionCategory.allCases) { category in
-                        let rows = workstreams(in: category)
+                        let rows = groups[category, default: []]
                         if !rows.isEmpty { workspaceSection(category, workstreams: rows) }
                     }
                 }
             }
             .frame(maxWidth: 840, alignment: .leading)
-            .padding(32)
+            .padding(.horizontal, 28)
+            .padding(.vertical, 18)
             .frame(maxWidth: .infinity, alignment: .center)
         }
         .background(Color(nsColor: .windowBackgroundColor))
+        .onGeometryChange(for: Bool.self, of: { $0.size.width < 800 }) { compactHeader = $0 }
+        .onChange(of: waiting) { _, rows in AttentionPanelController.shared.update(rows) }
+        .onDisappear { AttentionPanelController.shared.dismiss() }
     }
 
-    private var header: some View {
+    private func header(waiting: [AttentionWorkstream], finishedCount: Int) -> some View {
+        let layout = compactHeader
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+            : AnyLayout(HStackLayout(spacing: 14))
+        return layout {
+            heading(waitingCount: waiting.count, attentionCount: waiting.count + finishedCount)
+            AttentionBrowserLauncher(waiting: waiting)
+                .fixedSize()
+        }
+    }
+
+    private func heading(waitingCount: Int, attentionCount: Int) -> some View {
         HStack(alignment: .top, spacing: 16) {
             ZStack {
                 RoundedRectangle(cornerRadius: DesignRadius.lg, style: .continuous)
@@ -236,41 +288,38 @@ struct AttentionView: View {
                             tint: waitingCount > 0 ? DesignColor.statusWarning : DesignColor.statusSuccess
                         )
                     }
+                    notificationButton
                 }
                 Text("See what needs you, what just finished, and what is moving. Press ⌘⇧A to jump to the next workstream needing attention.")
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 16)
-            HStack(spacing: 8) {
-                if finishedUnreadCount > 0 {
-                    Button("Mark all read") {
-                        attentionNotifier.markAllCompletedRead()
-                    }
-                    .buttonStyle(.bordered)
-                }
-                if isDesktopNotificationsOff {
-                    Button {
-                        notificationModeRaw = DesktopNotificationMode.all.rawValue
-                    } label: {
-                        Label("Notifications Off", systemImage: "bell.slash")
-                    }
-                    .buttonStyle(.bordered)
-                    .help(NSLocalizedString("Click to re-enable desktop notifications", comment: "Attention view enable notifications tooltip"))
-                } else {
-                    Button {
-                        NotificationCenter.default.post(name: .openSettings, object: nil)
-                    } label: {
-                        Image(systemName: "bell.badge")
-                    }
-                    .buttonStyle(.bordered)
-                    .help(NSLocalizedString("Notification Settings…", comment: "Attention view notification settings tooltip"))
-                    .accessibilityLabel(Text("Notification Settings…"))
-                }
-            }
         }
     }
 
-    private var summary: some View {
+    @ViewBuilder
+    private var notificationButton: some View {
+        if isDesktopNotificationsOff {
+            Button {
+                notificationModeRaw = DesktopNotificationMode.all.rawValue
+            } label: {
+                Label("Notifications Off", systemImage: "bell.slash")
+            }
+            .buttonStyle(.bordered)
+            .help(NSLocalizedString("Click to re-enable desktop notifications", comment: "Attention view enable notifications tooltip"))
+        } else {
+            Button {
+                NotificationCenter.default.post(name: .openSettings, object: nil)
+            } label: {
+                Image(systemName: "bell.badge")
+            }
+            .buttonStyle(.bordered)
+            .help(NSLocalizedString("Notification Settings…", comment: "Attention view notification settings tooltip"))
+            .accessibilityLabel(Text("Notification Settings…"))
+        }
+    }
+
+    private func summary(_ groups: [AttentionCategory: [AttentionWorkstream]]) -> some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 138), spacing: 10)], spacing: 10) {
             ForEach(AttentionCategory.allCases) { category in
                 HStack(spacing: 10) {
@@ -280,7 +329,7 @@ struct AttentionView: View {
                         .frame(width: 30, height: 30)
                         .background(category.tint.opacity(0.11), in: RoundedRectangle(cornerRadius: DesignRadius.sm, style: .continuous))
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("\(workstreams(in: category).count)").font(.headline.monospacedDigit())
+                        Text("\(groups[category, default: []].count)").font(.headline.monospacedDigit())
                         Text(category.summaryTitle).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
@@ -313,6 +362,11 @@ struct AttentionView: View {
                 Text(category.title).font(.headline)
                 Text(category.sectionDescription).font(.caption).foregroundStyle(.secondary)
                 Spacer()
+                if category == .justFinished {
+                    Button("Mark all read") { attentionNotifier.markAllCompletedRead() }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
                 Text("\(workstreams.count)").font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
             }
             VStack(spacing: 1) {
@@ -337,7 +391,7 @@ struct AttentionView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 5) {
                         CodingCLIIcon(cli: workstream.codingCLI, size: 11, useBrandColor: true)
-                        Text(workstream.workstreamName).font(.body.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                        Text(workstream.displayName).font(.body.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
                         if workstream.isMuted {
                             Image(systemName: "bell.slash")
                                 .font(.caption2)
@@ -368,26 +422,5 @@ struct AttentionView: View {
         .pressable()
         .hoverHighlight(radius: DesignRadius.lg)
         .accessibilityHint(NSLocalizedString("Open workstream", comment: "Attention row accessibility hint"))
-    }
-
-    private func workstreams(in category: AttentionCategory) -> [AttentionWorkstream] {
-        currentWorkstreams.filter { $0.category == category }.sorted {
-            if $0.lastAccessedAt != $1.lastAccessedAt { return $0.lastAccessedAt > $1.lastAccessedAt }
-            return $0.workstreamName.localizedCaseInsensitiveCompare($1.workstreamName) == .orderedAscending
-        }
-    }
-
-    private func category(for workstream: Workstream) -> AttentionCategory {
-        switch agentStateStore.agentState(for: workstream.id) {
-        case .waiting:
-            return .needsYou
-        case .working:
-            return .inProgress
-        case .idle, nil:
-            if attentionNotifier.unreadCompletedWorkstreamIDs.contains(workstream.id) {
-                return .justFinished
-            }
-            return workstream.stage == .review ? .review : .ready
-        }
     }
 }

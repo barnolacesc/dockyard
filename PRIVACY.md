@@ -24,6 +24,11 @@ something you run yourself:
 - **The embedded browser** loads whatever URL you point it at (typically your
   local dev server). App Transport Security is relaxed
   (`NSAllowsArbitraryLoads`) solely so plain-HTTP `localhost` dev servers work.
+- **The floating Attention bar** uses your regular browser. The browser
+  button asks macOS to open the app without requesting a page. Choosing
+  YouTube or X passes that site's URL to the browser. Dockyard does not read
+  the browser's tabs, cookies, passwords, or extension data. Your reply goes
+  directly to the selected Coding Agent's existing terminal.
 
 ## Local data
 

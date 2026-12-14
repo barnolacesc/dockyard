@@ -142,6 +142,12 @@ When your run script starts a dev server, Dockyard detects the listening port au
 
 The browser shows a connection error page with a retry button if the server isn't ready yet. It'll auto-navigate once the port is detected.
 
+#### Floating Attention bar {#attention-browser}
+
+In **Attention**, choose **Open Brave** (or your browser’s name) to use your usual browser with its signed-in accounts and extensions. The arrow next to the button opens a menu with YouTube and X shortcuts. Choose **Browser** in that menu to change the browser for Attention only. The system browser is the default.
+
+If you already have a window open, choose **Floating bar** on its own. Drag the bar where you want it. Only workstreams waiting for your input appear there. Select one to read the live terminal and type a reply or choose an option. When the agent resumes, the preview collapses. **Open workstream** returns to Dockyard. Closing the bar leaves your browser open.
+
 ### The Editor
 
 Each workstream can have editor tabs (⌘O), launching your configured terminal editor command (e.g. `nvim .`) directly in a native Ghostty terminal tab.

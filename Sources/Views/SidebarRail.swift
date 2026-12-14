@@ -126,24 +126,9 @@ struct SidebarRail: View {
         selection?.workstreamID
     }
 
-    private var waitingAttentionCount: Int {
-        projects
-            .flatMap(\.workstreams)
-            .filter { agentStateStore.agentState(for: $0.id) == .waiting }
-            .count
-    }
-
-    private var currentAttentionCount: Int {
-        projects
-            .flatMap(\.workstreams)
-            .filter {
-                agentStateStore.agentState(for: $0.id) == .waiting
-                    || attentionNotifier.unreadCompletedWorkstreamIDs.contains($0.id)
-            }
-            .count
-    }
-
     var body: some View {
+        let counts = AttentionCategory.counts(in: projects, states: agentStateStore.states, unread: attentionNotifier.unreadCompletedWorkstreamIDs)
+        let currentAttentionCount = counts.waiting + counts.finished
         VStack(spacing: 0) {
             ScrollView {
                 LazyVStack(spacing: 7) {
@@ -213,7 +198,7 @@ struct SidebarRail: View {
 
                 SidebarAttentionButton(
                     attentionCount: currentAttentionCount,
-                    hasWaiting: waitingAttentionCount > 0,
+                    hasWaiting: counts.waiting > 0,
                     isSelected: selection == .attention,
                     compact: true
                 ) {

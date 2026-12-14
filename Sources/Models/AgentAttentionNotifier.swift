@@ -79,6 +79,7 @@ enum DockyardWindowActivator {
     }
 
     static func openWorkstream(_ workstreamID: UUID, eventID: UUID = UUID()) {
+        if AttentionPanelController.shared.preview(workstreamID) { return }
         activateMainWindow()
         let payload = AgentAttentionPayload(workstreamID: workstreamID, eventID: eventID)
         NotificationCenter.default.post(name: .openAgentAttention, object: payload)
@@ -121,7 +122,7 @@ final class DesktopNotificationSoundPlayer {
     }
 }
 
-struct AgentAttentionPayload: Equatable, Sendable {
+struct AgentAttentionPayload: Equatable {
     static let kind = "agent-attention"
 
     let workstreamID: UUID
@@ -382,7 +383,7 @@ final class AgentAttentionNotifier: ObservableObject {
     func setAgentVisible(_ visible: Bool, for workstreamID: UUID) {
         if visible {
             visibleAgentWorkstreamIDs.insert(workstreamID)
-            if applicationIsActive() && mainWindowIsVisible() {
+            if applicationIsActive(), mainWindowIsVisible() {
                 clearWorkstreamNotifications(for: workstreamID)
             }
         } else {

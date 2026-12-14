@@ -657,6 +657,27 @@
 "Remove is Dockyard's archive action: it stops terminals and hides the workstream while keeping its worktree and branch. Purge is the separate destructive action." = "Remove is Dockyard's archive action: it stops terminals and hides the workstream while keeping its worktree and branch. Purge is the separate destructive action.";
 "Power features, on your terms" = "Power features, on your terms";
 "Press ⌘/ for the complete shortcut reference. Settings lets you choose shortcut hints, tmux mode, and usage options." = "Press ⌘/ for the complete shortcut reference. Settings lets you choose shortcut hints, tmux mode, and usage options.";
+/* Floating Attention bar */
+"Floating Attention bar" = "Floating Attention bar";
+"Floating bar" = "Floating bar";
+"Hide floating bar" = "Hide floating bar";
+"Close floating bar" = "Close floating bar";
+"Drag to move the bar" = "Drag to move the bar";
+"Keep waiting agents above other apps" = "Keep waiting agents above other apps";
+"Preview and reply to the Coding Agent" = "Preview and reply to the Coding Agent";
+"Close preview" = "Close preview";
+"Open %@" = "Open %@";
+"Open the browser with the floating Attention bar" = "Open the browser with the floating Attention bar";
+"YouTube" = "YouTube";
+"X" = "X";
+"Couldn’t open the browser" = "Couldn’t open the browser";
+"Choose another browser from the menu or open your browser directly. The floating bar will stay available." = "Choose another browser from the menu or open your browser directly. The floating bar will stay available.";
+"Browse with your usual logins and extensions. The floating bar lets you see and answer waiting agents without leaving the browser." = "Browse with your usual logins and extensions. The floating bar lets you see and answer waiting agents without leaving the browser.";
+"Use your own browser" = "Use your own browser";
+"Open your regular browser with the floating bar. Use the menu to open YouTube or X, or choose another browser." = "Open your regular browser with the floating bar. Use the menu to open YouTube or X, or choose another browser.";
+"Reply from any app" = "Reply from any app";
+"Show just the bar to stay in the app of your choice. Drag it into place and select a waiting agent to reply. The preview closes when the agent resumes." = "Show just the bar to stay in the app of your choice. Drag it into place and select a waiting agent to reply. The preview closes when the agent resumes.";
+
 "Attention" = "Attention";
 "Dockyard overview" = "Dockyard overview";
 "Dockyard Overview" = "Dockyard Overview";
