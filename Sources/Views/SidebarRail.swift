@@ -93,6 +93,7 @@ struct SidebarRail: View {
     var availableUsageProviders: [UsageMeterProvider] = [.claude]
 
     @EnvironmentObject private var appEnv: AppEnvironment
+    @EnvironmentObject private var surfaceCache: TerminalSurfaceCache
     @EnvironmentObject private var agentStateStore: AgentStateStore
     @EnvironmentObject private var activityTracker: WorkstreamActivityTracker
     @EnvironmentObject private var usageStore: ClaudeUsageStore
@@ -421,10 +422,10 @@ struct SidebarRail: View {
     }
 
     private func workstreamTooltip(_ workstream: Workstream) -> String {
-        if let branch = appEnv.branchName(for: workstream.worktreePath) {
-            return branch
-        }
-        return "dy/\(workstream.name)"
+        let base = appEnv.branchName(for: workstream.worktreePath) ?? "dy/\(workstream.name)"
+        let openTabs = surfaceCache.openTabs(for: workstream.id)
+        guard !openTabs.isEmpty else { return base }
+        return "\(base)\n\(openTabs.map(\.title).joined(separator: " · "))"
     }
 }
 

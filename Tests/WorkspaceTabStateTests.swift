@@ -751,3 +751,166 @@ final class SidebarExpansionTests: XCTestCase {
         XCTAssertEqual(expanded, [])
     }
 }
+
+@MainActor
+final class SidebarOpenTabsTests: XCTestCase {
+    private static let testSuiteName = "dockyard.sidebar-open-tabs.tests"
+    private let defaults = UserDefaults(suiteName: testSuiteName)!
+
+    override func tearDown() {
+        defaults.removePersistentDomain(forName: Self.testSuiteName)
+        super.tearDown()
+    }
+
+    func testSidebarOpenTabsMapsAllNonAgentTabKindsAndTitles() {
+        let terminalID = UUID()
+        let editorID = UUID()
+        let titledBrowserID = UUID()
+        let urlBrowserID = UUID()
+        let agentBrowserID = UUID()
+
+        let snapshot = WorkspaceTabSnapshot(
+            tabs: [
+                .agent,
+                .terminal(terminalID),
+                .terminal(editorID),
+                .browser(titledBrowserID),
+                .browser(urlBrowserID),
+                .agentBrowser(agentBrowserID),
+            ],
+            terminalCount: 2,
+            browserCount: 3,
+            activeTab: .browser(titledBrowserID),
+            browserTitles: [titledBrowserID: "Local App"],
+            terminalTitles: [terminalID: "npm run dev"],
+            terminalEditorCommands: [editorID: "nvim ."],
+            browserURLs: [
+                titledBrowserID: "http://localhost:3000/dashboard",
+                urlBrowserID: "http://localhost:5173/",
+            ]
+        )
+
+        let items = snapshot.sidebarOpenTabs()
+
+        XCTAssertEqual(items.map(\.kind), [.terminal, .editor, .browser, .browser, .agentBrowser])
+        XCTAssertEqual(items[0].title, "npm run dev")
+        XCTAssertEqual(items[1].title, NSLocalizedString("Editor", comment: ""))
+        XCTAssertEqual(items[2].title, "Local App")
+        XCTAssertEqual(items[2].detail, "http://localhost:3000/dashboard")
+        XCTAssertTrue(items[2].isActive)
+        XCTAssertEqual(items[3].title, "localhost:5173")
+        XCTAssertEqual(items[3].detail, "http://localhost:5173/")
+        XCTAssertEqual(items[4].title, NSLocalizedString("Agent Browser", comment: ""))
+        XCTAssertFalse(items[4].isActive)
+    }
+
+    func testCompactBrowserDisplayURLStripsSchemeAndRootSlash() {
+        XCTAssertEqual(compactBrowserDisplayURL("http://localhost:3000/"), "localhost:3000")
+        XCTAssertEqual(compactBrowserDisplayURL("https://example.com/docs/sidebar/"), "example.com/docs/sidebar")
+        XCTAssertNil(compactBrowserDisplayURL("   "))
+        XCTAssertNil(compactBrowserDisplayURL(nil))
+    }
+
+    func testPruneExitedTabSurfaceRemovesBackgroundTerminalAndAgentBrowser() {
+        let cache = TerminalSurfaceCache()
+        let workstreamID = UUID()
+        let terminalID = UUID()
+        let agentBrowserID = UUID()
+        let browserID = UUID()
+
+        cache.saveTabSnapshot(
+            for: workstreamID,
+            snapshot: WorkspaceTabSnapshot(
+                tabs: [.agent, .terminal(terminalID), .agentBrowser(agentBrowserID), .browser(browserID)],
+                terminalCount: 1,
+                browserCount: 2,
+                activeTab: .agentBrowser(agentBrowserID),
+                terminalTitles: [terminalID: "zsh"],
+                browserURLs: [browserID: "http://localhost:3000/"]
+            )
+        )
+
+        XCTAssertEqual(cache.openTabs(for: workstreamID).count, 3)
+
+        cache.pruneExitedTabSurface(agentBrowserID, in: workstreamID)
+        XCTAssertEqual(cache.openTabs(for: workstreamID).map(\.id), [terminalID, browserID])
+        XCTAssertEqual(cache.restoreTabSnapshot(for: workstreamID)?.activeTab, .agent)
+
+        cache.pruneExitedTabSurface(terminalID, in: workstreamID)
+        XCTAssertEqual(cache.openTabs(for: workstreamID).map(\.id), [browserID])
+    }
+
+    func testSeedPersistedSnapshotsShowsTabsWithoutBreakingColdStartRestore() throws {
+        let cache = TerminalSurfaceCache()
+        let workstreamID = UUID()
+        let terminalID = UUID()
+        let browserID = UUID()
+        let snapshot = WorkspaceTabSnapshot(
+            tabs: [.agent, .terminal(terminalID), .browser(browserID)],
+            terminalCount: 1,
+            browserCount: 1,
+            activeTab: .agent,
+            browserURLs: [browserID: "http://localhost:4000/"]
+        )
+        let data = try JSONEncoder().encode([workstreamID.uuidString: snapshot])
+        defaults.set(data, forKey: "dockyard.workspaceTabSnapshots")
+
+        cache.seedPersistedTabSnapshots(for: [workstreamID], defaults: defaults)
+
+        XCTAssertEqual(cache.openTabs(for: workstreamID).map(\.kind), [.terminal, .browser])
+        // In-memory tabSnapshots must stay nil so cold-start restore doesn't reconcile away persisted terminals.
+        XCTAssertNil(cache.restoreTabSnapshot(for: workstreamID))
+
+        // Clicking an unvisited workstream's browser sub-row queues the active tab.
+        cache.requestActiveTab(.browser(browserID), for: workstreamID)
+        XCTAssertEqual(cache.pendingActiveTab(for: workstreamID), .browser(browserID))
+        XCTAssertEqual(cache.openTabs(for: workstreamID).first(where: { $0.id == browserID })?.isActive, true)
+
+        cache.clearPendingActiveTab(for: workstreamID)
+        XCTAssertNil(cache.pendingActiveTab(for: workstreamID))
+    }
+
+    func testStartupWorkspaceTabStateAppliesValidPreferredActiveTab() {
+        let browserID = UUID()
+        let missingID = UUID()
+        let persisted = WorkspaceTabSnapshot(
+            tabs: [.agent, .browser(browserID)],
+            terminalCount: 0,
+            browserCount: 1,
+            activeTab: .agent
+        )
+
+        let selected = startupWorkspaceTabState(
+            snapshot: nil,
+            persistedSnapshot: persisted,
+            preferredActiveTab: .browser(browserID)
+        )
+        XCTAssertEqual(selected.activeTab, .browser(browserID))
+
+        let fallback = startupWorkspaceTabState(
+            snapshot: nil,
+            persistedSnapshot: persisted,
+            preferredActiveTab: .browser(missingID)
+        )
+        XCTAssertEqual(fallback.activeTab, .agent)
+    }
+
+    func testRemoveTabSnapshotClearsPublishedOpenTabs() {
+        let cache = TerminalSurfaceCache()
+        let workstreamID = UUID()
+        let browserID = UUID()
+        cache.saveTabSnapshot(
+            for: workstreamID,
+            snapshot: WorkspaceTabSnapshot(
+                tabs: [.agent, .browser(browserID)],
+                terminalCount: 0,
+                browserCount: 1,
+                activeTab: .browser(browserID)
+            )
+        )
+        XCTAssertEqual(cache.openTabs(for: workstreamID).count, 1)
+
+        cache.removeTabSnapshot(for: workstreamID)
+        XCTAssertTrue(cache.openTabs(for: workstreamID).isEmpty)
+    }
+}

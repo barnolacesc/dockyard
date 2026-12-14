@@ -1057,3 +1057,9 @@
 "Enter this 6-digit code on your phone if it asks to pair." = "Enter this 6-digit code on your phone if it asks to pair.";
 "Generate a new pairing code" = "Generate a new pairing code";
 "Copy pairing code" = "Copy pairing code";
+
+/* Sidebar Open Tabs */
+"1 more tab" = "1 more tab";
+"%d more tabs" = "%d more tabs";
+"Open Tabs in Sidebar" = "Open Tabs in Sidebar";
+"See open terminals, editors, browsers, and agent browsers directly under each workstream in the sidebar, and click any tab to jump straight to it." = "See open terminals, editors, browsers, and agent browsers directly under each workstream in the sidebar, and click any tab to jump straight to it.";
