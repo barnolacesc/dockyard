@@ -124,6 +124,12 @@ Both terminal states auto-revert to idle after 3 seconds (`QuickActionRunner.sch
 2. If the action was `closePR`: clear the cached branch PR.
 3. If the action was `createPR` or `closePR`: call `refreshGitHubInfo` so the new PR state appears.
 
+## Sidebar usage meter
+
+The usage meter shows the selected provider's icon beside its name, or above the percentages on the compact rail. The arrows cycle the meter independently of the active Coding Agent. For example, switching to Codex shows the OpenAI icon even if the current workstream runs Claude Code.
+
+Current and weekly usage share a row when there is enough room. A narrow sidebar stacks the two windows. When a provider has no data and another one is available, the expanded sidebar keeps the switcher visible.
+
 ## Refresh cadence — the whole picture
 
 A single 15-second timer in `ContentView.swift:468-474` drives the sidebar's freshness:

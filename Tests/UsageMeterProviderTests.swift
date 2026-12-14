@@ -5,6 +5,14 @@
 import XCTest
 
 final class UsageMeterProviderTests: XCTestCase {
+    func testMeterNamesAndIconsFollowTheSelectedProvider() {
+        XCTAssertEqual(UsageMeterProvider.codex.codingCLI.iconAssetName, "openai")
+        for provider in UsageMeterProvider.allCases {
+            XCTAssertEqual(provider.displayName, provider.codingCLI.displayName)
+            XCTAssertEqual(UsageMeterProvider.preferred(for: provider.codingCLI), provider)
+        }
+    }
+
     func testPreferredProviderMapsSupportedCodingCLIs() {
         XCTAssertEqual(UsageMeterProvider.preferred(for: .claude), .claude)
         XCTAssertEqual(UsageMeterProvider.preferred(for: .codex), .codex)

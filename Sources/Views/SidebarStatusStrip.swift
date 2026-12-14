@@ -315,7 +315,7 @@ struct SidebarUsageMeter: View {
             // (expanded only — the compact rail has no switcher) so the user can cycle back.
             if style == .expanded {
                 meterShell {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 4) {
                         expandedHeader
                         placeholderRow
                     }
@@ -324,21 +324,33 @@ struct SidebarUsageMeter: View {
         case .data:
             TimelineView(.periodic(from: .now, by: 30)) { context in
                 meterShell {
-                    VStack(alignment: style == .compact ? .center : .leading, spacing: style == .compact ? 6 : 8) {
-                        if style == .expanded {
+                    if style == .expanded {
+                        VStack(alignment: .leading, spacing: 4) {
                             expandedHeader
+                            ViewThatFits(in: .horizontal) {
+                                HStack(alignment: .top, spacing: 12) {
+                                    windows(now: context.date)
+                                }
+                                VStack(spacing: 6) {
+                                    windows(now: context.date)
+                                }
+                            }
                         }
-
-                        if let currentRow = currentRow(now: context.date) {
-                            currentRow
-                        }
-                        if let weeklyRow = weeklyRow(now: context.date) {
-                            weeklyRow
+                    } else {
+                        VStack(spacing: 6) {
+                            providerIcon
+                            windows(now: context.date)
                         }
                     }
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func windows(now: Date) -> some View {
+        currentRow(now: now)
+        weeklyRow(now: now)
     }
 
     /// Common interaction wrapper for the meter: tap to refresh, pointer cursor on hover, tooltip.
@@ -378,40 +390,59 @@ struct SidebarUsageMeter: View {
         }
     }
 
+    private var providerIcon: some View {
+        CodingCLIIcon(cli: selectedProvider.codingCLI, size: 14, useBrandColor: true)
+    }
+
     private var expandedHeader: some View {
-        HStack(spacing: 5) {
-            Image(systemName: "gauge.with.needle.fill")
-                .foregroundStyle(Color.accentColor)
-            Text("Usage")
-                .font(.system(size: 11, weight: .semibold))
-            Spacer(minLength: 4)
+        // Give the provider name and logo priority over the generic usage heading.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 2) {
+                Label("Usage", systemImage: "gauge.with.needle.fill")
+                Spacer(minLength: 2)
+                providerSwitcher
+            }
+            HStack(spacing: 2) {
+                Image(systemName: "gauge.with.needle.fill").accessibilityLabel("Usage")
+                Spacer(minLength: 2)
+                providerSwitcher
+            }
+            providerSwitcher
+        }
+        .font(.system(size: 11, weight: .semibold))
+        .foregroundStyle(.secondary)
+    }
+
+    private var providerSwitcher: some View {
+        HStack(spacing: 0) {
             if availableProviders.count > 1 {
                 usageProviderButton(systemImage: "chevron.left", label: NSLocalizedString("Previous usage meter", comment: "Usage meter previous provider button")) {
                     onPreviousProvider()
                 }
             }
-            Text(selectedProvider.displayName)
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: 78, alignment: .trailing)
+            HStack(spacing: 4) {
+                providerIcon.accessibilityHidden(true)
+                Text(selectedProvider.displayName)
+                    .font(.system(size: 11, weight: .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
             if availableProviders.count > 1 {
                 usageProviderButton(systemImage: "chevron.right", label: NSLocalizedString("Next usage meter", comment: "Usage meter next provider button")) {
                     onNextProvider()
                 }
             }
         }
-        .foregroundStyle(.secondary)
     }
 
     private func usageProviderButton(systemImage: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: systemImage)
                 .font(.system(size: 9, weight: .bold))
-                .frame(minWidth: 40, minHeight: 40)
+                .frame(width: 24, height: 24)
         }
         .pressable()
+        .hoverHighlight(radius: DesignRadius.sm)
         .foregroundStyle(.secondary)
         .help(label)
         .accessibilityLabel(label)
@@ -614,8 +645,7 @@ struct SidebarUsageMeter: View {
     }
 }
 
-/// One row of the usage meter: a big headline (% or token count), a window label pill, a
-/// filling colored bar, and a small subtitle.
+/// One usage window, with the reset time shown in the expanded sidebar.
 private struct UsageMeterRow: View {
     let headline: String
     let label: String
@@ -633,26 +663,25 @@ private struct UsageMeterRow: View {
         switch style {
         case .expanded:
             VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(headline)
-                        .font(.system(size: 18, weight: .bold, design: .rounded))
-                        .tabularNumbers()
-                    Spacer()
+                HStack(alignment: .firstTextBaseline, spacing: 2) {
                     Text(label)
-                        .font(.system(size: 9, weight: .semibold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.primary.opacity(0.08), in: Capsule())
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    Text(headline)
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        .tabularNumbers()
                 }
+                .lineLimit(1)
                 UsageBar(fraction: fraction, tint: barTint)
                 if let subtitle {
                     Text(subtitle)
-                        .font(.system(size: 11))
+                        .font(.system(size: 10))
                         .tabularNumbers()
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         case .compact:
             VStack(alignment: .center, spacing: 3) {
                 Text(headline)

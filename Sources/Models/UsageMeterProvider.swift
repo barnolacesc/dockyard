@@ -12,28 +12,20 @@ enum UsageMeterProvider: String, CaseIterable, Identifiable {
         rawValue
     }
 
-    var displayName: String {
+    var codingCLI: CodingCLI {
         switch self {
-        case .claude:
-            return CodingCLI.claude.displayName
-        case .codex:
-            return CodingCLI.codex.displayName
-        case .agy:
-            return CodingCLI.agy.displayName
+        case .claude: .claude
+        case .codex: .codex
+        case .agy: .agy
         }
     }
 
+    var displayName: String {
+        codingCLI.displayName
+    }
+
     static func preferred(for cli: CodingCLI) -> UsageMeterProvider? {
-        switch cli {
-        case .claude:
-            return .claude
-        case .codex:
-            return .codex
-        case .agy:
-            return .agy
-        case .opencode, .pi:
-            return nil
-        }
+        allCases.first { $0.codingCLI == cli }
     }
 }
 
