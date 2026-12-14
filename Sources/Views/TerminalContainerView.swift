@@ -1437,7 +1437,9 @@ struct TerminalContainerView: View {
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: .browserTitleChanged)) { notification in
-                guard let tabID = notification.object as? UUID else { return }
+                guard let tabID = notification.object as? UUID,
+                      tabs.contains(.browser(tabID))
+                else { return }
                 let newTitle = notification.userInfo?["title"] as? String
                 if browserTitles[tabID] != newTitle {
                     browserTitles[tabID] = newTitle
@@ -1445,7 +1447,9 @@ struct TerminalContainerView: View {
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: .terminalTitleChanged)) { notification in
-                guard let surfaceID = notification.object as? UUID else { return }
+                guard let surfaceID = notification.object as? UUID,
+                      tabs.contains(.terminal(surfaceID)) || tabs.contains(.agentBrowser(surfaceID))
+                else { return }
                 let newTitle = notification.userInfo?["title"] as? String
                 if terminalTitles[surfaceID] != newTitle {
                     terminalTitles[surfaceID] = newTitle
@@ -3182,17 +3186,53 @@ final class TerminalSurfaceCache: ObservableObject {
         let waitAfterCommand: Bool
     }
 
+    private nonisolated(unsafe) var notificationObservers: [NSObjectProtocol] = []
+
     init() {
         Self.shared = self
-        NotificationCenter.default.addObserver(
-            forName: .terminalSurfaceClosed,
-            object: nil,
-            queue: .main
-        ) { [weak self] notification in
-            guard let self, let closedView = notification.object as? TerminalView else { return }
-            Task { @MainActor in
-                self.handleSurfaceClosed(closedView)
+        notificationObservers.append(
+            NotificationCenter.default.addObserver(
+                forName: .terminalSurfaceClosed,
+                object: nil,
+                queue: .main
+            ) { [weak self] notification in
+                guard let self, let closedView = notification.object as? TerminalView else { return }
+                Task { @MainActor in
+                    self.handleSurfaceClosed(closedView)
+                }
             }
+        )
+        notificationObservers.append(
+            NotificationCenter.default.addObserver(
+                forName: .terminalTitleChanged,
+                object: nil,
+                queue: .main
+            ) { [weak self] notification in
+                guard let self, let surfaceID = notification.object as? UUID else { return }
+                let title = notification.userInfo?["title"] as? String
+                Task { @MainActor in
+                    self.updateBackgroundTerminalTitle(title, for: surfaceID)
+                }
+            }
+        )
+        notificationObservers.append(
+            NotificationCenter.default.addObserver(
+                forName: .browserTitleChanged,
+                object: nil,
+                queue: .main
+            ) { [weak self] notification in
+                guard let self, let tabID = notification.object as? UUID else { return }
+                let title = notification.userInfo?["title"] as? String
+                Task { @MainActor in
+                    self.updateBackgroundBrowserTitle(title, for: tabID)
+                }
+            }
+        )
+    }
+
+    deinit {
+        for observer in notificationObservers {
+            NotificationCenter.default.removeObserver(observer)
         }
     }
 
@@ -3505,26 +3545,24 @@ final class TerminalSurfaceCache: ObservableObject {
     }
 
     func requestActiveTab(_ tab: WorkspaceTab, for workstreamID: UUID) {
+        pendingActiveTabs[workstreamID] = tab
         if var snapshot = tabSnapshots[workstreamID], snapshot.tabs.contains(tab) {
             snapshot.activeTab = tab
             tabSnapshots[workstreamID] = snapshot
             updateOpenTabs(for: workstreamID, from: snapshot)
-        } else {
-            pendingActiveTabs[workstreamID] = tab
-            if let existing = openTabsByWorkstream[workstreamID] {
-                let updated = existing.map { item in
-                    SidebarWorkstreamTab(
-                        id: item.id,
-                        tab: item.tab,
-                        kind: item.kind,
-                        title: item.title,
-                        detail: item.detail,
-                        isActive: item.tab == tab
-                    )
-                }
-                if updated != existing {
-                    openTabsByWorkstream[workstreamID] = updated
-                }
+        } else if let existing = openTabsByWorkstream[workstreamID] {
+            let updated = existing.map { item in
+                SidebarWorkstreamTab(
+                    id: item.id,
+                    tab: item.tab,
+                    kind: item.kind,
+                    title: item.title,
+                    detail: item.detail,
+                    isActive: item.tab == tab
+                )
+            }
+            if updated != existing {
+                openTabsByWorkstream[workstreamID] = updated
             }
         }
         NotificationCenter.default.post(
@@ -3549,8 +3587,40 @@ final class TerminalSurfaceCache: ObservableObject {
 
     func restoreTabSnapshot(for workstreamID: UUID) -> WorkspaceTabSnapshot? {
         guard let snapshot = tabSnapshots[workstreamID] else { return nil }
-        let liveSurfaceIDs = Set(surfaces.keys)
+        var liveSurfaceIDs = Set(surfaces.keys)
+        if let pendingTab = pendingActiveTabs[workstreamID] {
+            switch pendingTab {
+            case let .terminal(id), let .agentBrowser(id):
+                liveSurfaceIDs.insert(id)
+            case .info, .agent, .browser:
+                break
+            }
+        }
         return snapshot.reconciled(liveSurfaceIDs: liveSurfaceIDs)
+    }
+
+    func updateBackgroundTerminalTitle(_ title: String?, for surfaceID: UUID) {
+        for (workstreamID, var snapshot) in tabSnapshots {
+            guard snapshot.tabs.contains(.terminal(surfaceID)) || snapshot.tabs.contains(.agentBrowser(surfaceID)) else {
+                continue
+            }
+            guard snapshot.terminalTitles[surfaceID] != title else { return }
+            snapshot.terminalTitles[surfaceID] = title
+            tabSnapshots[workstreamID] = snapshot
+            updateOpenTabs(for: workstreamID, from: snapshot)
+            return
+        }
+    }
+
+    func updateBackgroundBrowserTitle(_ title: String?, for tabID: UUID) {
+        for (workstreamID, var snapshot) in tabSnapshots {
+            guard snapshot.tabs.contains(.browser(tabID)) else { continue }
+            guard snapshot.browserTitles[tabID] != title else { return }
+            snapshot.browserTitles[tabID] = title
+            tabSnapshots[workstreamID] = snapshot
+            updateOpenTabs(for: workstreamID, from: snapshot)
+            return
+        }
     }
 
     func removeTabSnapshot(for workstreamID: UUID) {

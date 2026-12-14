@@ -913,4 +913,48 @@ final class SidebarOpenTabsTests: XCTestCase {
         cache.removeTabSnapshot(for: workstreamID)
         XCTAssertTrue(cache.openTabs(for: workstreamID).isEmpty)
     }
+
+    func testBackgroundTitleUpdatesRefreshSidebarOpenTabs() {
+        let cache = TerminalSurfaceCache()
+        let workstreamID = UUID()
+        let terminalID = UUID()
+        let browserID = UUID()
+
+        cache.saveTabSnapshot(
+            for: workstreamID,
+            snapshot: WorkspaceTabSnapshot(
+                tabs: [.agent, .terminal(terminalID), .browser(browserID)],
+                terminalCount: 1,
+                browserCount: 1,
+                activeTab: .agent
+            )
+        )
+
+        cache.updateBackgroundTerminalTitle("cargo test", for: terminalID)
+        cache.updateBackgroundBrowserTitle("Docs", for: browserID)
+
+        let tabs = cache.openTabs(for: workstreamID)
+        XCTAssertEqual(tabs.map(\.title), ["cargo test", "Docs"])
+    }
+
+    func testRequestActiveTabPreservesUnlaunchedTerminalOnRestore() {
+        let cache = TerminalSurfaceCache()
+        let workstreamID = UUID()
+        let terminalID = UUID()
+
+        cache.saveTabSnapshot(
+            for: workstreamID,
+            snapshot: WorkspaceTabSnapshot(
+                tabs: [.agent, .terminal(terminalID)],
+                terminalCount: 1,
+                browserCount: 0,
+                activeTab: .agent
+            )
+        )
+
+        cache.requestActiveTab(.terminal(terminalID), for: workstreamID)
+        let restored = cache.restoreTabSnapshot(for: workstreamID)
+        XCTAssertEqual(restored?.tabs, [.agent, .terminal(terminalID)])
+        XCTAssertEqual(restored?.activeTab, .terminal(terminalID))
+    }
 }

@@ -1870,7 +1870,7 @@ struct SidebarWorkstreamRow: View {
         }
         if let subtitle { lines.append(subtitle) }
         if let agentStatus { lines.append(agentStatus) }
-        if !openTabs.isEmpty {
+        if isPathValid, !openTabs.isEmpty {
             lines.append(openTabs.map(\.title).joined(separator: " · "))
         }
         return lines.joined(separator: "\n")
@@ -1931,7 +1931,7 @@ struct SidebarWorkstreamRow: View {
             if !activeSubagents.isEmpty {
                 agentFleet
             }
-            if !openTabs.isEmpty {
+            if isPathValid, !openTabs.isEmpty {
                 openTabsList
             }
         }
