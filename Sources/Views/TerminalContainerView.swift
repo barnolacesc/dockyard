@@ -2961,17 +2961,19 @@ struct SingleTerminalView: View {
             }
         } else {
             GeometryReader { geo in
-                TerminalSurfaceView(
-                    surfaceID: surfaceID,
-                    workstreamID: workstreamID,
-                    workingDirectory: workingDirectory,
-                    command: command,
-                    initialInput: initialInput,
-                    consumesInitialPrompt: consumesInitialPrompt,
-                    isFocused: isFocused,
-                    environmentVars: environmentVars,
-                    size: geo.size
-                )
+                TerminalSurfaceHost(size: geo.size, focus: isFocused ? .always : .never) {
+                    guard let app = TerminalApp.shared.app else { return nil }
+                    return surfaceCache.surface(
+                        for: surfaceID,
+                        workstreamID: workstreamID,
+                        app: app,
+                        workingDirectory: workingDirectory,
+                        command: command,
+                        initialInput: initialInput,
+                        consumesInitialPrompt: consumesInitialPrompt,
+                        environmentVars: environmentVars
+                    )
+                }
             }
         }
     }
@@ -3002,18 +3004,13 @@ private struct SurfaceErrorView: View {
     }
 }
 
-private struct TerminalSurfaceView: NSViewRepresentable {
-    let surfaceID: UUID
-    let workstreamID: UUID
-    let workingDirectory: String
-    var command: String?
-    var initialInput: String? = nil
-    var consumesInitialPrompt: Bool = false
-    var isFocused: Bool = true
-    var environmentVars: [String: String] = [:]
-    var size: CGSize
+/// Mounts a cached terminal without deciding whether a new session should be started.
+struct TerminalSurfaceHost: NSViewRepresentable {
+    enum Focus { case always, onAttach, never }
 
-    @EnvironmentObject var surfaceCache: TerminalSurfaceCache
+    let size: CGSize
+    let focus: Focus
+    let resolve: () -> TerminalView?
 
     func makeNSView(context _: Context) -> NSView {
         let container = NSView()
@@ -3022,20 +3019,13 @@ private struct TerminalSurfaceView: NSViewRepresentable {
     }
 
     func updateNSView(_ container: NSView, context _: Context) {
-        guard let app = TerminalApp.shared.app else { return }
+        guard let terminalView = resolve() else {
+            container.subviews.forEach { $0.removeFromSuperview() }
+            return
+        }
 
-        let terminalView = surfaceCache.surface(
-            for: surfaceID,
-            workstreamID: workstreamID,
-            app: app,
-            workingDirectory: workingDirectory,
-            command: command,
-            initialInput: initialInput,
-            consumesInitialPrompt: consumesInitialPrompt,
-            environmentVars: environmentVars
-        )
-
-        if terminalView.superview !== container {
+        let attaching = terminalView.superview !== container
+        if attaching {
             terminalView.removeFromSuperview()
             container.subviews.forEach { $0.removeFromSuperview() }
             container.addSubview(terminalView)
@@ -3056,9 +3046,9 @@ private struct TerminalSurfaceView: NSViewRepresentable {
             terminalView.notifySizeChanged(size)
         }
 
-        if isFocused {
+        if focus == .always || (focus == .onAttach && attaching) {
             DispatchQueue.main.async {
-                if let window = terminalView.window, window.firstResponder !== terminalView {
+                if terminalView.superview === container, let window = terminalView.window, window.firstResponder !== terminalView {
                     window.makeFirstResponder(terminalView)
                 }
             }
@@ -3499,6 +3489,17 @@ final class TerminalSurfaceCache: ObservableObject {
     /// Returns true if a live terminal surface exists for the given ID.
     func hasSurface(for id: UUID) -> Bool {
         surfaces[id]?.surface != nil
+    }
+
+    /// Attention can borrow the running Coding Agent, but must never launch a
+    /// shell, replace its launch parameters, or attach a different terminal.
+    func existingAgentView(for workstreamID: UUID) -> TerminalView? {
+        guard failedSurfaces[workstreamID] == nil,
+              let view = surfaces[workstreamID], view.workstreamID == workstreamID,
+              surfaceParams[workstreamID]?.command != nil,
+              let surface = view.surface, !ghostty_surface_process_exited(surface)
+        else { return nil }
+        return view
     }
 
     #if DEBUG

@@ -86,6 +86,12 @@ enum WhatsNewCatalog {
         ]),
         WhatsNewRelease(version: "0.2.9", entries: [
             WhatsNewEntry(
+                symbol: "rectangle.on.rectangle",
+                titleKey: "Floating Attention bar",
+                bodyKey: "Browse with your usual logins and extensions. The floating bar lets you see and answer waiting agents without leaving the browser.",
+                tourFlowID: AttentionBrowserFlow.id
+            ),
+            WhatsNewEntry(
                 symbol: "textformat.size",
                 titleKey: "More readable mobile terminals",
                 bodyKey: "Open a terminal directly from the inbox, adjust text size and line wrapping, and use the arrow keys above the iPhone keyboard."

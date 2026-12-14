@@ -499,28 +499,8 @@ struct ProjectSidebar: View {
         onProjectsChanged()
     }
 
-    /// The Attention button shows how many agents need input.
-    private var waitingAgentCount: Int {
-        var waiting = 0
-        for project in projects {
-            for ws in project.workstreams where agentStateStore.agentState(for: ws.id) == .waiting {
-                waiting += 1
-            }
-        }
-        return waiting
-    }
-
-    private var unreadCompletedAgentCount: Int {
-        var finished = 0
-        for project in projects {
-            for ws in project.workstreams
-                where agentStateStore.agentState(for: ws.id) != .waiting
-                && attentionNotifier.unreadCompletedWorkstreamIDs.contains(ws.id)
-            {
-                finished += 1
-            }
-        }
-        return finished
+    private var attentionCounts: (waiting: Int, finished: Int) {
+        AttentionCategory.counts(in: projects, states: agentStateStore.states, unread: attentionNotifier.unreadCompletedWorkstreamIDs)
     }
 
     /// Collapsible section listing every open PR across all projects.
@@ -553,12 +533,13 @@ struct ProjectSidebar: View {
     private var bottomBar: some View {
         VStack(spacing: 4) {
             if !projects.isEmpty {
+                let counts = attentionCounts
                 SidebarStatusStrip(
                     projectCount: projects.count,
                     workstreamCount: totalWorkstreamCount(),
                     openPRCount: appEnv.openPullRequests(projects: projects).count,
-                    waitingCount: waitingAgentCount,
-                    unreadCompletedCount: unreadCompletedAgentCount,
+                    waitingCount: counts.waiting,
+                    unreadCompletedCount: counts.finished,
                     projects: projects,
                     onSelectWorkstream: { wsID in selection = .workstream(wsID) },
                     onJumpToAttention: {

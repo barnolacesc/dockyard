@@ -140,6 +140,12 @@ Quan el teu run script inicia un servidor de desenvolupament, Dockyard detecta a
 
 El navegador mostra una pàgina d'error de connexió amb un botó de reintentar si el servidor encara no està llest. Navegarà automàticament quan es detecti el port.
 
+#### Barra flotant d’Atenció {#attention-browser}
+
+A **Atenció**, tria **Obre Brave** (o el nom del teu navegador) per fer servir el navegador habitual amb les sessions i les extensions que ja hi tens. La fletxa del costat obre un menú amb dreceres a YouTube i X. Tria **Navegador** en aquest menú per canviar el navegador només per a Atenció. Per defecte s’utilitza el del sistema.
+
+Si ja tens la finestra oberta, tria directament **Barra flotant**. Arrossega-la on vulguis. Només hi apareixen els workstreams que esperen una resposta. Tria’n un per llegir el terminal en directe i escriure-hi una resposta o seleccionar una opció. Quan l’agent reprèn la feina, la previsualització es plega. **Obre el flux de treball** et torna a Dockyard. Tancar la barra deixa el navegador obert.
+
 ### Dreceres de teclat {#keyboard-shortcuts}
 
 Dockyard prioritza el teclat. Aquí tens tot.
