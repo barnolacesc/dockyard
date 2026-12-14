@@ -7,6 +7,22 @@ import UniformTypeIdentifiers
 
 private let logger = Logger(subsystem: "dockyard", category: "sidebar")
 
+private let sidebarRowInsets = EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0)
+
+/// Keep the directory out of the list unless it distinguishes projects with the same name.
+func sidebarProjectSubtitles(for projects: [Project]) -> [UUID: String] {
+    var subtitles: [UUID: String] = [:]
+    for (name, matches) in Dictionary(grouping: projects, by: \.name) where matches.count > 1 {
+        let directories = matches.map { URL(fileURLWithPath: $0.directory) }
+        let sharesLeaf = directories.allSatisfy { $0.lastPathComponent == name }
+        for (project, directory) in zip(matches, directories) {
+            let path = sharesLeaf ? directory.deletingLastPathComponent().path : project.directory
+            subtitles[project.id] = path.abbreviatedPath
+        }
+    }
+    return subtitles
+}
+
 func expandedProjectIDs(afterSelecting selection: SidebarSelection?, current: Set<UUID>, projectIDByWorkstreamID: [UUID: UUID]) -> Set<UUID> {
     guard let selection else { return current }
     var expanded = current
@@ -339,16 +355,20 @@ struct ProjectSidebar: View {
 
     private func projectRows() -> some View {
         let projectIDByWorkstreamID = projectIDByWorkstreamIDSnapshot()
+        let subtitles = sidebarProjectSubtitles(for: projects)
         return ForEach(cachedSortedIDs, id: \.self) { projectID in
             let projectBind = projectBinding(for: projectID)
             let project = projectBind.wrappedValue
             let hasChildren = !project.workstreams.isEmpty
+            let isExpanded = expandedProjects.contains(project.id)
 
-            ProjectHeaderRow(
+            SidebarProjectRow(
                 project: project,
+                pathSubtitle: subtitles[project.id],
+                collapsedState: isExpanded ? nil : sidebarProjectAgentState(for: project, states: agentStateStore.states),
                 isSelected: selection == .project(project.id)
                     || selection?.workstreamID.map { projectIDByWorkstreamID[$0] == project.id } == true,
-                isExpanded: expandedProjects.contains(project.id),
+                isExpanded: isExpanded,
                 onToggle: hasChildren ? { toggleProjectExpansion(project.id) } : nil,
                 isGitRepo: appEnv.isGitRepo(project.directory),
                 githubURL: appEnv.githubURL(for: project.directory),
@@ -372,8 +392,9 @@ struct ProjectSidebar: View {
                 onDelete: { projectToDelete = project.id }
             )
             .tag(SidebarSelection.project(project.id))
+            .listRowInsets(sidebarRowInsets)
 
-            if hasChildren && expandedProjects.contains(project.id) {
+            if hasChildren && isExpanded {
                 let sortedWorkstreamIDs = cachedSortedWorkstreamIDs[project.id] ?? project.workstreams.map(\.id)
                 ForEach(sortedWorkstreamIDs, id: \.self) { workstreamID in
                     if let (pIdx, wIdx) = cachedWorkstreamIndex[workstreamID],
@@ -391,7 +412,7 @@ struct ProjectSidebar: View {
                         let resolvedCodingCLI = appEnv.toolStatus.resolvedCodingCLI(
                             storedValue: effectiveCodingCLIRaw(workstream: workstream.codingCLI, global: globalCodingCLIRaw)
                         )
-                        WorkstreamRow(
+                        SidebarWorkstreamRow(
                             name: workstream.name,
                             branchName: branch,
                             worktreePath: workstream.worktreePath,
@@ -435,11 +456,11 @@ struct ProjectSidebar: View {
                             }
                         )
                         .tag(SidebarSelection.workstream(workstream.id))
+                        .listRowInsets(sidebarRowInsets)
                         .shortcutHint(ShortcutHint(
                             command: selection == .workstream(workstream.id) ? "[ ]" : nil,
                             commandShift: selection == .workstream(workstream.id) ? "W" : nil
                         ))
-                        .padding(.leading, 28)
                         .listRowBackground(
                             Group {
                                 if selection != .workstream(workstream.id) {
@@ -472,7 +493,7 @@ struct ProjectSidebar: View {
         onProjectsChanged()
     }
 
-    /// Number of agents currently waiting on the user, for the status strip.
+    /// The Attention button shows how many agents need input.
     private var waitingAgentCount: Int {
         var waiting = 0
         for project in projects {
@@ -508,17 +529,16 @@ struct ProjectSidebar: View {
                 isExpanded: showOpenPRs,
                 onToggle: toggleOpenPRs
             )
+            .listRowInsets(sidebarRowInsets)
             if showOpenPRs {
                 ForEach(prs) { item in
                     GlobalPRRow(
                         item: item,
                         onSelect: {
                             if let wsID = item.workstreamID { selection = .workstream(wsID) }
-                        },
-                        onOpenURL: {
-                            if let url = URL(string: item.pr.url) { NSWorkspace.shared.open(url) }
                         }
                     )
+                    .listRowInsets(sidebarRowInsets)
                 }
             }
         }
@@ -538,106 +558,135 @@ struct ProjectSidebar: View {
                     onJumpToAttention: {
                         NotificationCenter.default.post(name: .jumpToNextAttention, object: nil)
                     },
+                    isAttentionSelected: selection == .attention,
+                    onShowAttention: { selection = .attention },
                     selectedUsageProvider: selectedUsageProvider,
                     availableUsageProviders: availableUsageProviders,
                     onPreviousUsageProvider: onPreviousUsageProvider,
                     onNextUsageProvider: onNextUsageProvider
                 )
-                Divider()
+            } else {
+                SidebarAttentionButton(attentionCount: 0, isSelected: selection == .attention) { selection = .attention }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 8)
             }
-            HStack(alignment: .center, spacing: 4) {
+            Divider().padding(.horizontal, 8)
+            HStack(spacing: 0) {
+                SidebarBottomButton(icon: "chevron.left") { setVisibleSidebarMode(.collapsed) }
+                    .help("Collapse sidebar")
+                    .accessibilityLabel("Collapse sidebar")
+
                 Menu {
                     Button("Add Existing Directory…") { openDirectoryPicker() }
                     Button("Create New Project…") { presentNewProjectSheet() }
                 } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 14, weight: .medium))
-                        .frame(minWidth: 40, minHeight: 40)
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
+                .frame(width: 28, height: 30)
+                .hoverHighlight()
+                .help("Add project")
                 .accessibilityLabel("Add project")
                 .shortcutHint(ShortcutHint(command: "N", commandShift: "N"))
                 .tourAnchor(.newProjectButton)
 
-                Text(AppConstants.displayVersion)
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(.tertiary)
-
-                Spacer(minLength: 0)
-
-                if appUpdater.isChecking || appUpdater.isUpdating {
-                    ProgressView()
-                        .controlSize(.mini)
-                } else if appUpdater.isUpdateReady {
-                    Button(action: { appUpdater.restartToApplyUpdate() }) {
-                        HStack(spacing: 2) {
-                            Image(systemName: "checkmark.circle.fill")
-                            Text("Restart")
-                        }
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.accentColor)
-                        .clipShape(RoundedRectangle(cornerRadius: DesignRadius.md, style: .continuous))
-                        .frame(minHeight: 40)
-                    }
-                    .pressable()
-                } else if appUpdater.hasUpdate {
-                    Button(action: {
-                        appUpdater.applyUpdate()
-                    }) {
-                        HStack(spacing: 2) {
-                            Image(systemName: "arrow.up.circle.fill")
-                            if let tag = appUpdater.availableReleaseTag {
-                                Text(String(format: NSLocalizedString("Update (%@)", comment: "Sidebar update button with release tag"), tag))
-                            } else if appUpdater.commitsAhead > 0 {
-                                Text(String(format: NSLocalizedString("Update (%d)", comment: "Sidebar update button with commits ahead count"), appUpdater.commitsAhead))
-                                    .tabularNumbers()
-                            } else {
-                                Text("Update")
-                            }
-                        }
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.accentColor)
-                        .clipShape(RoundedRectangle(cornerRadius: DesignRadius.md, style: .continuous))
-                        .frame(minHeight: 40)
-                    }
-                    .pressable()
-                    .help(appUpdater.availableReleaseTag != nil
-                        ? String(format: NSLocalizedString("Install %@ and rebuild", comment: "Sidebar update button tooltip with release tag"), appUpdater.availableReleaseTag!)
-                        : NSLocalizedString("Pull latest changes from main and rebuild", comment: "Sidebar update button tooltip"))
-                } else {
-                    Button(action: {
-                        appUpdater.checkForUpdates()
-                    }) {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 10))
-                            .frame(minWidth: 40, minHeight: 40)
-                    }
-                    .pressable()
-                    .foregroundStyle(.tertiary)
-                    .help("Check for updates")
+                ViewThatFits(in: .horizontal) {
+                    Text(AppConstants.displayVersion)
+                    Text(AppConstants.version)
+                    Color.clear.frame(width: 0, height: 0)
                 }
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .help(AppConstants.displayVersion)
+                .layoutPriority(-1)
+
+                Spacer(minLength: 4)
+
+                updateControl
 
                 SidebarBottomButton(icon: "questionmark.circle") {
                     NotificationCenter.default.post(name: .openHelp, object: nil)
                 }
                 .accessibilityLabel("Help")
+                .help("Help")
                 SidebarBottomButton(icon: "gear") {
                     NotificationCenter.default.post(name: .openSettings, object: nil)
                 }
                 .accessibilityLabel("Settings")
+                .help("Settings")
             }
         }
         .padding(.horizontal, 4)
         .padding(.bottom, 4)
+    }
+
+    @ViewBuilder
+    private var updateControl: some View {
+        if appUpdater.isChecking || appUpdater.isUpdating {
+            ProgressView()
+                .controlSize(.mini)
+                .frame(width: 28, height: 30)
+        } else if appUpdater.isUpdateReady || appUpdater.hasUpdate {
+            let restart = appUpdater.isUpdateReady
+            let action = restart ? NSLocalizedString("Restart", comment: "") : NSLocalizedString("Update", comment: "")
+            let icon = restart ? "checkmark.circle.fill" : "arrow.up.circle.fill"
+            Button {
+                if restart {
+                    appUpdater.restartToApplyUpdate()
+                } else {
+                    appUpdater.applyUpdate()
+                }
+            } label: {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 3) {
+                        Image(systemName: icon)
+                        Text(restart ? action : updateTitle).tabularNumbers()
+                    }
+                    Text(action)
+                    Image(systemName: icon)
+                }
+                .font(.system(size: 10, weight: .medium))
+                .lineLimit(1)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Color.accentColor, in: Capsule())
+                .frame(minHeight: 30)
+            }
+            .pressable()
+            .accessibilityLabel(restart ? action : updateTitle)
+            .help(updateHelp)
+        } else {
+            SidebarBottomButton(icon: "arrow.clockwise") {
+                appUpdater.checkForUpdates()
+            }
+            .accessibilityLabel("Check for updates")
+            .help("Check for updates")
+        }
+    }
+
+    private var updateTitle: String {
+        if let tag = appUpdater.availableReleaseTag {
+            return String(format: NSLocalizedString("Update (%@)", comment: "Sidebar update button with release tag"), tag)
+        }
+        if appUpdater.commitsAhead > 0 {
+            return String(format: NSLocalizedString("Update (%d)", comment: "Sidebar update button with commits ahead count"), appUpdater.commitsAhead)
+        }
+        return NSLocalizedString("Update", comment: "")
+    }
+
+    private var updateHelp: String {
+        if appUpdater.isUpdateReady {
+            return NSLocalizedString("Restart Dockyard to apply the installed update", comment: "")
+        }
+        if let tag = appUpdater.availableReleaseTag {
+            return String(format: NSLocalizedString("Install %@ and rebuild", comment: "Sidebar update button tooltip with release tag"), tag)
+        }
+        return NSLocalizedString("Pull latest changes from main and rebuild", comment: "Sidebar update button tooltip")
     }
 
     var body: some View {
@@ -848,47 +897,21 @@ struct ProjectSidebar: View {
     }
 
     private var sidebarList: some View {
-        GeometryReader { _ in
-            VStack(spacing: 0) {
-                HStack {
-                    Button {
-                        setVisibleSidebarMode(.collapsed)
-                    } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 12, weight: .semibold))
-                            .frame(minWidth: 40, minHeight: 40)
-                    }
-                    .pressable()
-                    .help(NSLocalizedString("Collapse sidebar", comment: "Expanded sidebar collapse button tooltip"))
-                    .accessibilityLabel("Collapse sidebar")
-                    Spacer()
+        VStack(spacing: 0) {
+            ScrollViewReader { scrollProxy in
+                List(selection: $selection) {
+                    projectRows()
+                    globalPRsSection()
                 }
-                .padding(.horizontal, 8)
-                .padding(.top, 2)
-
-                SidebarAttentionRow(
-                    attentionCount: currentAttentionCount,
-                    hasWaiting: waitingAgentCount > 0,
-                    isSelected: selection == .attention,
-                    action: { selection = .attention }
-                )
-                .padding(.horizontal, 8)
-
-                ScrollViewReader { scrollProxy in
-                    List(selection: $selection) {
-                        projectRows()
-                        globalPRsSection()
-                    }
-                    .listStyle(.sidebar)
-                    .onChange(of: selection) { _, sel in
-                        guard let sel else { return }
-                        deferSelectionExpansion(sel, projectIDByWorkstreamID: projectIDByWorkstreamIDSnapshot(), scrollProxy: scrollProxy)
-                    }
-                } // ScrollViewReader
-
-                // Bottom bar (always visible)
-                bottomBar
+                .listStyle(.sidebar)
+                .environment(\.defaultMinListRowHeight, 0)
+                .onChange(of: selection) { _, sel in
+                    guard let sel else { return }
+                    deferSelectionExpansion(sel, projectIDByWorkstreamID: projectIDByWorkstreamIDSnapshot(), scrollProxy: scrollProxy)
+                }
             }
+
+            bottomBar
         }
         .onReceive(NotificationCenter.default.publisher(for: .terminalActivity)) { notification in
             guard let wsID = notification.object as? UUID else { return }
@@ -1163,10 +1186,6 @@ struct ProjectSidebar: View {
     @EnvironmentObject private var agentStateStore: AgentStateStore
     @ObservedObject private var attentionNotifier = AgentAttentionNotifier.shared
 
-    private var currentAttentionCount: Int {
-        waitingAgentCount + unreadCompletedAgentCount
-    }
-
     private func renameWorkstream() {
         guard let wsID = workstreamToRename,
               let pi = projects.firstIndex(where: { $0.workstreams.contains(where: { $0.id == wsID }) }),
@@ -1367,8 +1386,10 @@ func openDirectoryInTerminal(_ directory: String) {
     NSWorkspace.shared.open([URL(fileURLWithPath: directory)], withApplicationAt: appURL, configuration: config)
 }
 
-private struct ProjectHeaderRow: View {
+struct SidebarProjectRow: View {
     let project: Project
+    var pathSubtitle: String?
+    var collapsedState: AgentState?
     let isSelected: Bool
     let isExpanded: Bool
     let onToggle: (() -> Void)?
@@ -1387,97 +1408,56 @@ private struct ProjectHeaderRow: View {
     @State private var isChevronHovering = false
 
     var body: some View {
-        HStack(alignment: .center, spacing: 6) {
-            Group {
-                if onToggle != nil {
-                    Button(action: { onToggle?() }) {
-                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(isChevronHovering ? .primary : .secondary)
-                            .frame(width: 22, height: 22)
-                            .background(isChevronHovering ? Color.primary.opacity(0.1) : .clear)
-                            .clipShape(RoundedRectangle(cornerRadius: DesignRadius.xs, style: .continuous))
-                            .frame(minWidth: 40, minHeight: 40)
-                    }
-                    .pressable()
-                    .onHover { isChevronHovering = $0 }
-                    .accessibilityLabel(isExpanded ? "Collapse" : "Expand")
-                    .accessibilityValue(isExpanded ? "expanded" : "collapsed")
-                } else {
-                    Color.clear
+        HStack(spacing: 0) {
+            if let onToggle {
+                Button(action: onToggle) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .foregroundStyle(isChevronHovering ? .primary : .secondary)
+                        .frame(width: 18, height: 22)
+                        .background(isChevronHovering ? Color.primary.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: DesignRadius.xs))
+                        .frame(height: 30)
                 }
-            }
-            .frame(width: 22)
-
-            Circle()
-                .fill(project.color?.swiftUIColor ?? Color.clear)
-                .frame(width: 7, height: 7)
-                .overlay {
-                    if project.color != nil {
-                        Circle().stroke(Color.primary.opacity(0.14), lineWidth: 0.5)
-                    }
-                }
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 4) {
-                    if let icon = project.displayIcon {
-                        ProjectIconView(icon: icon, size: 12, foreground: project.color?.swiftUIColor ?? .primary)
-                    }
-
-                    Text(project.name)
-                        .font(.system(size: 13, weight: .medium))
-
-                    if !project.workstreams.isEmpty {
-                        Text("\(project.workstreams.count)")
-                            .font(.system(size: 9, weight: .medium))
-                            .tabularNumbers()
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 1)
-                            .background(.quaternary)
-                            .clipShape(Capsule())
-                            .accessibilityLabel("\(project.workstreams.count) workstreams")
-                    }
-                }
-
-                Text(project.directory.abbreviatedPath)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                .pressable()
+                .onHover { isChevronHovering = $0 }
+                .accessibilityLabel(isExpanded ? Text("Collapse") : Text("Expand"))
+                .accessibilityValue(isExpanded ? Text("expanded") : Text("collapsed"))
+            } else {
+                Color.clear.frame(width: 18, height: 1)
             }
 
-            Spacer()
-
-            HStack(spacing: 8) {
-                if isGitRepo {
-                    SidebarIconButton(icon: "plus", action: onAdd)
-                        .accessibilityLabel("Add workstream to \(project.name)")
-                        .contextMenu {
-                            Button(action: onAddWithPermissions) {
-                                Label("New workstream (dangerous permissions)", systemImage: "lock.open")
-                            }
-                            Button(action: onAddWithoutPermissions) {
-                                Label("New workstream (with prompts)", systemImage: "lock.shield")
-                            }
-                        }
+            if isHovering {
+                // Only show the full action group when the name fits without wrapping.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 2) {
+                        projectIcon
+                        projectName
+                        projectActions
+                    }
+                    projectSummary(showPrimaryAction: true)
                 }
-                SidebarIconButton(icon: "terminal", action: onOpenTerminal)
-                    .accessibilityLabel("Open project terminal")
-                    .help("Open project terminal")
-                SidebarIconButton(icon: "trash", action: onDelete)
-                    .accessibilityLabel("Remove project")
+            } else {
+                projectSummary(showPrimaryAction: false)
             }
-            .opacity(isHovering ? 1 : 0)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(minHeight: 40)
+        .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
         .contentShape(Rectangle())
+        .help([project.name, project.directory.abbreviatedPath, collapsedState?.sidebarLabel].compactMap { $0 }.joined(separator: "\n"))
         .onHover { isHovering = $0 }
         .hoverHighlight(radius: DesignRadius.md)
         .shortcutHint(ShortcutHint(command: isSelected ? "↑ ↓" : nil))
         .tourAnchor(.newWorkstreamButton, enabled: isSelected)
         .contextMenu {
+            if isGitRepo {
+                Button(action: onAdd) {
+                    Label("New Workstream", systemImage: "plus")
+                }
+            }
+            Button(action: onOpenTerminal) {
+                Label("Open project terminal", systemImage: "terminal")
+            }
+            Divider()
             Button {
                 NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: project.directory)
             } label: {
@@ -1548,6 +1528,102 @@ private struct ProjectHeaderRow: View {
                     Label("Choose Icon…", systemImage: "ellipsis")
                 }
             }
+            Divider()
+            Button(role: .destructive, action: onDelete) {
+                Label("Remove Project", systemImage: "trash")
+            }
+        }
+    }
+
+    private func projectSummary(showPrimaryAction: Bool) -> some View {
+        HStack(spacing: 2) {
+            if showPrimaryAction {
+                primaryAction
+            } else {
+                projectIcon
+            }
+            projectName
+            if !project.workstreams.isEmpty {
+                SidebarCount(count: project.workstreams.count)
+                    .accessibilityLabel("Workstreams")
+                    .accessibilityValue(Text("\(project.workstreams.count)"))
+            }
+        }
+    }
+
+    private var projectIcon: some View {
+        ProjectIconView(
+            icon: project.displayIcon ?? (isExpanded && onToggle != nil ? "folder.fill" : "folder"),
+            size: 14,
+            foreground: project.color?.swiftUIColor ?? .secondary
+        )
+        .frame(width: 22, height: 22)
+        .background {
+            if let color = project.color, project.displayIcon != nil {
+                RoundedRectangle(cornerRadius: DesignRadius.sm, style: .continuous)
+                    .fill(color.swiftUIColor.opacity(0.18))
+            }
+        }
+        .accessibilityHidden(true)
+        .overlay(alignment: .topTrailing) {
+            if let collapsedState, collapsedState != .idle {
+                ActivityIndicator(state: collapsedState, isPathValid: true)
+                    .frame(width: 6, height: 6)
+                    .accessibilityLabel(collapsedState.sidebarLabel)
+            }
+        }
+    }
+
+    private var projectName: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(project.name)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            if let pathSubtitle {
+                Text(pathSubtitle)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var terminalButton: some View {
+        SidebarIconButton(icon: "terminal", action: onOpenTerminal)
+            .accessibilityLabel("Open project terminal")
+            .help("Open project terminal")
+    }
+
+    @ViewBuilder
+    private var primaryAction: some View {
+        if isGitRepo {
+            SidebarIconButton(icon: "plus", action: onAdd)
+                .accessibilityLabel("Add workstream to \(project.name)")
+                .help("New Workstream")
+                .contextMenu {
+                    Button(action: onAddWithPermissions) {
+                        Label("New workstream (dangerous permissions)", systemImage: "lock.open")
+                    }
+                    Button(action: onAddWithoutPermissions) {
+                        Label("New workstream (with prompts)", systemImage: "lock.shield")
+                    }
+                }
+        } else {
+            terminalButton
+        }
+    }
+
+    private var projectActions: some View {
+        HStack(spacing: 0) {
+            primaryAction
+            if isGitRepo { terminalButton }
+            SidebarIconButton(icon: "trash", action: onDelete)
+                .accessibilityLabel("Remove Project")
+                .help("Remove Project")
         }
     }
 }
@@ -1632,7 +1708,7 @@ struct WorkstreamStatusStyle: Equatable {
             indicatorSize = 6
             pulses = true
             labelColor = .primary
-            subtitleColor = .tertiary
+            subtitleColor = .secondary
             subtitleOpacity = 1
             rowTintColor = nil
             rowTintOpacity = 0
@@ -1652,7 +1728,7 @@ struct WorkstreamStatusStyle: Equatable {
             indicatorSize = 5
             pulses = false
             labelColor = .primary
-            subtitleColor = .tertiary
+            subtitleColor = .secondary
             subtitleOpacity = 1
             rowTintColor = nil
             rowTintOpacity = 0
@@ -1662,7 +1738,7 @@ struct WorkstreamStatusStyle: Equatable {
             indicatorSize = 0
             pulses = false
             labelColor = .primary
-            subtitleColor = .tertiary
+            subtitleColor = .secondary
             subtitleOpacity = 1
             rowTintColor = nil
             rowTintOpacity = 0
@@ -1727,7 +1803,7 @@ private struct WorkstreamRowBackground: View {
     }
 }
 
-private struct WorkstreamRow: View {
+struct SidebarWorkstreamRow: View {
     let name: String
     var branchName: String?
     var worktreePath: String?
@@ -1779,6 +1855,27 @@ private struct WorkstreamRow: View {
         return nil
     }
 
+    private var tooltip: String {
+        var lines = [headline]
+        if let taskDescription, taskDescription != headline {
+            lines.append(taskDescription)
+        }
+        if let subtitle { lines.append(subtitle) }
+        if let agentStatus { lines.append(agentStatus) }
+        return lines.joined(separator: "\n")
+    }
+
+    private var showsUnreadCompletion: Bool {
+        isPathValid && hasUnreadCompletion && !isSelected && agentState != .working && agentState != .waiting
+    }
+
+    private var agentStatus: String? {
+        if showsUnreadCompletion {
+            return NSLocalizedString("Finished — unread response", comment: "Sidebar unread finished workstream tooltip")
+        }
+        return isPathValid ? agentState?.sidebarLabel : NSLocalizedString("Worktree not found", comment: "Sidebar missing worktree")
+    }
+
     /// Show a compact dirty hint (e.g. `±3`) for valid worktrees with uncommitted changes.
     private var dirtyCount: Int {
         isPathValid ? uncommittedCount : 0
@@ -1818,29 +1915,26 @@ private struct WorkstreamRow: View {
     }
 
     var body: some View {
-        ZStack(alignment: .leading) {
-            if isSelected {
-                HStack(spacing: 0) {
-                    Rectangle()
-                        .fill(Color.accentColor)
-                        .frame(width: 3)
-                    Color.accentColor.opacity(0.10)
-                }
-                .clipShape(RoundedRectangle(cornerRadius: DesignRadius.sm, style: .continuous))
+        VStack(alignment: .leading, spacing: 2) {
+            rowContent
+            if !activeSubagents.isEmpty {
+                agentFleet
             }
-
-            VStack(alignment: .leading, spacing: 2) {
-                rowContent
-                if (isSelected && (agentState != nil || !activeSubagents.isEmpty)) || !activeSubagents.isEmpty {
-                    agentFleet
-                }
-            }
-            .padding(.leading, isSelected ? 6 : 0)
-            .padding(.vertical, isSelected ? 4 : (activeSubagents.isEmpty ? 0 : 2))
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+        .background(alignment: .leading) {
+            if !isHovering {
+                Rectangle()
+                    .fill(Color.primary.opacity(0.10))
+                    .frame(width: 1)
+                    .padding(.leading, 9)
+                    .padding(.vertical, -1)
+                    .accessibilityHidden(true)
+            }
+        }
         .contentShape(Rectangle())
-        .help(taskDescription ?? "")
+        .help(tooltip)
         .onHover { isHovering = $0 }
         .hoverHighlight(radius: DesignRadius.md)
         .tourAnchor(.selectedWorkstreamRow, enabled: isSelected)
@@ -1940,92 +2034,113 @@ private struct WorkstreamRow: View {
         foregroundStyle.subtitleStyle
     }
 
+    private static let textInset: CGFloat = 52
+
     private var rowContent: some View {
+        let showsBranchLine = subtitle != nil || dirtyCount > 0
+        let pill = stageStyle.stagePill
+        return Group {
+            if showsBranchLine, pill == nil, pullRequest == nil {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        headlineLine
+                        branchLine
+                    }
+                    VStack(alignment: .leading, spacing: 1) {
+                        headlineLine
+                        branchLine.padding(.leading, Self.textInset)
+                    }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 1) {
+                    if showsBranchLine { headlineLine }
+                    SidebarRowDetails(
+                        textInset: showsBranchLine ? Self.textInset : 0,
+                        pill: pill,
+                        pullRequest: pullRequest,
+                        projectDirectory: projectDirectory
+                    ) {
+                        if showsBranchLine {
+                            branchLine
+                        } else {
+                            headlineLine
+                        }
+                    }
+                }
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            // Use the disclosure gutter so hovering never shortens a workstream title.
+            if isHovering {
+                SidebarIconButton(icon: "xmark", action: onRemove)
+                    .accessibilityLabel("Remove Workstream")
+                    .help("Remove Workstream")
+            }
+        }
+    }
+
+    private var headlineLine: some View {
         HStack(spacing: 4) {
-            ActivityIndicator(state: agentState, isPathValid: isPathValid)
-                .opacity(contentOpacity)
+            HStack(spacing: 2) {
+                if showsUnreadCompletion {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .frame(width: 12)
+                        .foregroundStyle(DesignColor.statusSuccess)
+                        .accessibilityLabel("Finished — unread response")
+                } else {
+                    ActivityIndicator(state: agentState, isPathValid: isPathValid)
+                        .accessibilityLabel(agentStatus ?? "")
+                }
+                CodingCLIIcon(cli: codingCLI, size: 12, useBrandColor: agentState == .working || isSelected)
+            }
+            .frame(width: Self.textInset - 4, alignment: .trailing)
 
-            CodingCLIIcon(cli: codingCLI, size: 10, useBrandColor: agentState == .working || isSelected)
-                .opacity(contentOpacity)
-
+            Text(headline)
+                .font(.system(size: 12, weight: .medium))
+                .strikethrough(!isPathValid)
+                .foregroundStyle(labelStyle)
+                .lineLimit(1)
+                .truncationMode(hasRichHeadline ? .tail : .middle)
+            if isMuted {
+                Image(systemName: "bell.slash")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.secondary)
+                    .help("Notifications muted for this workstream")
+                    .accessibilityLabel("Notifications muted for this workstream")
+            }
+            if hasActivePort {
+                Image(systemName: "circle.fill")
+                    .font(.system(size: 5))
+                    .foregroundStyle(DesignColor.statusSuccess)
+            }
             if isChromeActive {
                 Image(systemName: "globe")
                     .font(.system(size: 9, weight: .medium))
                     .foregroundStyle(DesignColor.statusInfo)
                     .accessibilityLabel("Claude in Chrome is active")
             }
-
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 4) {
-                    if hasUnreadCompletion && !isSelected && agentState != .working && agentState != .waiting {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(DesignColor.statusSuccess)
-                            .help(NSLocalizedString("Finished — unread response", comment: "Sidebar unread finished workstream tooltip"))
-                    }
-                    Text(headline)
-                        .font(.system(size: 12, weight: hasUnreadCompletion && !isSelected ? .medium : .regular))
-                        .strikethrough(!isPathValid)
-                        .foregroundStyle(labelStyle)
-                        .lineLimit(1)
-                    if isMuted {
-                        Image(systemName: "bell.slash")
-                            .font(.system(size: 9))
-                            .foregroundStyle(.tertiary)
-                            .help(NSLocalizedString("Notifications muted for this workstream", comment: "Workstream muted tooltip"))
-                    }
-                    if hasActivePort {
-                        Image(systemName: "circle.fill")
-                            .font(.system(size: 5))
-                            .foregroundStyle(DesignColor.statusSuccess)
-                    }
-                }
-                if subtitle != nil || dirtyCount > 0 {
-                    HStack(spacing: 3) {
-                        if let subtitle {
-                            Text(subtitle)
-                                .lineLimit(1)
-                        }
-                        if dirtyCount > 0 {
-                            Text("±\(dirtyCount)")
-                                .tabularNumbers()
-                                .foregroundStyle(subtitleStyle)
-                                .help(NSLocalizedString("Uncommitted changes", comment: ""))
-                        }
-                    }
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(subtitleStyle)
-                }
-            }
-            .layoutPriority(-1)
-            .opacity(contentOpacity)
-
-            Spacer()
-
-            if let pullRequest, pullRequest.hasConflicts {
-                ConflictBadge(url: URL(string: pullRequest.url))
-            }
-
-            if let pill = stageStyle.stagePill {
-                if let pullRequest, let url = URL(string: pullRequest.url) {
-                    Link(destination: url) {
-                        StagePill(style: pill).frame(minHeight: 40).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("Open on GitHub")
-                } else {
-                    StagePill(style: pill)
-                        .opacity(contentOpacity * (isHovering ? 0.75 : 1))
-                }
-            }
-            if let pullRequest {
-                PRChecksBadge(pr: pullRequest, directory: projectDirectory, compact: true)
-            }
-
-            SidebarIconButton(icon: "xmark", action: onRemove)
-                .accessibilityLabel("Remove workstream")
-                .opacity(isHovering ? 1 : 0)
         }
+        .opacity(contentOpacity)
+    }
+
+    private var branchLine: some View {
+        HStack(spacing: 4) {
+            if let subtitle {
+                Text(subtitle)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            if dirtyCount > 0 {
+                Text("±\(dirtyCount)")
+                    .tabularNumbers()
+                    .fixedSize()
+                    .help(NSLocalizedString("Uncommitted changes", comment: ""))
+            }
+        }
+        .font(.system(size: 10, design: .monospaced))
+        .foregroundStyle(subtitleStyle)
+        .opacity(contentOpacity)
     }
 
     private enum AgentRowIcon {
@@ -2063,8 +2178,7 @@ private struct WorkstreamRow: View {
                     .padding(.leading, 16)
             }
         }
-        .padding(.leading, 16)
-        .padding(.bottom, 3)
+        .padding(.leading, Self.textInset - 16)
     }
 
     private func agentLine(icon: AgentRowIcon, title: String, state: AgentState) -> some View {
@@ -2079,46 +2193,105 @@ private struct WorkstreamRow: View {
                     .foregroundStyle(state == .waiting ? DesignColor.statusWarning : DesignColor.statusSuccess)
                     .frame(width: 11)
             }
-            Text(title)
+            if case .provider = icon {
+                ViewThatFits(in: .horizontal) {
+                    Text(title)
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Text(title)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .help(title)
+            }
+            Text(state.sidebarLabel)
                 .font(.system(size: 10))
-                .lineLimit(1)
-            Spacer(minLength: 4)
-            Text(agentStateLabel(state))
-                .font(.system(size: 9))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(isSelected ? Color(nsColor: .selectedControlTextColor) : .secondary)
+                .fixedSize()
         }
-        .foregroundStyle(isSelected ? Color(nsColor: .selectedControlTextColor).opacity(0.82) : Color.primary.opacity(0.82))
+        .font(.system(size: 10))
+        .foregroundStyle(isSelected ? Color(nsColor: .selectedControlTextColor) : .primary)
     }
+}
 
-    private func agentStateLabel(_ state: AgentState) -> LocalizedStringKey {
-        switch state {
-        case .working: "Working"
-        case .waiting: "Waiting"
-        case .idle: "Ready"
+private extension AgentState {
+    var sidebarLabel: String {
+        switch self {
+        case .working: NSLocalizedString("Working", comment: "Sidebar agent status")
+        case .waiting: NSLocalizedString("Waiting", comment: "Sidebar agent status")
+        case .idle: NSLocalizedString("Ready", comment: "Sidebar agent status")
         }
     }
 }
 
-struct ConflictBadge: View {
-    var url: URL? = nil
+/// Keep the headline clear. Move status controls below the branch or project
+/// when sharing the line would leave too little room to identify it.
+private struct SidebarRowDetails<Detail: View>: View {
+    let textInset: CGFloat
+    let pill: WorkstreamStagePillStyle?
+    let pullRequest: GitHubPR?
+    let projectDirectory: String
+    @ViewBuilder let detail: Detail
 
     var body: some View {
-        let content = HStack(spacing: 2) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 8, weight: .bold))
-            Text("Conflicts")
-                .font(.system(size: 9, weight: .semibold))
+        if pill != nil || pullRequest?.state == "OPEN" || pullRequest?.hasConflicts == true {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    detail
+                        .frame(idealWidth: textInset == 0 ? nil : 72, maxWidth: .infinity, alignment: .leading)
+                        .padding(.leading, textInset)
+                    badges.fixedSize(horizontal: true, vertical: false)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    detail.padding(.leading, textInset)
+                    badges.frame(maxWidth: .infinity, alignment: .trailing)
+                }
+            }
+        } else {
+            detail.padding(.leading, textInset)
         }
-        .foregroundStyle(DesignColor.statusError)
-        .padding(.horizontal, 5)
-        .padding(.vertical, 2)
-        .background(DesignColor.statusError.opacity(0.14), in: RoundedRectangle(cornerRadius: DesignRadius.sm))
-        .help(NSLocalizedString("Merge conflicts with base branch", comment: ""))
-        .accessibilityLabel(NSLocalizedString("Merge conflicts with base branch", comment: ""))
+    }
+
+    private var badges: some View {
+        HStack(spacing: 4) {
+            if let pullRequest, pullRequest.hasConflicts {
+                ConflictBadge(url: URL(string: pullRequest.url))
+            }
+            if let pill {
+                if let pullRequest, let url = URL(string: pullRequest.url) {
+                    Link(destination: url) {
+                        StagePill(style: pill).frame(minHeight: 22).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Open on GitHub")
+                } else {
+                    StagePill(style: pill)
+                }
+            }
+            if let pullRequest {
+                PRChecksBadge(pr: pullRequest, directory: projectDirectory, compact: true)
+                    .controlSize(.mini)
+            }
+        }
+    }
+}
+
+private struct ConflictBadge: View {
+    let url: URL?
+
+    var body: some View {
+        let content = Image(systemName: "exclamationmark.triangle.fill")
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(DesignColor.statusError)
+            .frame(width: 22, height: 18)
+            .background(DesignColor.statusError.opacity(0.14), in: RoundedRectangle(cornerRadius: DesignRadius.sm))
+            .help(NSLocalizedString("Merge conflicts with base branch", comment: ""))
+            .accessibilityLabel(NSLocalizedString("Merge conflicts with base branch", comment: ""))
 
         if let url {
             Link(destination: url) {
-                content.frame(minHeight: 40).contentShape(Rectangle())
+                content.frame(height: 22).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         } else {
@@ -2174,15 +2347,20 @@ private struct StagePill: View {
                 Image(systemName: iconSystemName)
                     .font(.system(size: 9, weight: .semibold))
             }
-            Text(LocalizedStringKey(style.titleKey))
-            if let prNumber = style.prNumber {
-                Text("#\(prNumber)")
-                    .tabularNumbers()
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 3) {
+                    Text(LocalizedStringKey(style.titleKey))
+                    if let prNumber = style.prNumber {
+                        Text(verbatim: "#\(prNumber)").tabularNumbers()
+                    }
+                }
+                if let prNumber = style.prNumber {
+                    Text(verbatim: "#\(prNumber)").tabularNumbers().fixedSize()
+                }
             }
         }
         .font(.system(size: 9, weight: .semibold))
         .lineLimit(1)
-        .fixedSize(horizontal: true, vertical: false)
         .foregroundStyle(foregroundColor)
         .padding(.horizontal, 6)
         .padding(.vertical, 2)
@@ -2194,7 +2372,10 @@ private struct StagePill: View {
             Capsule()
                 .stroke(strokeColor, lineWidth: 1)
         )
-        .help(NSLocalizedString("Workstream lifecycle status", comment: ""))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(LocalizedStringKey(style.titleKey)))
+        .accessibilityValue(Text(verbatim: style.prNumber.map { "#\($0)" } ?? ""))
+        .help(Text(LocalizedStringKey(style.titleKey)))
     }
 }
 
@@ -2235,6 +2416,21 @@ struct ActivityIndicator: View {
     }
 }
 
+private struct SidebarCount: View {
+    let count: Int
+
+    var body: some View {
+        Text("\(count)")
+            .font(.system(size: 10, weight: .medium))
+            .tabularNumbers()
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(.quaternary, in: Capsule())
+            .fixedSize()
+    }
+}
+
 /// Collapsible header row for an auxiliary sidebar section (Open PRs).
 private struct SidebarSectionHeader: View {
     let title: String
@@ -2245,74 +2441,64 @@ private struct SidebarSectionHeader: View {
 
     var body: some View {
         Button(action: onToggle) {
-            HStack(spacing: 6) {
+            HStack(spacing: 2) {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 10, weight: .semibold))
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                    .offset(y: 0.5)
-                Image(systemName: systemImage)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                Text(title)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                if let count {
-                    Text("\(count)")
-                        .font(.system(size: 10, design: .monospaced))
-                        .tabularNumbers()
-                        .foregroundStyle(.tertiary)
+                    .frame(width: 18)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 4) {
+                        Image(systemName: systemImage)
+                            .font(.system(size: 12))
+                            .frame(width: 18)
+                        Text(title)
+                    }
+                    Text(title)
                 }
-                Spacer()
+                .font(.system(size: 11, weight: .semibold))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let count { SidebarCount(count: count) }
             }
+            .foregroundStyle(.secondary)
+            .frame(minHeight: 36)
             .contentShape(Rectangle())
         }
-        .frame(minHeight: 40)
         .pressable()
         .listRowSeparator(.hidden)
         .hoverHighlight(radius: DesignRadius.md)
     }
 }
 
-/// A single global Open-PRs row: click to jump to its workstream, GitHub icon to open it.
+/// The row selects the workstream, and the numbered status opens the PR.
 private struct GlobalPRRow: View {
     let item: OpenPRItem
     let onSelect: () -> Void
-    let onOpenURL: () -> Void
-
-    @State private var isHovering = false
 
     var body: some View {
-        HStack(spacing: 6) {
-            Text("#\(item.pr.number)")
-                .font(.system(size: 10, weight: .medium, design: .monospaced))
-                .tabularNumbers()
-                .foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(item.pr.title)
-                    .font(.system(size: 11))
-                    .lineLimit(1)
+        VStack(alignment: .leading, spacing: 1) {
+            Text(item.pr.title)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .padding(.leading, 20)
+
+            SidebarRowDetails(
+                textInset: 20,
+                pill: item.pr.stagePill(isManuallySet: false),
+                pullRequest: item.pr,
+                projectDirectory: item.projectDirectory
+            ) {
                 Text(item.projectName)
-                    .font(.system(size: 9))
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .truncationMode(.middle)
             }
-            .layoutPriority(-1)
-            Spacer()
-            if item.pr.hasConflicts {
-                ConflictBadge(url: URL(string: item.pr.url))
-            }
-            if let pill = item.pr.stagePill(isManuallySet: false, includeNumber: false) {
-                StagePill(style: pill)
-            }
-            SidebarIconButton(icon: "arrow.up.right.square", action: onOpenURL)
-                .opacity(isHovering ? 1 : 0)
-            PRChecksBadge(pr: item.pr, directory: item.projectDirectory, compact: true)
         }
-        .padding(.leading, 16)
-        .frame(minHeight: 40)
+        .padding(.vertical, 3)
+        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
         .contentShape(Rectangle())
-        .onHover { isHovering = $0 }
         .onTapGesture(perform: onSelect)
         .hoverHighlight(radius: DesignRadius.md)
         .help(item.pr.title)
@@ -2331,9 +2517,7 @@ private struct SidebarIconButton: View {
                 .font(.system(size: 11))
                 .foregroundStyle(isHovering ? .primary : .secondary)
                 .frame(width: 22, height: 22)
-                .background(isHovering ? Color.primary.opacity(0.1) : .clear)
-                .clipShape(RoundedRectangle(cornerRadius: DesignRadius.xs, style: .continuous))
-                .frame(minWidth: 40, minHeight: 40)
+                .background(isHovering ? Color.primary.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: DesignRadius.xs, style: .continuous))
         }
         .pressable()
         .onHover { isHovering = $0 }
@@ -2349,12 +2533,11 @@ private struct SidebarBottomButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 16))
+                .font(.system(size: 14))
                 .foregroundStyle(isHovering ? .primary : .secondary)
-                .frame(width: 32, height: 32)
+                .frame(width: 28, height: 30)
                 .background(isHovering ? Color.primary.opacity(0.08) : .clear)
                 .clipShape(RoundedRectangle(cornerRadius: DesignRadius.sm, style: .continuous))
-                .frame(minWidth: 40, minHeight: 40)
         }
         .pressable()
         .onHover { hovering in

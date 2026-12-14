@@ -1,12 +1,16 @@
 # Sidebar and toolbar — reference
 
-This document describes how the workstream sidebar row and the workspace's top-right toolbar are wired: where their state comes from, how often it refreshes, and what each visual signal means.
+This reference covers the expanded sidebar and the workspace toolbar, including where their data comes from and how the controls behave.
 
-It is meant as a reference for contributors. For the agent-state indicator redesign (planned replacement of the title/bell heuristics), see `superpowers/specs/2026-05-17-agent-state-indicator-design.md`.
+## Expanded sidebar
 
-## Sidebar workstream row
+The project list starts directly below the window toolbar. The Attention button and the arrow for switching between the list and the compact rail are at the bottom in both modes. The Attention badge counts workstreams waiting for input and unread completions. It turns green when only completions remain. In the expanded sidebar, click the tray to see the overview or the count to jump directly to the next workstream needing attention. The bell opens desktop notification settings and recent alerts.
 
-`WorkstreamRow` in `Sources/Views/ProjectSidebar.swift` composes a single row from eight pieces of state. Each piece is cached on `AppEnvironment` (`Sources/Models/Environment.swift`) and refreshed on its own cadence.
+`SidebarProjectRow` and `SidebarWorkstreamRow` in `Sources/Views/ProjectSidebar.swift` use the native sidebar list for selection and reordering. Project names can use two lines. Projects with identical names show their parent directories, or their full paths if their directory names differ. Hover over a name to read the full path or branch.
+
+Project actions appear on hover when the complete name fits beside them. In narrow rows, the primary action takes the place of the project icon. Right-click a project to reach all three actions at any width. Hovering over a workstream reveals its remove button in the disclosure column.
+
+`SidebarRowDetails` keeps PR controls below the title in both workstream rows and Open PRs. When a branch or project name needs more room, the controls move to their own line. The numbered badge opens the PR on GitHub, the warning triangle opens a conflicting PR, and the checks button shows CI details.
 
 ### Inputs
 
@@ -18,42 +22,37 @@ It is meant as a reference for contributors. For the agent-state indicator redes
 | `taskDescription` | `AppEnvironment.taskDescriptionCache[path]` — reads `<worktree>/.dockyard-state/description` | `refreshPathValidity` (15s timer) |
 | `prTitle`, `prState` | `AppEnvironment.githubBranchPRCache["<dir>\|<branch>"]` | `refreshAllBranchPRs` (throttled to 30s) |
 | `hasActivePort` | `AppEnvironment.activePortCache: Set<UUID>` — reads `RunStateStore.loadValidated(for:).detectedPorts` (written by the `dy-run` helper) | `refreshPathValidity` (15s timer) |
-| `isActive` | `WorkstreamActivityTracker.activeWorkstreamIDs` — terminal title changed within the last 5s | `.terminalTitleChanged` notification |
-| `needsAttention` | `WorkstreamActivityTracker.needsAttentionIDs` — terminal BEL rang | `.terminalNeedsAttention` notification (cleared on focus / typing / mouse) |
-
-`isActive` and `needsAttention` are the two unreliable signals the agent-state spec replaces.
+| `agentState`, `isChromeActive`, `activeSubagents` | `AgentStateStore` | Agent state file changes and periodic refresh |
 
 ### Headline
 
-The `headline` (`ProjectSidebar.swift:902-906`) is the first non-nil of:
+The row uses the first available value in this order.
 
 1. PR title
 2. Task description
 3. Workstream name
 
-`taskDescription` is whatever's in `<worktree>/.dockyard-state/description`, written by the Coding Agent when the "Auto-rename branch" system prompt is active (see `Sources/Models/SystemPrompts.swift`). It lets the row reflect what the agent thinks the workstream is about, rather than the random `adjective-noun` from `NameGenerator`.
+The Coding Agent writes `taskDescription` to `<worktree>/.dockyard-state/description` when the auto-rename prompt is active. The tooltip keeps this description available even when a PR title takes precedence.
 
 ### Subtitle
 
-The `subtitle` (`ProjectSidebar.swift:912-921`) follows these rules:
-
-- If the headline is "rich" (PR title or task description), the subtitle is the **branch name**.
-- Else if the branch name differs from the workstream name, the subtitle is the branch name.
-- Else there is no subtitle.
+A valid worktree shows the branch with the PR title or task description, falling back to the workstream name if the branch is unknown. When the workstream name is already the title, the row shows the branch only if it differs. Short branches and change counts share the title line when both fit and no PR or stage badge needs space. Active subagents get separate rows.
 
 ### Visual signals
 
 | Element | Meaning |
 | --- | --- |
-| Pulsing **green** dot (left, 12pt slot) | Terminal title flickered in the last 5 seconds — proxy for "agent active." Unreliable; redesign in progress. |
-| Pulsing **accent** dot (left) | Terminal BEL rang — proxy for "needs attention." Unreliable; cleared by focus/typing/mouse. |
-| Static **gray** dot (left) | Idle. |
-| **Orange triangle** (left) | Worktree path missing on disk (`isPathValid == false`). Overrides all agent signals. |
-| Tiny **green** dot (right of headline) | `dy-run` reports the workstream's run script is listening on a TCP port. |
-| **Strikethrough** headline | Worktree path is invalid. |
-| **Accent** headline + **accent** subtitle | `needsAttention` is set — overrides every other color. |
-| **Purple** subtitle + `arrow.triangle.merge` icon | PR is in state `MERGED` — work is done, candidate for archive. |
-| **Tertiary** subtitle | Default: no PR, or PR is OPEN/CLOSED. |
+| Pulsing green dot on the left | The Coding Agent is working. |
+| Blue dot and blue text | The agent is waiting for input. Selected rows use the system selection text color. |
+| Gray dot | The agent is idle. |
+| Green checkmark | The workstream finished while you were away and has an unread response. |
+| Crossed-out bell | Notifications are muted for the workstream. |
+| Dot on a collapsed project | A workstream needs input (blue) or is working (green). Waiting takes priority across the project. |
+| Orange triangle and strikethrough | The worktree path is invalid. |
+| Small green dot after the title | The run script is listening on a TCP port. |
+| Globe | Claude in Chrome is active. |
+| `±N` next to the branch | Number of uncommitted changes. |
+| Pin in a status badge | The workstream stage was set manually. |
 
 ## Top-right toolbar
 

@@ -46,9 +46,7 @@ func sidebarRailProjectStatus(
     unreadWorkstreamIDs: Set<UUID> = []
 ) -> SidebarRailStatus {
     SidebarRailStatus(
-        agentState: sidebarRailAggregateAgentState(
-            project.workstreams.compactMap { agentStatesByWorkstreamID[$0.id] }
-        ),
+        agentState: sidebarProjectAgentState(for: project, states: agentStatesByWorkstreamID),
         dirtyCount: project.workstreams.reduce(0) { $0 + max(0, dirtyCountsByWorkstreamID[$1.id] ?? 0) },
         hasUnreadCompletion: project.workstreams.contains { unreadWorkstreamIDs.contains($0.id) }
     )
@@ -67,13 +65,18 @@ func sidebarRailWorkstreamStatus(
     )
 }
 
-private func sidebarRailAggregateAgentState(_ states: [AgentState]) -> AgentState? {
-    // Waiting wins: a collapsed project tile must surface "needs your input"
-    // even when another workstream in the same project is still working.
-    if states.contains(.waiting) { return .waiting }
-    if states.contains(.working) { return .working }
-    if states.contains(.idle) { return .idle }
-    return nil
+/// Both sidebar modes surface requests for input ahead of ongoing work.
+func sidebarProjectAgentState(for project: Project, states: [UUID: AgentState]) -> AgentState? {
+    var result: AgentState?
+    for workstream in project.workstreams {
+        switch states[workstream.id] {
+        case .waiting: return .waiting
+        case .working: result = .working
+        case .idle: if result == nil { result = .idle }
+        case nil: break
+        }
+    }
+    return result
 }
 
 struct SidebarRail: View {
@@ -141,17 +144,6 @@ struct SidebarRail: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Button(action: onExpand) {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 15, weight: .medium))
-                    .frame(minWidth: 40, minHeight: 40)
-            }
-            .pressable()
-            .help(NSLocalizedString("Expand sidebar", comment: "Collapsed sidebar expand button tooltip"))
-            .accessibilityLabel("Expand sidebar")
-            .padding(.top, 8)
-            .padding(.bottom, 6)
-
             ScrollView {
                 LazyVStack(spacing: 7) {
                     ForEach(Array(sortedProjects.enumerated()), id: \.element.id) { index, project in
@@ -201,6 +193,7 @@ struct SidebarRail: View {
                     }
                 }
                 .padding(.horizontal, 8)
+                .padding(.top, 4)
                 .padding(.bottom, 8)
             }
 
@@ -217,27 +210,15 @@ struct SidebarRail: View {
             VStack(spacing: 8) {
                 caffeinateButton
 
-                Button {
+                SidebarAttentionButton(
+                    attentionCount: currentAttentionCount,
+                    hasWaiting: waitingAttentionCount > 0,
+                    isSelected: selection == .attention,
+                    compact: true
+                ) {
                     selection = .attention
-                } label: {
-                    ZStack(alignment: .topTrailing) {
-                        Image(systemName: selection == .attention ? "bell.fill" : "bell")
-                            .font(.system(size: 15, weight: .medium))
-                            .frame(minWidth: 40, minHeight: 40)
-                        if currentAttentionCount > 0 {
-                            UnreadCountBadge(
-                                count: currentAttentionCount,
-                                compact: true,
-                                tint: waitingAttentionCount > 0 ? DesignColor.statusWarning : DesignColor.statusSuccess
-                            )
-                            .offset(x: 4, y: -2)
-                        }
-                    }
-                    .foregroundStyle(selection == .attention ? Color.accentColor : Color.secondary)
                 }
-                .pressable()
-                .help(NSLocalizedString("Attention", comment: "Collapsed sidebar attention button tooltip"))
-                .accessibilityLabel("Attention")
+                .controlSize(.large)
 
                 updateButton
 
@@ -266,6 +247,16 @@ struct SidebarRail: View {
                 .pressable()
                 .help(NSLocalizedString("Settings", comment: "Collapsed sidebar settings button tooltip"))
                 .accessibilityLabel("Settings")
+
+                Button(action: onExpand) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 14, weight: .medium))
+                        .frame(width: 40, height: 30)
+                }
+                .pressable()
+                .hoverHighlight()
+                .help("Expand sidebar")
+                .accessibilityLabel("Expand sidebar")
             }
             .padding(.bottom, 8)
         }

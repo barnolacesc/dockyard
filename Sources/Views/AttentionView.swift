@@ -20,46 +20,64 @@ struct UnreadCountBadge: View {
     }
 }
 
-struct SidebarAttentionRow: View {
+struct SidebarAttentionButton: View {
+    @Environment(\.controlSize) private var controlSize
     let attentionCount: Int
     var hasWaiting: Bool = true
     let isSelected: Bool
+    var compact = false
+    var onJump: (() -> Void)?
     let action: () -> Void
 
-    @State private var isHovering = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var badge: some View {
+        UnreadCountBadge(
+            count: attentionCount,
+            compact: true,
+            tint: hasWaiting ? DesignColor.statusWarning : DesignColor.statusSuccess
+        )
+        .fixedSize()
+    }
+
+    private var jumpLabel: String {
+        hasWaiting
+            ? NSLocalizedString("Agents waiting on you (⌘⇧A to jump)", comment: "Status strip waiting count tooltip")
+            : NSLocalizedString("Workstreams finished while you were away (⌘⇧A to jump)", comment: "Status strip finished count tooltip")
+    }
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: isSelected ? "bell.fill" : "bell")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
-                    .frame(width: 18)
-                Text("Attention")
-                    .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
-                Spacer()
-                if attentionCount > 0 {
-                    UnreadCountBadge(
-                        count: attentionCount,
-                        tint: hasWaiting ? DesignColor.statusWarning : DesignColor.statusSuccess
-                    )
+        HStack(spacing: 0) {
+            Button(action: action) {
+                HStack(spacing: 4) {
+                    Image(systemName: isSelected ? "tray.fill" : "tray")
+                        .font(.system(size: controlSize == .large ? 15 : 12, weight: .medium))
+                    if !compact {
+                        Text("Attention")
+                            .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                            .lineLimit(1)
+                    }
+                    if attentionCount > 0, onJump == nil { badge }
                 }
+                .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+                .padding(.horizontal, compact ? 3 : 5)
+                .frame(minWidth: controlSize == .large ? 40 : 26, minHeight: controlSize == .large ? 40 : 26)
+                .background(isSelected ? Color.accentColor.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: DesignRadius.sm))
             }
-            .padding(.horizontal, 10)
-            .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: DesignRadius.md, style: .continuous)
-                    .fill(isSelected ? Color.accentColor.opacity(0.12) : Color.primary.opacity(isHovering ? 0.06 : 0))
-            )
-            .contentShape(Rectangle())
+            .pressable()
+            .hoverHighlight(radius: DesignRadius.sm)
+            .help("Attention")
+            .accessibilityLabel("Attention")
+            .accessibilityValue(attentionCount > 0 ? String(format: NSLocalizedString("%d need attention", comment: "Current agents waiting for attention count"), attentionCount) : "")
+
+            if attentionCount > 0, let onJump {
+                Button(action: onJump) {
+                    badge.frame(minWidth: 24, minHeight: 26).contentShape(Rectangle())
+                }
+                .pressable()
+                .hoverHighlight(radius: DesignRadius.sm)
+                .help(jumpLabel)
+                .accessibilityLabel(jumpLabel)
+            }
         }
-        .buttonStyle(.plain)
-        .pressable()
-        .onHover { isHovering = $0 }
-        .animation(reduceMotion ? nil : DesignMotion.interaction, value: isHovering)
-        .accessibilityLabel("Attention")
-        .accessibilityValue(attentionCount > 0 ? String(format: NSLocalizedString("%d need attention", comment: "Current agents waiting for attention count"), attentionCount) : "")
     }
 }
 

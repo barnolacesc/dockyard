@@ -11,7 +11,7 @@ final class WorkstreamStatusStyleTests: XCTestCase {
         XCTAssertEqual(style.indicatorColor, .green)
         XCTAssertTrue(style.pulses)
         XCTAssertEqual(style.labelColor, .primary)
-        XCTAssertEqual(style.subtitleColor, .tertiary)
+        XCTAssertEqual(style.subtitleColor, .secondary)
         XCTAssertNil(style.rowTintColor)
     }
 
@@ -36,7 +36,7 @@ final class WorkstreamStatusStyleTests: XCTestCase {
         XCTAssertEqual(style.indicatorSize, 5)
         XCTAssertFalse(style.pulses)
         XCTAssertEqual(style.labelColor, .primary)
-        XCTAssertEqual(style.subtitleColor, .tertiary)
+        XCTAssertEqual(style.subtitleColor, .secondary)
         XCTAssertNil(style.rowTintColor)
     }
 
@@ -47,7 +47,7 @@ final class WorkstreamStatusStyleTests: XCTestCase {
         XCTAssertNil(style.indicatorColor)
         XCTAssertFalse(style.pulses)
         XCTAssertEqual(style.labelColor, .primary)
-        XCTAssertEqual(style.subtitleColor, .tertiary)
+        XCTAssertEqual(style.subtitleColor, .secondary)
         XCTAssertNil(style.rowTintColor)
     }
 

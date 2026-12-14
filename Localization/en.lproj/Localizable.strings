@@ -20,6 +20,15 @@
 "to create one." = "to create one.";
 
 /* Sidebar */
+"Add project" = "Add project";
+"Add workstream to %@" = "Add workstream to %@";
+"Expand" = "Expand";
+"Collapse" = "Collapse";
+"expanded" = "expanded";
+"collapsed" = "collapsed";
+"More Room in the Sidebar" = "More Room in the Sidebar";
+"Worktree not found" = "Worktree not found";
+"Projects start at the top of the sidebar. Hover over a project for actions or click a PR number to open it on GitHub. Attention and the sidebar width control are now at the bottom." = "Projects start at the top of the sidebar. Hover over a project for actions or click a PR number to open it on GitHub. Attention and the sidebar width control are now at the bottom.";
 "Recent" = "Recent";
 "A-Z" = "A-Z";
 

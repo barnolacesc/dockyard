@@ -20,6 +20,15 @@
 "to create one." = "per crear-ne un.";
 
 /* Sidebar */
+"Add project" = "Afegeix un projecte";
+"Add workstream to %@" = "Afegeix un flux de treball a %@";
+"Expand" = "Desplega";
+"Collapse" = "Replega";
+"expanded" = "desplegat";
+"collapsed" = "replegat";
+"More Room in the Sidebar" = "Més espai a la barra lateral";
+"Worktree not found" = "No s’ha trobat l’arbre de treball";
+"Projects start at the top of the sidebar. Hover over a project for actions or click a PR number to open it on GitHub. Attention and the sidebar width control are now at the bottom." = "Els projectes comencen a dalt de tot de la barra lateral. Passa el cursor per sobre d’un projecte per veure’n les accions o fes clic al número d’una PR per obrir-la a GitHub. Ara trobaràs Atenció i el control d’amplada a la part inferior.";
 "Recent" = "Recents";
 "A-Z" = "A-Z";
 

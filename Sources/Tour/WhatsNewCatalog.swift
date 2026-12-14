@@ -9,6 +9,11 @@ enum WhatsNewCatalog {
     static let releases: [WhatsNewRelease] = [
         WhatsNewRelease(version: "0.3.0", entries: [
             WhatsNewEntry(
+                symbol: "sidebar.left",
+                titleKey: "More Room in the Sidebar",
+                bodyKey: "Projects start at the top of the sidebar. Hover over a project for actions or click a PR number to open it on GitHub. Attention and the sidebar width control are now at the bottom."
+            ),
+            WhatsNewEntry(
                 symbol: "iphone.radiowaves.left.and.right",
                 titleKey: "Mobile Push Notifications (iOS PWA)",
                 bodyKey: "Receive native lock-screen push notifications on iPhone or browsers directly from your Mac using self-hosted Web Push (VAPID) with zero cloud dependencies."
