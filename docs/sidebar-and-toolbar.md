@@ -23,6 +23,7 @@ Project actions appear on hover when the complete name fits beside them. In narr
 | `prTitle`, `prState` | `AppEnvironment.githubBranchPRCache["<dir>\|<branch>"]` | `refreshAllBranchPRs` (throttled to 30s) |
 | `hasActivePort` | `AppEnvironment.activePortCache: Set<UUID>` — reads `RunStateStore.loadValidated(for:).detectedPorts` (written by the `dy-run` helper) | `refreshPathValidity` (15s timer) |
 | `agentState`, `isChromeActive`, `activeSubagents` | `AgentStateStore` | Agent state file changes and periodic refresh |
+| `openTabs` | `TerminalSurfaceCache.openTabsByWorkstream` (seeded from `WorkspaceTabSnapshotStore`) | Tab open/close/reorder, title/URL updates, background terminal exit |
 
 ### Headline
 
@@ -36,7 +37,7 @@ The Coding Agent writes `taskDescription` to `<worktree>/.dockyard-state/descrip
 
 ### Subtitle
 
-A valid worktree shows the branch with the PR title or task description, falling back to the workstream name if the branch is unknown. When the workstream name is already the title, the row shows the branch only if it differs. Short branches and change counts share the title line when both fit and no PR or stage badge needs space. Active subagents get separate rows.
+A valid worktree shows the branch with the PR title or task description, falling back to the workstream name if the branch is unknown. When the workstream name is already the title, the row shows the branch only if it differs. Short branches and change counts share the title line when both fit and no PR or stage badge needs space. Active subagents and open non-agent workspace tabs (terminals, editors, embedded browsers, and agent browsers) get separate indented sub-rows; clicking an open tab selects the workstream and activates that tab.
 
 ### Visual signals
 

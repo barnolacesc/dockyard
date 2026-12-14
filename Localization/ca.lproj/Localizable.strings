@@ -1057,3 +1057,9 @@
 "Enter this 6-digit code on your phone if it asks to pair." = "Introdueix aquest codi de 6 dígits al telèfon si et demana vincular-se.";
 "Generate a new pairing code" = "Genera un nou codi de vinculació";
 "Copy pairing code" = "Copia el codi de vinculació";
+
+/* Pestanyes obertes a la barra lateral */
+"1 more tab" = "1 pestanya més";
+"%d more tabs" = "%d pestanyes més";
+"Open Tabs in Sidebar" = "Pestanyes obertes a la barra lateral";
+"See open terminals, editors, browsers, and agent browsers directly under each workstream in the sidebar, and click any tab to jump straight to it." = "Consulta els terminals, editors, navegadors i navegadors d'agent oberts directament sota cada workstream a la barra lateral, i fes clic a qualsevol pestanya per saltar-hi directament.";

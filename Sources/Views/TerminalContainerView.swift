@@ -22,6 +22,7 @@ extension Notification.Name {
     static let prevTab = Notification.Name("dockyard.prevTab")
     static let terminalTitleChanged = Notification.Name("dockyard.terminalTitleChanged")
     static let toggleEditor = Notification.Name("dockyard.toggleEditor")
+    static let selectWorkspaceTab = Notification.Name("dockyard.selectWorkspaceTab")
 }
 
 enum SetupStateStore {
@@ -99,6 +100,68 @@ enum WorkspaceTab: Codable, Hashable {
         case .terminal, .browser, .agentBrowser: return true
         }
     }
+}
+
+/// Lightweight summary of a non-agent workspace tab shown as a sub-row in the sidebar.
+struct SidebarWorkstreamTab: Equatable, Identifiable {
+    enum Kind: Equatable {
+        case terminal
+        case editor
+        case browser
+        case agentBrowser
+
+        var iconSystemName: String {
+            switch self {
+            case .terminal: return "terminal"
+            case .editor: return "doc.text"
+            case .browser: return "globe"
+            case .agentBrowser: return "globe.badge.chevron.backward"
+            }
+        }
+
+        var fallbackTitle: String {
+            switch self {
+            case .terminal: return NSLocalizedString("Terminal", comment: "Sidebar open tab fallback label")
+            case .editor: return NSLocalizedString("Editor", comment: "Sidebar open tab fallback label")
+            case .browser: return NSLocalizedString("Browser", comment: "Sidebar open tab fallback label")
+            case .agentBrowser: return NSLocalizedString("Agent Browser", comment: "Sidebar open tab fallback label")
+            }
+        }
+    }
+
+    let id: UUID
+    let tab: WorkspaceTab
+    let kind: Kind
+    let title: String
+    let detail: String?
+    let isActive: Bool
+}
+
+func compactBrowserDisplayURL(_ rawURL: String?) -> String? {
+    guard let trimmed = rawURL?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+        return nil
+    }
+    if let components = URLComponents(string: trimmed), let host = components.host, !host.isEmpty {
+        var display = host
+        if let port = components.port {
+            display += ":\(port)"
+        }
+        let path = components.path
+        if !path.isEmpty, path != "/" {
+            display += path.hasSuffix("/") ? String(path.dropLast()) : path
+        }
+        return display
+    }
+    var stripped = trimmed
+    if stripped.hasPrefix("https://") {
+        stripped = String(stripped.dropFirst("https://".count))
+    } else if stripped.hasPrefix("http://") {
+        stripped = String(stripped.dropFirst("http://".count))
+    }
+    while stripped.hasSuffix("/") {
+        stripped.removeLast()
+    }
+    return stripped.isEmpty ? nil : stripped
 }
 
 /// Captured workspace tab state for a workstream, used to survive navigation.
@@ -264,11 +327,113 @@ struct WorkspaceTabSnapshot: Codable {
             browserURLs: browserURLs
         )
     }
+
+    /// Returns a copy with the specified exited terminal/agent-browser surface removed, or nil if absent.
+    func removingTerminalSurface(_ surfaceID: UUID) -> WorkspaceTabSnapshot? {
+        let filteredTabs = tabs.filter { tab in
+            switch tab {
+            case let .terminal(id), let .agentBrowser(id):
+                return id != surfaceID
+            case .info, .agent, .browser:
+                return true
+            }
+        }
+        guard filteredTabs.count != tabs.count else { return nil }
+        let finalTabs = filteredTabs.isEmpty ? [.agent] : filteredTabs
+        let resolvedActiveTab = finalTabs.contains(activeTab) ? activeTab : .agent
+        var updatedTerminalTitles = terminalTitles
+        updatedTerminalTitles.removeValue(forKey: surfaceID)
+        var updatedEditorCommands = terminalEditorCommands
+        updatedEditorCommands.removeValue(forKey: surfaceID)
+        return WorkspaceTabSnapshot(
+            tabs: finalTabs,
+            terminalCount: terminalCount,
+            browserCount: browserCount,
+            activeTab: resolvedActiveTab,
+            browserTitles: browserTitles,
+            terminalTitles: updatedTerminalTitles,
+            runStarted: runStarted,
+            runStoppedManually: runStoppedManually,
+            terminalEditorCommands: updatedEditorCommands,
+            browserURLs: browserURLs
+        )
+    }
+
+    /// Non-agent tabs in display order for rendering under a workstream row in the sidebar.
+    func sidebarOpenTabs() -> [SidebarWorkstreamTab] {
+        tabs.compactMap { tab in
+            switch tab {
+            case .info, .agent:
+                return nil
+            case let .terminal(id):
+                let kind: SidebarWorkstreamTab.Kind = terminalEditorCommands[id] != nil ? .editor : .terminal
+                let rawTitle = terminalTitles[id]?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let title = (rawTitle?.isEmpty == false) ? rawTitle! : kind.fallbackTitle
+                return SidebarWorkstreamTab(
+                    id: id,
+                    tab: tab,
+                    kind: kind,
+                    title: title,
+                    detail: nil,
+                    isActive: activeTab == tab
+                )
+            case let .browser(id):
+                let rawTitle = browserTitles[id]?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let rawURL = browserURLs[id]?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let compactURL = compactBrowserDisplayURL(rawURL)
+                let title: String
+                let detail: String?
+                if let rawTitle, !rawTitle.isEmpty {
+                    title = rawTitle
+                    detail = (rawURL?.isEmpty == false && rawURL != rawTitle) ? rawURL : nil
+                } else if let compactURL {
+                    title = compactURL
+                    detail = (rawURL?.isEmpty == false && rawURL != compactURL) ? rawURL : nil
+                } else {
+                    title = SidebarWorkstreamTab.Kind.browser.fallbackTitle
+                    detail = nil
+                }
+                return SidebarWorkstreamTab(
+                    id: id,
+                    tab: tab,
+                    kind: .browser,
+                    title: title,
+                    detail: detail,
+                    isActive: activeTab == tab
+                )
+            case let .agentBrowser(id):
+                let rawTitle = terminalTitles[id]?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let title = (rawTitle?.isEmpty == false) ? rawTitle! : SidebarWorkstreamTab.Kind.agentBrowser.fallbackTitle
+                return SidebarWorkstreamTab(
+                    id: id,
+                    tab: tab,
+                    kind: .agentBrowser,
+                    title: title,
+                    detail: nil,
+                    isActive: activeTab == tab
+                )
+            }
+        }
+    }
 }
 
 enum WorkspaceTabSnapshotStore {
     static let maximumRestoreBytes = 1_048_576
     private static let userDefaultsKey = "dockyard.workspaceTabSnapshots"
+
+    static func loadAll(defaults: UserDefaults = .standard) -> [UUID: WorkspaceTabSnapshot] {
+        guard let data = defaults.data(forKey: userDefaultsKey),
+              data.count <= maximumRestoreBytes,
+              let saved = decodeSnapshots(from: data)
+        else { return [:] }
+        var result: [UUID: WorkspaceTabSnapshot] = [:]
+        for (key, snapshot) in saved {
+            if let uuid = UUID(uuidString: key) {
+                result[uuid] = snapshot
+            }
+        }
+        return result
+    }
 
     static func load(for workstreamID: UUID) -> WorkspaceTabSnapshot? {
         guard let data = UserDefaults.standard.data(forKey: userDefaultsKey),
@@ -335,14 +500,23 @@ enum WorkspaceTabSnapshotStore {
     }
 }
 
-func startupWorkspaceTabState(snapshot: WorkspaceTabSnapshot?, persistedSnapshot: WorkspaceTabSnapshot?) -> WorkspaceTabSnapshot {
+func startupWorkspaceTabState(
+    snapshot: WorkspaceTabSnapshot?,
+    persistedSnapshot: WorkspaceTabSnapshot?,
+    preferredActiveTab: WorkspaceTab? = nil
+) -> WorkspaceTabSnapshot {
+    var resolved: WorkspaceTabSnapshot
     if let snapshot {
-        return sanitizedWorkspaceTabSnapshot(snapshot)
+        resolved = sanitizedWorkspaceTabSnapshot(snapshot)
+    } else if let persistedSnapshot {
+        resolved = sanitizedWorkspaceTabSnapshot(persistedSnapshot)
+    } else {
+        resolved = defaultWorkspaceTabSnapshot()
     }
-    if let persistedSnapshot {
-        return sanitizedWorkspaceTabSnapshot(persistedSnapshot)
+    if let preferredActiveTab, resolved.tabs.contains(preferredActiveTab) {
+        resolved.activeTab = preferredActiveTab
     }
-    return defaultWorkspaceTabSnapshot()
+    return resolved
 }
 
 private func defaultWorkspaceTabSnapshot() -> WorkspaceTabSnapshot {
@@ -1263,12 +1437,33 @@ struct TerminalContainerView: View {
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: .browserTitleChanged)) { notification in
-                guard let tabID = notification.object as? UUID else { return }
-                browserTitles[tabID] = notification.userInfo?["title"] as? String
+                guard let tabID = notification.object as? UUID,
+                      tabs.contains(.browser(tabID))
+                else { return }
+                let newTitle = notification.userInfo?["title"] as? String
+                if browserTitles[tabID] != newTitle {
+                    browserTitles[tabID] = newTitle
+                    syncTabSnapshotInMemory()
+                }
             }
             .onReceive(NotificationCenter.default.publisher(for: .terminalTitleChanged)) { notification in
-                guard let surfaceID = notification.object as? UUID else { return }
-                terminalTitles[surfaceID] = notification.userInfo?["title"] as? String
+                guard let surfaceID = notification.object as? UUID,
+                      tabs.contains(.terminal(surfaceID)) || tabs.contains(.agentBrowser(surfaceID))
+                else { return }
+                let newTitle = notification.userInfo?["title"] as? String
+                if terminalTitles[surfaceID] != newTitle {
+                    terminalTitles[surfaceID] = newTitle
+                    syncTabSnapshotInMemory()
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .selectWorkspaceTab)) { notification in
+                guard let targetWorkstreamID = notification.object as? UUID,
+                      targetWorkstreamID == workstreamID,
+                      let tab = notification.userInfo?["tab"] as? WorkspaceTab,
+                      tabs.contains(tab)
+                else { return }
+                activeTab = tab
+                surfaceCache.clearPendingActiveTab(for: workstreamID)
             }
             .onReceive(NotificationCenter.default.publisher(for: .openInAppBrowser)) { notification in
                 let targetWorkstreamID = notification.object as? UUID
@@ -1589,10 +1784,15 @@ struct TerminalContainerView: View {
         WorkspaceTabSnapshotStore.save(snapshot, for: workstreamID)
     }
 
+    private func syncTabSnapshotInMemory() {
+        surfaceCache.saveTabSnapshot(for: workstreamID, snapshot: currentTabSnapshot())
+    }
+
     private func moveCustomTab(to targetTab: WorkspaceTab) {
         guard let currentDraggedTab = draggedCustomTab else { return }
         tabs = reorderedCustomTabs(tabs, dragging: currentDraggedTab, to: targetTab)
         draggedCustomTab = nil
+        saveTabSnapshot()
     }
 
     private func startSetupIfNeeded() {
@@ -1655,8 +1855,10 @@ struct TerminalContainerView: View {
         appEnv.refreshWorktreeState(for: workingDirectory, projectDirectory: projectDirectory)
         cachedAgentCommand = buildAgentCommand()
         surfaceCache.respawnableIDs.insert(agentID)
+        surfaceCache.clearPendingActiveTab(for: workstreamID)
         startSetupIfNeeded()
         preloadSurfaces()
+        syncTabSnapshotInMemory()
         surfaceCache.updateOcclusion(visibleSurfaceIDs: visibleSurfaceIDs)
     }
 
@@ -2954,6 +3156,10 @@ final class TerminalSurfaceCache: ObservableObject {
     private var surfaces: [UUID: TerminalView] = [:]
     private var surfaceParams: [UUID: SurfaceParams] = [:]
     private var tabSnapshots: [UUID: WorkspaceTabSnapshot] = [:]
+    /// Published per-workstream list of non-agent open tabs for sidebar sub-rows.
+    @Published private(set) var openTabsByWorkstream: [UUID: [SidebarWorkstreamTab]] = [:]
+    /// Desired tab when the user clicks a sidebar sub-row for an unvisited or background workstream.
+    private var pendingActiveTabs: [UUID: WorkspaceTab] = [:]
     private var webViews: [UUID: WKWebView] = [:]
     private var quickActionRunners: [UUID: QuickActionRunner] = [:]
     private var pendingPromptReceipts: [UUID: URL] = [:]
@@ -2980,17 +3186,53 @@ final class TerminalSurfaceCache: ObservableObject {
         let waitAfterCommand: Bool
     }
 
+    private nonisolated(unsafe) var notificationObservers: [NSObjectProtocol] = []
+
     init() {
         Self.shared = self
-        NotificationCenter.default.addObserver(
-            forName: .terminalSurfaceClosed,
-            object: nil,
-            queue: .main
-        ) { [weak self] notification in
-            guard let self, let closedView = notification.object as? TerminalView else { return }
-            Task { @MainActor in
-                self.handleSurfaceClosed(closedView)
+        notificationObservers.append(
+            NotificationCenter.default.addObserver(
+                forName: .terminalSurfaceClosed,
+                object: nil,
+                queue: .main
+            ) { [weak self] notification in
+                guard let self, let closedView = notification.object as? TerminalView else { return }
+                Task { @MainActor in
+                    self.handleSurfaceClosed(closedView)
+                }
             }
+        )
+        notificationObservers.append(
+            NotificationCenter.default.addObserver(
+                forName: .terminalTitleChanged,
+                object: nil,
+                queue: .main
+            ) { [weak self] notification in
+                guard let self, let surfaceID = notification.object as? UUID else { return }
+                let title = notification.userInfo?["title"] as? String
+                Task { @MainActor in
+                    self.updateBackgroundTerminalTitle(title, for: surfaceID)
+                }
+            }
+        )
+        notificationObservers.append(
+            NotificationCenter.default.addObserver(
+                forName: .browserTitleChanged,
+                object: nil,
+                queue: .main
+            ) { [weak self] notification in
+                guard let self, let tabID = notification.object as? UUID else { return }
+                let title = notification.userInfo?["title"] as? String
+                Task { @MainActor in
+                    self.updateBackgroundBrowserTitle(title, for: tabID)
+                }
+            }
+        )
+    }
+
+    deinit {
+        for observer in notificationObservers {
+            NotificationCenter.default.removeObserver(observer)
         }
     }
 
@@ -3163,6 +3405,8 @@ final class TerminalSurfaceCache: ObservableObject {
         let snapshot = tabSnapshots[workstreamID] ?? WorkspaceTabSnapshotStore.load(for: workstreamID)
         let recordedSurfaceIDs = terminalBackedSurfaceIDs(in: snapshot)
         tabSnapshots.removeValue(forKey: workstreamID)
+        pendingActiveTabs.removeValue(forKey: workstreamID)
+        openTabsByWorkstream.removeValue(forKey: workstreamID)
         WorkspaceTabSnapshotStore.remove(for: workstreamID)
         if let runner = quickActionRunners.removeValue(forKey: workstreamID) {
             runner.cancel()
@@ -3241,7 +3485,11 @@ final class TerminalSurfaceCache: ObservableObject {
             failedSurfaces[id] = command
             objectWillChange.send()
         } else {
+            let exitedWorkstreamID = surfaceParams[id]?.workstreamID
             removeSurface(for: id)
+            if let exitedWorkstreamID {
+                pruneExitedTabSurface(id, in: exitedWorkstreamID)
+            }
             NotificationCenter.default.post(name: .terminalTabExited, object: id)
         }
     }
@@ -3283,18 +3531,122 @@ final class TerminalSurfaceCache: ObservableObject {
 
     // MARK: - Workspace tab snapshots
 
+    func openTabs(for workstreamID: UUID) -> [SidebarWorkstreamTab] {
+        openTabsByWorkstream[workstreamID] ?? []
+    }
+
+    func seedPersistedTabSnapshots(for workstreamIDs: Set<UUID>, defaults: UserDefaults = .standard) {
+        let persisted = WorkspaceTabSnapshotStore.loadAll(defaults: defaults)
+        for workstreamID in workstreamIDs {
+            // Never overwrite live in-memory snapshots; restoreTabSnapshot reconciles against live surfaces.
+            guard tabSnapshots[workstreamID] == nil else { continue }
+            updateOpenTabs(for: workstreamID, from: persisted[workstreamID])
+        }
+    }
+
+    func requestActiveTab(_ tab: WorkspaceTab, for workstreamID: UUID) {
+        pendingActiveTabs[workstreamID] = tab
+        if var snapshot = tabSnapshots[workstreamID], snapshot.tabs.contains(tab) {
+            snapshot.activeTab = tab
+            tabSnapshots[workstreamID] = snapshot
+            updateOpenTabs(for: workstreamID, from: snapshot)
+        } else if let existing = openTabsByWorkstream[workstreamID] {
+            let updated = existing.map { item in
+                SidebarWorkstreamTab(
+                    id: item.id,
+                    tab: item.tab,
+                    kind: item.kind,
+                    title: item.title,
+                    detail: item.detail,
+                    isActive: item.tab == tab
+                )
+            }
+            if updated != existing {
+                openTabsByWorkstream[workstreamID] = updated
+            }
+        }
+        NotificationCenter.default.post(
+            name: .selectWorkspaceTab,
+            object: workstreamID,
+            userInfo: ["tab": tab]
+        )
+    }
+
+    func pendingActiveTab(for workstreamID: UUID) -> WorkspaceTab? {
+        pendingActiveTabs[workstreamID]
+    }
+
+    func clearPendingActiveTab(for workstreamID: UUID) {
+        pendingActiveTabs.removeValue(forKey: workstreamID)
+    }
+
     func saveTabSnapshot(for workstreamID: UUID, snapshot: WorkspaceTabSnapshot) {
         tabSnapshots[workstreamID] = snapshot
+        updateOpenTabs(for: workstreamID, from: snapshot)
     }
 
     func restoreTabSnapshot(for workstreamID: UUID) -> WorkspaceTabSnapshot? {
         guard let snapshot = tabSnapshots[workstreamID] else { return nil }
-        let liveSurfaceIDs = Set(surfaces.keys)
+        var liveSurfaceIDs = Set(surfaces.keys)
+        if let pendingTab = pendingActiveTabs[workstreamID] {
+            switch pendingTab {
+            case let .terminal(id), let .agentBrowser(id):
+                liveSurfaceIDs.insert(id)
+            case .info, .agent, .browser:
+                break
+            }
+        }
         return snapshot.reconciled(liveSurfaceIDs: liveSurfaceIDs)
+    }
+
+    func updateBackgroundTerminalTitle(_ title: String?, for surfaceID: UUID) {
+        for (workstreamID, var snapshot) in tabSnapshots {
+            guard snapshot.tabs.contains(.terminal(surfaceID)) || snapshot.tabs.contains(.agentBrowser(surfaceID)) else {
+                continue
+            }
+            guard snapshot.terminalTitles[surfaceID] != title else { return }
+            snapshot.terminalTitles[surfaceID] = title
+            tabSnapshots[workstreamID] = snapshot
+            updateOpenTabs(for: workstreamID, from: snapshot)
+            return
+        }
+    }
+
+    func updateBackgroundBrowserTitle(_ title: String?, for tabID: UUID) {
+        for (workstreamID, var snapshot) in tabSnapshots {
+            guard snapshot.tabs.contains(.browser(tabID)) else { continue }
+            guard snapshot.browserTitles[tabID] != title else { return }
+            snapshot.browserTitles[tabID] = title
+            tabSnapshots[workstreamID] = snapshot
+            updateOpenTabs(for: workstreamID, from: snapshot)
+            return
+        }
     }
 
     func removeTabSnapshot(for workstreamID: UUID) {
         tabSnapshots.removeValue(forKey: workstreamID)
+        pendingActiveTabs.removeValue(forKey: workstreamID)
+        openTabsByWorkstream.removeValue(forKey: workstreamID)
         WorkspaceTabSnapshotStore.remove(for: workstreamID)
+    }
+
+    func pruneExitedTabSurface(_ surfaceID: UUID, in workstreamID: UUID) {
+        guard let snapshot = tabSnapshots[workstreamID],
+              let updated = snapshot.removingTerminalSurface(surfaceID)
+        else { return }
+        tabSnapshots[workstreamID] = updated
+        WorkspaceTabSnapshotStore.save(updated, for: workstreamID)
+        updateOpenTabs(for: workstreamID, from: updated)
+    }
+
+    private func updateOpenTabs(for workstreamID: UUID, from snapshot: WorkspaceTabSnapshot?) {
+        let next = snapshot?.sidebarOpenTabs() ?? []
+        if next.isEmpty {
+            if openTabsByWorkstream[workstreamID] != nil {
+                openTabsByWorkstream.removeValue(forKey: workstreamID)
+            }
+        } else if openTabsByWorkstream[workstreamID] != next {
+            openTabsByWorkstream[workstreamID] = next
+        }
     }
 }

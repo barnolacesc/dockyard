@@ -412,12 +412,14 @@ struct ProjectSidebar: View {
                         let resolvedCodingCLI = appEnv.toolStatus.resolvedCodingCLI(
                             storedValue: effectiveCodingCLIRaw(workstream: workstream.codingCLI, global: globalCodingCLIRaw)
                         )
+                        let openTabs = surfaceCache.openTabs(for: workstream.id)
                         SidebarWorkstreamRow(
                             name: workstream.name,
                             branchName: branch,
                             worktreePath: workstream.worktreePath,
                             agentState: agentState,
                             activeSubagents: activeSubagents,
+                            openTabs: openTabs,
                             isChromeActive: isChromeActive,
                             isPathValid: isPathValid,
                             isSelected: selection == .workstream(workstream.id),
@@ -436,6 +438,10 @@ struct ProjectSidebar: View {
                             codingCLI: resolvedCodingCLI,
                             onRemove: { workstreamToRemove = workstream.id },
                             onPurge: { confirmPurge(workstream) },
+                            onSelectTab: { tab in
+                                surfaceCache.requestActiveTab(tab, for: workstream.id)
+                                selection = .workstream(workstream.id)
+                            },
                             onRename: {
                                 workstreamToRename = workstream.id
                                 newWorkstreamName = workstream.name
@@ -1809,6 +1815,7 @@ struct SidebarWorkstreamRow: View {
     var worktreePath: String?
     var agentState: AgentState? = nil
     var activeSubagents: [AgentSubagentSnapshot] = []
+    var openTabs: [SidebarWorkstreamTab] = []
     var isChromeActive: Bool = false
     var isPathValid: Bool = false
     var isSelected: Bool = false
@@ -1827,6 +1834,7 @@ struct SidebarWorkstreamRow: View {
     var codingCLI: CodingCLI = .claude
     let onRemove: () -> Void
     let onPurge: () -> Void
+    var onSelectTab: ((WorkspaceTab) -> Void)? = nil
     var onRename: (() -> Void)? = nil
     var onToggleMute: (() -> Void)? = nil
     var onSetStage: ((WorkstreamStage) -> Void)? = nil
@@ -1862,6 +1870,9 @@ struct SidebarWorkstreamRow: View {
         }
         if let subtitle { lines.append(subtitle) }
         if let agentStatus { lines.append(agentStatus) }
+        if isPathValid, !openTabs.isEmpty {
+            lines.append(openTabs.map(\.title).joined(separator: " · "))
+        }
         return lines.joined(separator: "\n")
     }
 
@@ -1919,6 +1930,9 @@ struct SidebarWorkstreamRow: View {
             rowContent
             if !activeSubagents.isEmpty {
                 agentFleet
+            }
+            if isPathValid, !openTabs.isEmpty {
+                openTabsList
             }
         }
         .padding(.vertical, 4)
@@ -2212,6 +2226,112 @@ struct SidebarWorkstreamRow: View {
         }
         .font(.system(size: 10))
         .foregroundStyle(isSelected ? Color(nsColor: .selectedControlTextColor) : .primary)
+    }
+
+    private var openTabsList: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            ForEach(openTabs.prefix(4)) { item in
+                SidebarWorkstreamTabRow(
+                    item: item,
+                    isWorkstreamSelected: isSelected,
+                    onSelect: { onSelectTab?(item.tab) }
+                )
+            }
+            if openTabs.count > 4 {
+                let remainingCount = openTabs.count - 4
+                let remainingText = remainingCount == 1
+                    ? NSLocalizedString("1 more tab", comment: "One more open workspace tab in sidebar")
+                    : String(
+                        format: NSLocalizedString("%d more tabs", comment: "Additional open workspace tabs in sidebar"),
+                        remainingCount
+                    )
+                Text(remainingText)
+                    .font(.system(size: 9))
+                    .foregroundStyle(isSelected ? Color(nsColor: .selectedControlTextColor).opacity(0.75) : .secondary)
+                    .padding(.leading, 20)
+            }
+        }
+        .padding(.top, 1)
+        .padding(.leading, Self.textInset - 20)
+        .opacity(contentOpacity)
+    }
+}
+
+private struct SidebarWorkstreamTabRow: View {
+    let item: SidebarWorkstreamTab
+    let isWorkstreamSelected: Bool
+    let onSelect: () -> Void
+
+    @State private var isHovering = false
+
+    private var isHighlighted: Bool {
+        isWorkstreamSelected && item.isActive
+    }
+
+    private var iconColor: Color {
+        if isWorkstreamSelected {
+            return Color(nsColor: .selectedControlTextColor).opacity(isHighlighted ? 1 : 0.78)
+        }
+        switch item.kind {
+        case .agentBrowser:
+            return DesignColor.statusInfo
+        case .terminal, .editor, .browser:
+            return isHovering ? .primary : .secondary
+        }
+    }
+
+    private var titleColor: Color {
+        if isWorkstreamSelected {
+            return Color(nsColor: .selectedControlTextColor).opacity(isHighlighted ? 1 : 0.8)
+        }
+        return isHovering ? .primary : .secondary
+    }
+
+    private var hoverBackground: Color {
+        if isHovering {
+            return isWorkstreamSelected
+                ? Color(nsColor: .selectedControlTextColor).opacity(0.14)
+                : Color.primary.opacity(0.06)
+        }
+        if isHighlighted {
+            return Color(nsColor: .selectedControlTextColor).opacity(0.09)
+        }
+        return .clear
+    }
+
+    private var tooltipText: String {
+        if let detail = item.detail, !detail.isEmpty {
+            return "\(item.title)\n\(detail)"
+        }
+        return item.title
+    }
+
+    var body: some View {
+        Button(action: onSelect) {
+            HStack(spacing: 5) {
+                Image(systemName: item.kind.iconSystemName)
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(iconColor)
+                    .frame(width: 11)
+                Text(item.title)
+                    .font(.system(size: 10, weight: isHighlighted ? .medium : .regular))
+                    .foregroundStyle(titleColor)
+                    .lineLimit(1)
+                    .truncationMode(item.kind == .browser ? .middle : .tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.vertical, 1.5)
+            .padding(.horizontal, 4)
+            .background(
+                RoundedRectangle(cornerRadius: DesignRadius.xs, style: .continuous)
+                    .fill(hoverBackground)
+            )
+            .contentShape(Rectangle())
+        }
+        .pressable(static: true)
+        .onHover { isHovering = $0 }
+        .help(tooltipText)
+        .accessibilityLabel(Text("\(item.kind.fallbackTitle): \(item.title)"))
     }
 }
 

@@ -96,4 +96,42 @@ final class SidebarLayoutTests: XCTestCase {
         let wide = NSHostingView(rootView: row.frame(width: 318)).fittingSize
         XCTAssertGreaterThan(narrow.height, wide.height)
     }
+
+    func testOpenTabsAddSubRowsBelowWorkstream() {
+        let browserID = UUID()
+        let agentBrowserID = UUID()
+        let baseline = SidebarWorkstreamRow(
+            name: "terminal-browser", branchName: "dy/terminal-browser", isPathValid: true,
+            onRemove: {}, onPurge: {}
+        )
+        let withTabs = SidebarWorkstreamRow(
+            name: "terminal-browser",
+            branchName: "dy/terminal-browser",
+            openTabs: [
+                SidebarWorkstreamTab(
+                    id: browserID,
+                    tab: .browser(browserID),
+                    kind: .browser,
+                    title: "localhost:3000",
+                    detail: "http://localhost:3000/",
+                    isActive: false
+                ),
+                SidebarWorkstreamTab(
+                    id: agentBrowserID,
+                    tab: .agentBrowser(agentBrowserID),
+                    kind: .agentBrowser,
+                    title: "Agent Browser",
+                    detail: nil,
+                    isActive: true
+                ),
+            ],
+            isPathValid: true,
+            onRemove: {},
+            onPurge: {}
+        )
+
+        let baselineSize = NSHostingView(rootView: baseline.frame(width: 220)).fittingSize
+        let withTabsSize = NSHostingView(rootView: withTabs.frame(width: 220)).fittingSize
+        XCTAssertGreaterThan(withTabsSize.height, baselineSize.height)
+    }
 }

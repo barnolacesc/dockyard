@@ -284,7 +284,8 @@ struct ContentView: View {
                 let scriptConfig = ScriptConfig.load(from: workstream.workingDirectory(projectDirectory: project.directory), fallbackDirectory: project.directory)
                 let initialTabState = startupWorkspaceTabState(
                     snapshot: surfaceCache.restoreTabSnapshot(for: workstreamID),
-                    persistedSnapshot: WorkspaceTabSnapshotStore.load(for: workstreamID)
+                    persistedSnapshot: WorkspaceTabSnapshotStore.load(for: workstreamID),
+                    preferredActiveTab: surfaceCache.pendingActiveTab(for: workstreamID)
                 )
                 let codingCLIBinding = Binding<String?>(
                     get: {
@@ -697,6 +698,7 @@ struct ContentView: View {
         navigationViewEnvironment
             .onAppear {
                 syncColumnVisibilityWithSidebarMode()
+                surfaceCache.seedPersistedTabSnapshots(for: Set(projects.flatMap(\.workstreams).map(\.id)))
                 appEnvironment.refresh()
                 appEnvironment.refreshAllRepoInfo(projects: projects)
                 appEnvironment.refreshPathValidity(projects: projects)
