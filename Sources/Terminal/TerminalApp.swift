@@ -6,6 +6,48 @@ import os
 
 private let logger = Logger(subsystem: "dockyard", category: "terminal-app")
 
+@MainActor
+protocol TerminalSurfaceLifecycleTarget: AnyObject, Sendable {
+    var hasLiveSurface: Bool { get }
+    func surfaceClosed()
+}
+
+extension TerminalView: TerminalSurfaceLifecycleTarget {
+    var hasLiveSurface: Bool { surface != nil }
+}
+
+/// Resolves the surface view synchronously while Ghostty still guarantees `userdata` is alive,
+/// then hops to the main queue with a weak reference so deallocated or destroyed views are ignored.
+func scheduleTerminalSurfaceClose<View: TerminalSurfaceLifecycleTarget>(
+    _ userdata: UnsafeMutableRawPointer?,
+    as _: View.Type = TerminalView.self,
+    enqueue: (@escaping @MainActor @Sendable () -> Void) -> Void = { block in
+        DispatchQueue.main.async { block() }
+    }
+) {
+    guard let userdata else { return }
+    let surfaceView = Unmanaged<View>.fromOpaque(userdata).takeUnretainedValue()
+    enqueue { [weak surfaceView] in
+        guard let surfaceView, surfaceView.hasLiveSurface else { return }
+        surfaceView.surfaceClosed()
+    }
+}
+
+/// Runs a main-actor action against a surface view only if it is still alive and owns a live surface.
+func scheduleTerminalSurfaceAction<View: TerminalSurfaceLifecycleTarget>(
+    for view: View?,
+    enqueue: (@escaping @MainActor @Sendable () -> Void) -> Void = { block in
+        DispatchQueue.main.async { block() }
+    },
+    action: @escaping @MainActor @Sendable (View) -> Void
+) {
+    guard let view else { return }
+    enqueue { [weak view] in
+        guard let view, view.hasLiveSurface else { return }
+        action(view)
+    }
+}
+
 private func handleTerminalWakeup(_ userdata: UnsafeMutableRawPointer?) {
     guard let userdata else { return }
     let userdataBits = UInt(bitPattern: userdata)
@@ -32,9 +74,11 @@ private func handleTerminalAction(
                     ghostty_app_update_config(app, config)
                 }
             } else if target.tag == GHOSTTY_TARGET_SURFACE {
-                let surface = target.target.surface!
-                DispatchQueue.main.async {
-                    guard let config = TerminalApp.shared.config else { return }
+                guard let surface = target.target.surface,
+                      let view = TerminalView.view(for: surface) else { return true }
+                scheduleTerminalSurfaceAction(for: view) { liveView in
+                    guard let surface = liveView.surface,
+                          let config = TerminalApp.shared.config else { return }
                     ghostty_surface_update_config(surface, config)
                 }
             }
@@ -83,11 +127,11 @@ private func handleTerminalAction(
         let exitCode = action.action.child_exited.exit_code
         guard let view = TerminalView.view(for: target.target.surface),
               let wsID = view.workstreamID else { return false }
-        DispatchQueue.main.async {
+        scheduleTerminalSurfaceAction(for: view) { liveView in
             NotificationCenter.default.post(
                 name: .terminalChildExited,
                 object: wsID,
-                userInfo: ["exitCode": Int32(exitCode), "surfaceView": view]
+                userInfo: ["exitCode": Int32(exitCode), "surfaceView": liveView]
             )
         }
         return true
@@ -156,13 +200,7 @@ private func closeTerminalSurface(
     _ userdata: UnsafeMutableRawPointer?,
     _: Bool
 ) {
-    guard let userdata else { return }
-    let userdataBits = UInt(bitPattern: userdata)
-    DispatchQueue.main.async {
-        let userdata = UnsafeMutableRawPointer(bitPattern: userdataBits)!
-        let surfaceView = Unmanaged<TerminalView>.fromOpaque(userdata).takeUnretainedValue()
-        surfaceView.surfaceClosed()
-    }
+    scheduleTerminalSurfaceClose(userdata)
 }
 
 private func completeClipboardRead(userdataBits: UInt, stateBits: UInt) -> Bool {
