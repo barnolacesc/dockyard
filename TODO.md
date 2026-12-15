@@ -11,6 +11,7 @@
 
 ## Pre-release
 
+- [ ] Verify Mobile Companion on a physical iPhone over trusted HTTPS. With the phone locked, send a test from the Mac, trigger an approval and a completed turn, then tap each alert with the Home Screen app open and closed.
 - [x] App screenshots on website (agent, environment, info, terminal, browser, project)
 
 ## Post-release

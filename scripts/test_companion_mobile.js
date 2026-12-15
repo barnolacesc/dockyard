@@ -448,3 +448,184 @@ mobileTest('keyboard focus stays in the active sheet or modal and returns to the
   await page.keyboard.press('Escape');
   assert.equal(await active(), 'prompts-sheet-btn');
 });
+
+// Keep the real Companion UI, gesture handler and HTTP requests. Substitute only
+// the OS permission prompt, PushManager and the Mac so no device receives a push.
+async function installPushFixture(page, fixture) {
+  const key = Buffer.alloc(65, 1);
+  key[0] = 4;
+  const endpoint = 'https://web.push.apple.com/this-phone';
+  const config = fixture.status.push = {
+    enabled: true, vapidPublicKey: key.toString('base64url'), subscriptionCount: 0
+  };
+  const push = { saves: [], tests: [], checks: [], endpoint };
+  await page.route('**/api/push/*', route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const body = req.postDataJSON();
+    if (url.pathname === '/api/push/config') {
+      const current = req.headers()['x-dockyard-push-endpoint'];
+      push.checks.push({ current, query: url.search });
+      if (push.unavailable) return route.fulfill({ status: 503 });
+      return route.fulfill({ json: { ...config, subscribed: current === endpoint && config.subscriptionCount > 0 } });
+    }
+    if (url.pathname === '/api/push/subscribe') {
+      push.saves.push(body);
+      if (push.unavailable) return route.fulfill({ status: 503 });
+      config.subscriptionCount = 1;
+    } else if (url.pathname === '/api/push/test') {
+      push.tests.push(body);
+      if (push.expired) {
+        config.subscriptionCount = 0;
+        return route.fulfill({ json: { ok: false, removedExpired: 1 } });
+      }
+    } else if (url.pathname === '/api/push/unsubscribe') {
+      if (push.unavailable) return route.fulfill({ status: 503 });
+      config.subscriptionCount = 0;
+    }
+    return route.fulfill({ json: { ...config, ok: true } });
+  });
+  await page.addInitScript(endpoint => {
+    const phone = window.phone = { installed: true, permission: 'default', subscribed: false, taps: [] };
+    Object.defineProperty(navigator, 'standalone', { get: () => phone.installed });
+    Object.defineProperty(window, 'Notification', { value: { get permission() { return phone.permission; } } });
+    Object.defineProperty(window, 'PushManager', { value: class {} });
+    let tapped = false;
+    document.addEventListener('click', e => { tapped = e.target.id === 'push-enable-btn'; }, true);
+    document.addEventListener('click', () => { tapped = false; });
+    const sub = {
+      endpoint,
+      toJSON: () => ({ endpoint, keys: { auth: 'auth', p256dh: 'public' } }),
+      unsubscribe: async () => { phone.subscribed = false; return true; }
+    };
+    const reg = {
+      pushManager: {
+        getSubscription: async () => phone.subscribed ? sub : null,
+        async subscribe(options) {
+          phone.taps.push([tapped, options.userVisibleOnly, options.applicationServerKey.length]);
+          if (phone.deny) {
+            phone.permission = 'denied';
+            throw new DOMException('Denied', 'NotAllowedError');
+          }
+          sub.options = { applicationServerKey: options.applicationServerKey.buffer };
+          phone.subscribed = true;
+          phone.permission = 'granted';
+          return sub;
+        }
+      }
+    };
+    const worker = new EventTarget();
+    worker.register = async () => reg;
+    worker.ready = Promise.resolve(reg);
+    Object.defineProperty(navigator, 'serviceWorker', { value: worker });
+  }, endpoint);
+  await page.goto('https://companion.test/');
+  await page.waitForSelector('.inbox-card');
+  return push;
+}
+
+mobileTest('iPhone push requires HTTPS, Home Screen and a direct tap, then tests only this phone', async (page, fixture) => {
+  await page.tap('#push-btn');
+  assert.match(await page.innerText('#push-status-title'), /HTTPS/);
+  assert.ok(await page.isHidden('#push-enable-btn'));
+  const push = await installPushFixture(page, fixture);
+  await page.evaluate(() => { phone.installed = false; });
+  await page.tap('#push-btn');
+  assert.ok(await page.isVisible('#push-ios-guide'));
+  assert.ok(await page.isHidden('#push-enable-btn'));
+  await page.tap('#push-close-btn');
+  await page.evaluate(() => { phone.installed = true; });
+  await page.tap('#push-btn');
+  await page.waitForSelector('#push-enable-btn');
+  assert.deepEqual(await page.evaluate(() => phone.taps), []);
+  await page.tap('#push-enable-btn');
+  await page.waitForSelector('#push-test-btn');
+  assert.deepEqual(await page.evaluate(() => phone.taps), [[true, true, 65]]);
+  assert.deepEqual(push.saves, [{
+    endpoint: push.endpoint, keys: { auth: 'auth', p256dh: 'public' }, deviceLabel: 'iPhone PWA'
+  }]);
+  await page.tap('#push-test-btn');
+  await page.waitForFunction(() => document.getElementById('push-feedback').textContent.includes('accepted'));
+  assert.deepEqual(push.tests, [{ endpoint: push.endpoint }]);
+  await page.tap('#push-disable-btn');
+  await page.waitForSelector('#push-enable-btn');
+  assert.equal(await page.evaluate(() => phone.subscribed), false);
+  assert.ok(await page.isHidden('#push-btn-dot'));
+});
+
+mobileTest('push checks honor permission changes, Mac pauses and revocation without silently subscribing', async (page, fixture) => {
+  const push = await installPushFixture(page, fixture);
+  await page.evaluate(() => { phone.deny = true; });
+  await page.tap('#push-btn');
+  await page.tap('#push-enable-btn');
+  await page.waitForSelector('#push-status-card.error');
+  assert.equal(push.saves.length, 0);
+  await page.evaluate(() => {
+    phone.deny = false;
+    phone.permission = 'default';
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.tap('#push-enable-btn');
+  await page.waitForSelector('#push-test-btn');
+  await page.tap('#push-close-btn');
+  fixture.status.push.enabled = false;
+  await page.tap('#push-btn');
+  await page.waitForSelector('#push-status-card.warning');
+  assert.ok(await page.isHidden('#push-test-btn'));
+  assert.ok(await page.isVisible('#push-disable-btn'));
+  await page.tap('#push-close-btn');
+  fixture.status.push.enabled = true;
+  fixture.status.push.subscriptionCount = 0;
+  await page.tap('#push-btn');
+  await page.waitForSelector('#push-enable-btn');
+  assert.equal(push.saves.length, 1);
+  assert.ok(push.checks.length > 0);
+  assert.ok(push.checks.every(check => check.current === push.endpoint && !check.query));
+  assert.equal(await page.evaluate(() => phone.subscribed), false);
+  assert.ok(await page.isHidden('#push-btn-dot'));
+});
+
+mobileTest('push errors never claim success and an expired endpoint can be replaced', async (page, fixture) => {
+  const push = await installPushFixture(page, fixture);
+  await page.tap('#push-btn');
+  push.unavailable = true;
+  await page.tap('#push-enable-btn');
+  await page.waitForSelector('#push-feedback.error');
+  assert.ok(await page.isHidden('#push-btn-dot'));
+  push.unavailable = false;
+  await page.tap('#push-enable-btn');
+  await page.waitForSelector('#push-test-btn');
+  push.unavailable = true;
+  await page.tap('#push-disable-btn');
+  await page.waitForSelector('#push-feedback.error');
+  assert.equal(await page.evaluate(() => phone.subscribed), true);
+  push.unavailable = false;
+  push.expired = true;
+  await page.tap('#push-test-btn');
+  await page.waitForSelector('#push-enable-btn');
+  assert.equal(await page.evaluate(() => phone.subscribed), false);
+  assert.match(await page.innerText('#push-feedback'), /expired/);
+  await page.tap('#push-enable-btn');
+  await page.waitForSelector('#push-test-btn');
+});
+
+mobileTest('a notification opens its task on launch, on resume and after reconnecting', async (page, fixture) => {
+  await installPushFixture(page, fixture);
+  await page.goto('https://companion.test/?launch=1#task/' + secondId);
+  await page.waitForSelector('#view-task');
+  assert.equal(await page.innerText('#current-ws-name'), 'Another task');
+  await page.evaluate(workstreamId => {
+    navigator.serviceWorker.dispatchEvent(new MessageEvent('message', {
+      data: { type: 'dockyard_open_workstream', workstreamId }
+    }));
+  }, id);
+  await page.waitForFunction(() => document.getElementById('current-ws-name').textContent === 'A mobile task');
+  assert.equal(new URL(page.url()).hash, '#task/' + id);
+  await page.route('**/api/status', route => route.fulfill({ status: 503 }), { times: 1 });
+  await page.goto('https://companion.test/?launch=2#task-' + secondId);
+  await page.waitForSelector('#view-task');
+  assert.equal(await page.innerText('#current-ws-name'), 'Another task');
+  await page.tap('#back-inbox-btn');
+  await page.waitForSelector('#view-home');
+  assert.equal(new URL(page.url()).hash, '');
+});

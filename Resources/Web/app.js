@@ -772,6 +772,8 @@
     pushSubscriptionCount: 0,
     pushEnabledOnServer: true,
     pushBusy: false,
+    pushChecking: false,
+    pushCheckFailed: false,
     swRegistration: null,
     seenAttention: loadJsonStorage(localStorage, SEEN_STORAGE_KEY, {}),
     outboxByWorkstream: loadOutboxMap(),
@@ -1288,7 +1290,8 @@
 
   function parseTaskIdFromHash() {
     const hash = window.location.hash || '';
-    const match = /^#task\/([0-9a-fA-F-]+)$/.exec(hash);
+    // Notifications queued by earlier versions used #task-<uuid>.
+    const match = /^#task[/-]([0-9a-fA-F-]+)$/.exec(hash);
     if (match && UUID_REGEX.test(match[1])) {
       return match[1].toLowerCase();
     }
@@ -3528,9 +3531,10 @@
     if (Array.isArray(data.modelUsage)) state.modelUsage = data.modelUsage;
     if (Array.isArray(data.quickPrompts)) syncQuickPromptsFromServer(data.quickPrompts);
     if (data.push && typeof data.push === 'object') {
-      if (data.push.vapidPublicKey) state.pushVapidPublicKey = data.push.vapidPublicKey;
-      if (typeof data.push.subscriptionCount === 'number') state.pushSubscriptionCount = data.push.subscriptionCount;
-      if (typeof data.push.enabled === 'boolean') state.pushEnabledOnServer = data.push.enabled;
+      const changed = !state.connected || data.push.vapidPublicKey !== state.pushVapidPublicKey
+        || data.push.subscriptionCount !== state.pushSubscriptionCount;
+      applyPushConfig(data.push);
+      if (changed) refreshLocalPushSubscription();
       renderPushHeaderIndicator();
       if (els.pushModal && !els.pushModal.hidden) renderPushModal();
     }
@@ -3539,6 +3543,19 @@
     state.connected = true;
     if (state.wsState === 'offline' || state.wsState === 'unauthorized' || state.wsState === 'connecting') {
       state.wsState = 'connected';
+    }
+
+    // The first HTTP request can fail while a Home Screen app wakes up.
+    // Restore the target on the first successful snapshot, including a reconnect.
+    const target = parseTaskIdFromHash();
+    if (target && (state.view === 'home' || state.selectedWorkstreamId !== target)) {
+      if (findWorkstream(target)) {
+        openTask(target, { tab: 'overview', updateHash: false });
+      } else {
+        showToast(localize('That workstream was closed on your Mac.'));
+        navigateToHome();
+      }
+      return;
     }
 
     // If viewing a task that was removed, return gracefully to Inbox
@@ -3567,14 +3584,7 @@
       const data = await res.json();
       applySnapshot(data);
 
-      // Restore task from URL hash if present & valid
-      const hashTaskId = parseTaskIdFromHash();
-      if (hashTaskId && findWorkstream(hashTaskId)) {
-        openTask(hashTaskId, { tab: 'overview', updateHash: false });
-      } else {
-        navigateToHome(false);
-        fetchWaitingPreviews();
-      }
+      if (state.view === 'home') fetchWaitingPreviews();
     } catch (err) {
       if (!err || err.code !== 'unauthorized') {
         state.connected = false;
@@ -4020,6 +4030,10 @@
 
   function openTokenModal() {
     if (!els.tokenModal.hidden) return;
+    if (!els.pushModal.hidden) closePushModal();
+    state.pushSubscription = null;
+    state.pushVapidPublicKey = null;
+    renderPushHeaderIndicator();
     state.lastModalTrigger = document.activeElement;
     if (els.pairCodeInput) els.pairCodeInput.value = '';
     if (els.tokenFallbackDetails) els.tokenFallbackDetails.open = false;
@@ -4186,7 +4200,8 @@
 
   function renderPushHeaderIndicator() {
     if (!els.pushBtn) return;
-    const isActive = Boolean(state.pushSubscription) && state.pushEnabledOnServer;
+    const isActive = Boolean(state.pushSubscription) && state.pushEnabledOnServer
+      && detectPushEnvironment().status === 'ready';
     els.pushBtn.classList.toggle('subscribed', isActive);
     if (els.pushBtnDot) {
       els.pushBtnDot.hidden = !isActive;
@@ -4224,7 +4239,7 @@
     if (env.status === 'insecure') {
       els.pushStatusCard.classList.add('warning');
       els.pushStatusTitle.textContent = localize('HTTPS required for Push');
-      els.pushStatusSubtitle.textContent = localize('Apple and browsers only allow Web Push over HTTPS. Open your custom HTTPS domain (instead of a local http:// IP) to enable notifications.');
+      els.pushStatusSubtitle.textContent = localize('Use a trusted HTTPS address for the Companion. On your Mac, set the Custom Base URL in Settings → Mobile Companion, then scan the new QR code.');
     } else if (env.status === 'ios_needs_install') {
       els.pushStatusCard.classList.add('warning');
       els.pushStatusTitle.textContent = localize('Add to Home Screen first');
@@ -4238,21 +4253,29 @@
       els.pushStatusCard.classList.add('error');
       els.pushStatusTitle.textContent = localize('Notifications blocked on this device');
       els.pushStatusSubtitle.textContent = localize('Re-enable notifications for Dockyard in your device Settings → Notifications, then return here.');
+    } else if (state.pushChecking) {
+      els.pushStatusTitle.textContent = localize('Checking support…');
+      els.pushStatusSubtitle.textContent = localize('Checking this device with your Mac…');
+    } else if (state.pushCheckFailed || !state.swRegistration || !state.pushVapidPublicKey) {
+      els.pushStatusCard.classList.add('error');
+      els.pushStatusTitle.textContent = localize('Could not check notifications');
+      els.pushStatusSubtitle.textContent = localize('Check your connection to Dockyard on the Mac and try again.');
+      els.pushEnableBtn.hidden = false;
+      els.pushEnableBtn.textContent = localize('Retry');
+    } else if (!state.pushEnabledOnServer) {
+      els.pushStatusCard.classList.add('warning');
+      els.pushStatusTitle.textContent = localize('Paused in Dockyard Mac Settings');
+      els.pushStatusSubtitle.textContent = localize('Turn on push notifications in Dockyard on your Mac under Settings → Mobile Companion.');
+      els.pushDisableBtn.hidden = !isSubscribed;
     } else if (isSubscribed) {
-      if (state.pushEnabledOnServer) {
-        els.pushStatusCard.classList.add('active');
-        els.pushStatusTitle.textContent = localize('Push active on this device');
-        els.pushStatusSubtitle.textContent = localize('Your Mac will push alerts here when a workstream needs input, finishes a turn, or stops with an error.');
-      } else {
-        els.pushStatusCard.classList.add('warning');
-        els.pushStatusTitle.textContent = localize('Paused in Dockyard Mac Settings');
-        els.pushStatusSubtitle.textContent = localize('This device is subscribed, but mobile push is toggled off in Dockyard Mac → Settings → Mobile Companion.');
-      }
-      if (els.pushTestBtn) els.pushTestBtn.hidden = false;
-      if (els.pushDisableBtn) els.pushDisableBtn.hidden = false;
+      els.pushStatusCard.classList.add('active');
+      els.pushStatusTitle.textContent = localize('Push active on this device');
+      els.pushStatusSubtitle.textContent = localize('Your Mac will push alerts here when a workstream needs input, finishes a turn, or stops with an error.');
+      els.pushTestBtn.hidden = false;
+      els.pushDisableBtn.hidden = false;
     } else {
       els.pushStatusTitle.textContent = localize('Ready to enable');
-      els.pushStatusSubtitle.textContent = localize('Get native lock-screen notifications straight from your Mac when agents wait for approval or finish — zero cloud required.');
+      els.pushStatusSubtitle.textContent = localize('Get lock-screen alerts when agents need input, finish or stop with an error. Alerts include project and workstream names.');
       if (els.pushEnableBtn) {
         els.pushEnableBtn.hidden = false;
         els.pushEnableBtn.textContent = state.pushBusy ? localize('Enabling…') : localize('Enable Push');
@@ -4266,7 +4289,7 @@
     renderPushModal();
     setModalOpen(els.pushModal, true);
     els.pushCloseBtn.focus();
-    refreshLocalPushSubscription(true);
+    refreshLocalPushSubscription();
   }
 
   function closePushModal() {
@@ -4275,119 +4298,110 @@
     els.pushBtn.focus();
   }
 
-  async function registerPushServiceWorker() {
-    if (!window.isSecureContext || !('serviceWorker' in navigator)) return null;
-    try {
-      const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
-      state.swRegistration = reg;
-      await refreshLocalPushSubscription(false);
-      return reg;
-    } catch (err) {
-      console.error('Service worker registration failed:', err);
-      return null;
-    }
+  function applyPushConfig(config) {
+    if (config.vapidPublicKey) state.pushVapidPublicKey = config.vapidPublicKey;
+    if (typeof config.subscriptionCount === 'number') state.pushSubscriptionCount = config.subscriptionCount;
+    if (typeof config.enabled === 'boolean') state.pushEnabledOnServer = config.enabled;
   }
 
-  async function refreshLocalPushSubscription(reSyncWithServer) {
-    try {
-      const reg = state.swRegistration || (window.isSecureContext && 'serviceWorker' in navigator
-        ? await navigator.serviceWorker.getRegistration('/')
-        : null);
-      if (!reg || !reg.pushManager) {
-        state.pushSubscription = null;
-        renderPushHeaderIndicator();
-        if (els.pushModal && !els.pushModal.hidden) renderPushModal();
-        return;
-      }
-      state.swRegistration = reg;
-      const existing = await reg.pushManager.getSubscription();
-      state.pushSubscription = existing || null;
-      renderPushHeaderIndicator();
+  function subscriptionMatchesKey(subscription, publicKey) {
+    const key = subscription.options?.applicationServerKey;
+    if (!key) return true; // Older browsers may not expose the original key.
+    const expected = urlBase64ToUint8Array(publicKey);
+    const actual = new Uint8Array(key);
+    return actual.length === expected.length && actual.every((byte, i) => byte === expected[i]);
+  }
 
-      if (existing && reSyncWithServer) {
-        const subJSON = existing.toJSON();
-        if (subJSON && subJSON.endpoint && subJSON.keys && subJSON.keys.p256dh && subJSON.keys.auth) {
-          await apiFetch('/api/push/subscribe', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              endpoint: subJSON.endpoint,
-              keys: subJSON.keys,
-              deviceLabel: inferDeviceLabel()
-            })
-          }).catch(() => {});
+  async function refreshLocalPushSubscription() {
+    if (state.pushBusy || state.pushChecking) return;
+    if (detectPushEnvironment().status !== 'ready') {
+      state.pushSubscription = null;
+      renderPushHeaderIndicator();
+      if (!els.pushModal.hidden) renderPushModal();
+      return;
+    }
+    state.pushChecking = true;
+    state.pushCheckFailed = false;
+    if (!els.pushModal.hidden) renderPushModal();
+    try {
+      // Prepare both the active worker and the public key before the user taps Enable.
+      if (!state.swRegistration) {
+        await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+        state.swRegistration = await navigator.serviceWorker.ready;
+      }
+      const existing = await state.swRegistration.pushManager.getSubscription();
+      if (existing || !state.pushVapidPublicKey) {
+        const response = await apiFetch('/api/push/config', {
+          cache: 'no-store',
+          headers: existing ? { 'X-Dockyard-Push-Endpoint': existing.endpoint } : {}
+        });
+        if (!response.ok) throw new Error('push config');
+        const config = await response.json();
+        if (!config.vapidPublicKey || typeof config.subscribed !== 'boolean') throw new Error('push config');
+        applyPushConfig(config);
+        if (existing && (!config.subscribed || !subscriptionMatchesKey(existing, config.vapidPublicKey))) {
+          // A cleared or expired registration must not be silently re-added.
+          await existing.unsubscribe();
+          state.pushSubscription = null;
+          return;
         }
       }
-      if (els.pushModal && !els.pushModal.hidden) renderPushModal();
-    } catch (_) {
-      // Ignore probe failures
+      state.pushSubscription = Notification.permission === 'granted' ? existing : null;
+    } catch {
+      state.pushSubscription = null;
+      state.pushCheckFailed = true;
+    } finally {
+      state.pushChecking = false;
+      renderPushHeaderIndicator();
+      if (!els.pushModal.hidden) renderPushModal();
     }
   }
 
   async function enableMobilePush() {
-    if (state.pushBusy) return;
-    state.pushBusy = true;
+    if (state.pushBusy || state.pushChecking || detectPushEnvironment().status !== 'ready') return;
     setPushFeedback('');
+    if (state.pushCheckFailed || !state.swRegistration || !state.pushVapidPublicKey) {
+      return refreshLocalPushSubscription();
+    }
+    if (!state.pushEnabledOnServer) return;
+    state.pushBusy = true;
     renderPushModal();
 
     try {
-      let vapidKey = state.pushVapidPublicKey;
-      if (!vapidKey) {
-        const cfgRes = await apiFetch('/api/push/config');
-        if (!cfgRes.ok) throw new Error(localize('Server error (HTTP {status})', { status: cfgRes.status }));
-        const cfg = await cfgRes.json();
-        vapidKey = cfg.vapidPublicKey;
-        state.pushVapidPublicKey = vapidKey;
-      }
-      if (!vapidKey) {
-        throw new Error(localize('Could not fetch VAPID public key from your Mac.'));
-      }
-
-      const permission = await Notification.requestPermission();
-      if (permission !== 'granted') {
-        setPushFeedback(localize('Notification permission was not granted.'), 'error');
+      // Safari prompts for permission here. An intervening fetch, permission
+      // request, or service worker lookup can lose the tap's user activation.
+      const sub = await state.swRegistration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(state.pushVapidPublicKey)
+      });
+      const { endpoint, keys } = sub.toJSON();
+      if (!endpoint || !keys?.p256dh || !keys?.auth) {
+        setPushFeedback(localize('Browser did not return encryption keys for push subscription.'), 'error');
         return;
-      }
-
-      const reg = state.swRegistration || await navigator.serviceWorker.register('/sw.js', { scope: '/' });
-      state.swRegistration = reg;
-      await navigator.serviceWorker.ready;
-
-      let sub = await reg.pushManager.getSubscription();
-      if (!sub) {
-        sub = await reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(vapidKey)
-        });
-      }
-
-      const subJSON = sub.toJSON();
-      if (!subJSON || !subJSON.endpoint || !subJSON.keys || !subJSON.keys.p256dh || !subJSON.keys.auth) {
-        throw new Error(localize('Browser did not return encryption keys for push subscription.'));
       }
 
       const res = await apiFetch('/api/push/subscribe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          endpoint: subJSON.endpoint,
-          keys: subJSON.keys,
-          deviceLabel: inferDeviceLabel()
-        })
+        body: JSON.stringify({ endpoint, keys, deviceLabel: inferDeviceLabel() })
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.ok) {
-        throw new Error(json.error || localize('Failed to save subscription (HTTP {status})', { status: res.status }));
+        setPushFeedback(localize('Failed to save subscription (HTTP {status})', { status: res.status }), 'error');
+        return;
       }
 
+      applyPushConfig(json);
       state.pushSubscription = sub;
-      if (typeof json.subscriptionCount === 'number') state.pushSubscriptionCount = json.subscriptionCount;
       renderPushHeaderIndicator();
-      setPushFeedback(localize('Push notifications enabled! Tap "Send Test" to verify lock-screen delivery.'), 'success');
-      showToast(localize('Push notifications enabled'));
-    } catch (err) {
-      console.error('Enable push failed:', err);
-      setPushFeedback((err && err.message) || localize('Could not enable push notifications.'), 'error');
+      if (state.pushEnabledOnServer) {
+        setPushFeedback(localize('Push notifications enabled! Tap "Send Test" to verify lock-screen delivery.'), 'success');
+        showToast(localize('Push notifications enabled'));
+      }
+    } catch (error) {
+      setPushFeedback(error.name === 'NotAllowedError'
+        ? localize('Notification permission was not granted.')
+        : localize('Could not enable push notifications.'), 'error');
     } finally {
       state.pushBusy = false;
       renderPushModal();
@@ -4395,28 +4409,28 @@
   }
 
   async function disableMobilePush() {
-    if (state.pushBusy) return;
+    if (state.pushBusy || state.pushChecking || !state.pushSubscription) return;
     state.pushBusy = true;
     setPushFeedback('');
     renderPushModal();
 
     try {
       const sub = state.pushSubscription;
-      const endpoint = sub ? sub.endpoint : null;
-      if (sub) {
-        await sub.unsubscribe().catch(() => {});
-      }
-      if (endpoint) {
-        await apiFetch('/api/push/unsubscribe', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ endpoint })
-        }).catch(() => {});
-      }
+      const response = await apiFetch('/api/push/unsubscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ endpoint: sub.endpoint })
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error('unsubscribe');
+      applyPushConfig(result);
       state.pushSubscription = null;
       renderPushHeaderIndicator();
-      setPushFeedback(localize('Push notifications disabled on this device.'), '');
+      await sub.unsubscribe();
+      setPushFeedback(localize('Push notifications disabled on this device.'));
       showToast(localize('Push disabled'));
+    } catch {
+      setPushFeedback(localize('Could not finish disabling notifications. Check your connection and try again.'), 'error');
     } finally {
       state.pushBusy = false;
       renderPushModal();
@@ -4424,7 +4438,7 @@
   }
 
   async function sendTestMobilePush() {
-    if (state.pushBusy || !state.pushSubscription) return;
+    if (state.pushBusy || state.pushChecking || !state.pushSubscription || !state.pushEnabledOnServer) return;
     state.pushBusy = true;
     setPushFeedback(localize('Sending test push through Apple / browser push service…'));
     renderPushModal();
@@ -4437,16 +4451,20 @@
       });
       const json = await res.json().catch(() => ({}));
       if (res.ok && json.ok) {
-        setPushFeedback(localize('Test push delivered! Check your notification center.'), 'success');
+        setPushFeedback(localize('Test accepted by the push service. Check Notification Center on this device.'), 'success');
       } else {
-        setPushFeedback(json.error || localize('Could not deliver test push.'), 'error');
         if (json.removedExpired > 0) {
+          const stale = state.pushSubscription;
           state.pushSubscription = null;
           renderPushHeaderIndicator();
+          await stale.unsubscribe().catch(() => {});
+          setPushFeedback(localize('Subscription expired. Enable notifications again.'), 'error');
+        } else {
+          setPushFeedback(json.error || localize('Could not deliver test push.'), 'error');
         }
       }
     } catch (err) {
-      setPushFeedback((err && err.message) || localize('Network error sending test push.'), 'error');
+      setPushFeedback(localize('Network error sending test push.'), 'error');
     } finally {
       state.pushBusy = false;
       renderPushModal();
@@ -4842,16 +4860,16 @@
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('message', (event) => {
       const msg = event && event.data;
-      if (msg && msg.type === 'dockyard_open_workstream' && typeof msg.workstreamId === 'string') {
-        if (findWorkstream(msg.workstreamId)) {
-          openTask(msg.workstreamId, { tab: 'overview', updateHash: true });
-        } else {
-          fetchInitialStatus().then(() => {
-            if (findWorkstream(msg.workstreamId)) {
-              openTask(msg.workstreamId, { tab: 'overview', updateHash: true });
-            }
-          });
-        }
+      if (msg?.type !== 'dockyard_open_workstream' || typeof msg.workstreamId !== 'string'
+        || !UUID_REGEX.test(msg.workstreamId)) return;
+      const id = msg.workstreamId.toLowerCase();
+      if (findWorkstream(id)) {
+        openTask(id, { tab: 'overview' });
+      } else {
+        // Keep the tap across a lost connection or a pairing prompt.
+        history.pushState(null, '', '#task/' + id);
+        navigateToHome(false);
+        fetchStatusSilently();
       }
     });
   }
@@ -4941,6 +4959,7 @@
     if (document.hidden) cancelDictation();
     if (document.visibilityState === 'visible') {
       fetchStatusSilently();
+      if (state.connected) refreshLocalPushSubscription();
       if (state.view === 'task' && state.selectedWorkstreamId) {
         fetchWorkstreamActivity(state.selectedWorkstreamId);
         if (state.taskTab === 'terminal') fetchCurrentTerminal();
@@ -4995,7 +5014,6 @@
   updateTerminalViewMode();
   renderQuickPromptsStrip();
   renderPushHeaderIndicator();
-  registerPushServiceWorker();
   fetchInitialStatus().then(() => {
     setupWebSocket();
   });

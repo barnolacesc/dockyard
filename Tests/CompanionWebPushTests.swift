@@ -9,6 +9,22 @@ final class CompanionWebPushTests: XCTestCase {
     private var defaultsSuiteName: String!
     private var defaults: UserDefaults!
 
+    private final class CapturedRequests: @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [URLRequest] = []
+        func append(_ req: URLRequest) { lock.withLock { items.append(req) } }
+        func all() -> [URLRequest] { lock.withLock { items } }
+    }
+
+    private func subscription(_ token: String, origin: String? = nil) -> WebPushSubscription {
+        WebPushSubscription(
+            endpoint: "https://web.push.apple.com/\(token)",
+            p256dh: Base64URL.encode(P256.KeyAgreement.PrivateKey().publicKey.x963Representation),
+            auth: Base64URL.encode(Data(repeating: 5, count: 16)),
+            companionOrigin: origin
+        )
+    }
+
     override func setUp() {
         super.setUp()
         defaultsSuiteName = "dockyard.tests.webpush.\(UUID().uuidString)"
@@ -66,7 +82,7 @@ final class CompanionWebPushTests: XCTestCase {
             "body": "Coding Agent finished in “notificacions”.",
             "workstreamId": UUID().uuidString.lowercased(),
             "kind": "completed",
-            "url": "/#task-test",
+            "url": "/#task/11111111-2222-4333-a444-000000000001",
         ])
 
         let encrypted = try WebPushCrypto.encryptPayload(
@@ -183,12 +199,6 @@ final class CompanionWebPushTests: XCTestCase {
             defaults: defaults
         )
 
-        final class CapturedRequests: @unchecked Sendable {
-            let lock = NSLock()
-            var items: [URLRequest] = []
-            func append(_ req: URLRequest) { lock.withLock { items.append(req) } }
-            func all() -> [URLRequest] { lock.withLock { items } }
-        }
         let captured = CapturedRequests()
 
         let service = CompanionWebPushService(defaults: defaults) { request in
@@ -265,12 +275,31 @@ final class CompanionWebPushTests: XCTestCase {
             version: .http11,
             path: "/api/push/subscribe",
             query: [],
-            headers: [.authorization: "Bearer \(token)", .contentType: "application/json"],
+            headers: [
+                .authorization: "Bearer \(token)", .contentType: "application/json",
+                HTTPHeader("Origin"): "https://companion.example.com:8443",
+            ],
             body: subBody
         )
         let subRes = await CompanionServer.handlePushSubscribe(request: subReq, defaults: defaults)
         XCTAssertEqual(subRes.statusCode, .ok)
-        XCTAssertEqual(CompanionWebPushStore.subscriptions(defaults: defaults).count, 1)
+        let saved = CompanionWebPushStore.subscriptions(defaults: defaults)
+        XCTAssertEqual(saved.count, 1)
+        XCTAssertEqual(saved.first?.companionOrigin, "https://companion.example.com:8443")
+
+        for phone in [endpoint, "https://web.push.apple.com/other"] {
+            let req = HTTPRequest(
+                method: .GET, version: .http11, path: "/api/push/config", query: [],
+                headers: [.authorization: "Bearer \(token)", HTTPHeader("X-Dockyard-Push-Endpoint"): phone],
+                body: Data()
+            )
+            let response = CompanionServer.handlePushConfig(request: req, defaults: defaults)
+            XCTAssertEqual(response.headers[.cacheControl], "no-store")
+            let data = try await response.bodyData
+            let status = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            XCTAssertEqual(status?["subscribed"] as? Bool, phone == endpoint)
+            XCTAssertFalse(String(decoding: data, as: UTF8.self).contains(endpoint))
+        }
 
         // Unsubscribe removes device
         let unsubBody = try JSONSerialization.data(withJSONObject: ["endpoint": endpoint])
@@ -285,5 +314,148 @@ final class CompanionWebPushTests: XCTestCase {
         let unsubRes = await CompanionServer.handlePushUnsubscribe(request: unsubReq, defaults: defaults)
         XCTAssertEqual(unsubRes.statusCode, .ok)
         XCTAssertTrue(CompanionWebPushStore.subscriptions(defaults: defaults).isEmpty)
+    }
+
+    func testVAPIDReuseIsScopedToOriginSigningKeyAndTime() async throws {
+        let cache = WebPushAuthorizationCache()
+        let key = P256.Signing.PrivateKey()
+        let first = try XCTUnwrap(URL(string: "https://web.push.apple.com/first"))
+        let second = try XCTUnwrap(URL(string: "https://web.push.apple.com:443/second"))
+        let other = try XCTUnwrap(URL(string: "https://push.example.com/other"))
+        let now = Date()
+        let original = try await cache.header(for: first, privateKey: key, now: now)
+        let reused = try await cache.header(for: second, privateKey: key, now: now.addingTimeInterval(3599))
+        let differentOrigin = try await cache.header(for: other, privateKey: key, now: now)
+        let differentKey = try await cache.header(for: first, privateKey: P256.Signing.PrivateKey(), now: now)
+        let refreshed = try await cache.header(for: first, privateKey: key, now: now.addingTimeInterval(3600))
+        XCTAssertEqual(reused, original)
+        XCTAssertNotEqual(differentOrigin, original)
+        XCTAssertNotEqual(differentKey, original)
+        XCTAssertNotEqual(refreshed, original)
+    }
+
+    func testOnlyBareHTTPSOriginsCanBecomeNotificationDestinations() {
+        for origin in ["http://phone.test", "https://user@phone.test", "https://phone.test/?token=dy_secret",
+                       "https://phone.test/workstream", "https://phone.test/#task", "null", "//phone.test"] {
+            XCTAssertNil(subscription("test", origin: origin).companionOrigin, origin)
+        }
+        XCTAssertEqual(subscription("test", origin: "https://PHONE.test:443/").companionOrigin, "https://phone.test")
+        var invalidKey = subscription("invalid")
+        invalidKey.p256dh = Base64URL.encode(Data(repeating: 4, count: 65))
+        XCTAssertNil(CompanionWebPushStore.upsert(invalidKey, defaults: defaults))
+    }
+
+    func testTokenRotationRevokesPhonesButLateExpiryCannotRemoveRenewal() {
+        let first = subscription("phone")
+        CompanionWebPushStore.upsert(first, defaults: defaults)
+        CompanionWebPushStore.updatePairingToken("old", defaults: defaults)
+        XCTAssertEqual(CompanionWebPushStore.subscriptions(defaults: defaults), [first])
+        let renewed = subscription("phone")
+        CompanionWebPushStore.upsert(renewed, defaults: defaults)
+        CompanionWebPushStore.remove(endpoint: first.endpoint, matching: first, defaults: defaults)
+        CompanionWebPushStore.updatePairingToken("old", defaults: defaults)
+        XCTAssertEqual(CompanionWebPushStore.subscriptions(defaults: defaults).first?.auth, renewed.auth)
+        XCTAssertEqual(CompanionWebPushStore.subscriptions(defaults: defaults).first?.p256dh, renewed.p256dh)
+        CompanionWebPushStore.updatePairingToken("new", defaults: defaults)
+        XCTAssertTrue(CompanionWebPushStore.subscriptions(defaults: defaults).isEmpty)
+    }
+
+    @MainActor
+    func testWorkstreamPushEncryptsBothIOSFormatsAndRespectsPauses() async throws {
+        let phone = P256.KeyAgreement.PrivateKey()
+        var sub = subscription("device", origin: "https://companion.example.com:8443")
+        sub.p256dh = Base64URL.encode(phone.publicKey.x963Representation)
+        CompanionWebPushStore.upsert(sub, defaults: defaults)
+        let captured = CapturedRequests()
+        let service = CompanionWebPushService(defaults: defaults) { request in
+            captured.append(request)
+            return (Data(), HTTPURLResponse(url: request.url!, statusCode: 201, httpVersion: nil, headerFields: nil)!)
+        }
+        let id = UUID()
+        let body = String(repeating: "Atenció 🧑🏽‍💻", count: 1000)
+        func send() async {
+            await service.sendWorkstreamPush(title: "Dockyard", body: body, workstreamID: id, kind: .waiting)
+        }
+        defaults.set(false, forKey: CompanionServer.enabledStorageKey)
+        await send()
+        defaults.set(true, forKey: CompanionServer.enabledStorageKey)
+        CompanionWebPushStore.setEnabled(false, defaults: defaults)
+        await send()
+        _ = await service.sendTestPush()
+        XCTAssertTrue(captured.all().isEmpty)
+
+        CompanionWebPushStore.setEnabled(true, defaults: defaults)
+        await send()
+        let req = try XCTUnwrap(captured.all().first)
+        XCTAssertEqual(req.httpMethod, "POST")
+        XCTAssertEqual(req.value(forHTTPHeaderField: "Urgency"), "high")
+        XCTAssertEqual(req.value(forHTTPHeaderField: "TTL"), "3600")
+        let encrypted = try XCTUnwrap(req.httpBody)
+        XCTAssertLessThanOrEqual(encrypted.count, 4096)
+        let decrypted = try WebPushCrypto.decryptPayload(
+            encrypted, subscriberPrivateKey: phone, subscriberAuthSecret: try XCTUnwrap(sub.decodedAuthSecret)
+        )
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: decrypted) as? [String: Any])
+        let path = "/#task/\(id.uuidString.lowercased())"
+        XCTAssertEqual(json["url"] as? String, path)
+        XCTAssertEqual(json["workstreamId"] as? String, id.uuidString.lowercased())
+        XCTAssertEqual(json["kind"] as? String, "waiting")
+        XCTAssertEqual(json["web_push"] as? Int, 8030)
+        let notification = try XCTUnwrap(json["notification"] as? [String: String])
+        XCTAssertEqual(notification["navigate"], "https://companion.example.com:8443" + path)
+        XCTAssertEqual(notification["title"], "Dockyard")
+        XCTAssertEqual(notification["body"], json["body"] as? String)
+        XCTAssertTrue(try XCTUnwrap(notification["body"]).hasSuffix("…"))
+        XCTAssertEqual(notification["tag"], "dockyard-" + id.uuidString.lowercased())
+    }
+
+    @MainActor
+    func testPhoneTestRequiresAuthenticationAndAnExplicitRegisteredTarget() async throws {
+        let sub = subscription("target")
+        CompanionWebPushStore.upsert(sub, defaults: defaults)
+        CompanionWebPushStore.upsert(subscription("other"), defaults: defaults)
+        let captured = CapturedRequests()
+        let service = CompanionWebPushService(defaults: defaults) { request in
+            captured.append(request)
+            return (Data(), HTTPURLResponse(url: request.url!, statusCode: 201, httpVersion: nil, headerFields: nil)!)
+        }
+        func request(_ body: String, authenticated: Bool = true) async -> HTTPResponse {
+            let req = HTTPRequest(
+                method: .POST, version: .http11, path: "/api/push/test", query: [],
+                headers: authenticated ? [.authorization: "Bearer \(CompanionServer.currentToken())"] : [:],
+                body: Data(body.utf8)
+            )
+            return await CompanionServer.handlePushTest(request: req, service: service)
+        }
+        let valid = #"{"endpoint":"\#(sub.endpoint)"}"#
+        let denied = await request(valid, authenticated: false)
+        XCTAssertEqual(denied.statusCode, .unauthorized)
+        for body in ["", "{}", "invalid", #"{"endpoint":" "}"#] {
+            let response = await request(body)
+            XCTAssertEqual(response.statusCode, .badRequest)
+        }
+        _ = await request(#"{"endpoint":"https://web.push.apple.com/unknown"}"#)
+        XCTAssertTrue(captured.all().isEmpty)
+        let response = await request(valid)
+        let data = try await response.bodyData
+        let result = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        XCTAssertEqual(result?["ok"] as? Bool, true)
+        XCTAssertEqual(captured.all().compactMap { $0.url?.absoluteString }, [sub.endpoint])
+    }
+
+    @MainActor
+    func testAppleKeyMismatchRequiresResubscriptionButTransientFailuresDoNot() async {
+        for (code, reason, expired) in [(403, "BadJwtToken", false), (429, "TooManyRequests", false),
+                                       (403, "VapidPkHashMismatch", true), (404, "BadPath", true)] {
+            let sub = subscription("device")
+            CompanionWebPushStore.upsert(sub, defaults: defaults)
+            let service = CompanionWebPushService(defaults: defaults) { request in
+                let data = Data(#"{"reason":"\#(reason)"}"#.utf8)
+                return (data, HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: nil)!)
+            }
+            let summary = await service.sendTestPush(targetEndpoint: sub.endpoint)
+            XCTAssertEqual(summary.removedExpired, expired ? 1 : 0)
+            XCTAssertEqual(CompanionWebPushStore.contains(endpoint: sub.endpoint, defaults: defaults), !expired)
+        }
     }
 }

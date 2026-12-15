@@ -1,5 +1,5 @@
 // ABOUTME: Standards-compliant W3C Web Push (RFC 8292 VAPID + RFC 8291 aes128gcm) implementation using CryptoKit.
-// ABOUTME: Enables self-hosted iOS 16.4+ PWA and browser push notifications directly from Dockyard Mac with zero cloud dependencies.
+// ABOUTME: Sends encrypted Companion alerts from the Mac through the device's Web Push provider.
 
 import CryptoKit
 import Foundation
@@ -61,6 +61,20 @@ enum WebPushCrypto {
         Base64URL.encode(privateKey.publicKey.x963Representation)
     }
 
+    static func origin(of endpoint: URL) throws -> String {
+        guard let scheme = endpoint.scheme?.lowercased(),
+              scheme == "https",
+              let host = endpoint.host?.lowercased(), !host.isEmpty,
+              endpoint.user == nil, endpoint.password == nil, endpoint.fragment == nil
+        else {
+            throw WebPushCryptoError.invalidEndpointURL
+        }
+        if let port = endpoint.port, port != 443 {
+            return "\(scheme)://\(host):\(port)"
+        }
+        return "\(scheme)://\(host)"
+    }
+
     /// Generates an RFC 8292 `Authorization: vapid t=<jwt>, k=<pub>` header for the push endpoint's origin.
     static func makeVAPIDAuthorizationHeader(
         endpoint: URL,
@@ -69,20 +83,7 @@ enum WebPushCrypto {
         now: Date = Date(),
         ttlSeconds: TimeInterval = 12 * 3600
     ) throws -> String {
-        guard let scheme = endpoint.scheme?.lowercased(),
-              scheme == "https",
-              let host = endpoint.host, !host.isEmpty
-        else {
-            throw WebPushCryptoError.invalidEndpointURL
-        }
-
-        let audience: String
-        if let port = endpoint.port, port != 443 {
-            audience = "\(scheme)://\(host):\(port)"
-        } else {
-            audience = "\(scheme)://\(host)"
-        }
-
+        let audience = try origin(of: endpoint)
         let exp = Int(now.timeIntervalSince1970 + ttlSeconds)
 
         let headerJSON = Data("{\"typ\":\"JWT\",\"alg\":\"ES256\"}".utf8)
@@ -264,6 +265,23 @@ enum WebPushCrypto {
     }
 }
 
+/// Apple asks senders to reuse a VAPID token for at least an hour. Each
+/// token is scoped to the push service origin and the Mac's signing key.
+actor WebPushAuthorizationCache {
+    private var headers: [String: (value: String, createdAt: Date)] = [:]
+
+    func header(for url: URL, privateKey: P256.Signing.PrivateKey, now: Date = Date()) throws -> String {
+        let key = try WebPushCrypto.origin(of: url) + " " + WebPushCrypto.publicKeyBase64URL(for: privateKey)
+        if let entry = headers[key], (0 ..< 3600).contains(now.timeIntervalSince(entry.createdAt)) {
+            return entry.value
+        }
+        let value = try WebPushCrypto.makeVAPIDAuthorizationHeader(endpoint: url, privateKey: privateKey, now: now)
+        headers = headers.filter { now.timeIntervalSince($0.value.createdAt) < 3600 }
+        headers[key] = (value, now)
+        return value
+    }
+}
+
 // MARK: - Subscription Model & Store
 
 struct WebPushSubscription: Codable, Identifiable, Equatable, Sendable {
@@ -272,6 +290,8 @@ struct WebPushSubscription: Codable, Identifiable, Equatable, Sendable {
     var p256dh: String
     var auth: String
     var deviceLabel: String?
+    // Older subscriptions predate Declarative Web Push and use the service worker.
+    var companionOrigin: String?
     var createdAt: Date
     var lastUsedAt: Date
 
@@ -280,6 +300,7 @@ struct WebPushSubscription: Codable, Identifiable, Equatable, Sendable {
         p256dh: String,
         auth: String,
         deviceLabel: String? = nil,
+        companionOrigin: String? = nil,
         createdAt: Date = Date(),
         lastUsedAt: Date = Date()
     ) {
@@ -288,18 +309,22 @@ struct WebPushSubscription: Codable, Identifiable, Equatable, Sendable {
         self.p256dh = p256dh
         self.auth = auth
         self.deviceLabel = deviceLabel
+        self.companionOrigin = Self.httpsOrigin(companionOrigin)
         self.createdAt = createdAt
         self.lastUsedAt = lastUsedAt
     }
 
+    /// Use the web app's origin, never the push provider or a pairing URL containing a token.
+    static func httpsOrigin(_ value: String?) -> String? {
+        guard let value, value.utf8.count <= 300,
+              let url = URL(string: value), url.path.isEmpty || url.path == "/",
+              url.query == nil
+        else { return nil }
+        return try? WebPushCrypto.origin(of: url)
+    }
+
     var endpointURL: URL? {
-        guard let url = URL(string: endpoint),
-              let scheme = url.scheme?.lowercased(),
-              scheme == "https",
-              let host = url.host, !host.isEmpty
-        else {
-            return nil
-        }
+        guard let url = URL(string: endpoint), (try? WebPushCrypto.origin(of: url)) != nil else { return nil }
         return url
     }
 
@@ -325,6 +350,7 @@ struct WebPushSubscription: Codable, Identifiable, Equatable, Sendable {
 enum CompanionWebPushStore {
     static let vapidPrivateKeyStorageKey = "dockyard.companionVapidPrivateKey"
     static let subscriptionsStorageKey = "dockyard.companionPushSubscriptions"
+    private static let pairingFingerprintKey = "dockyard.companionPushPairingFingerprint"
     static let enabledStorageKey = "dockyard.companionPushEnabled"
     static let maxSubscriptions = 20
 
@@ -340,6 +366,21 @@ enum CompanionWebPushStore {
     static func setEnabled(_ enabled: Bool, defaults: UserDefaults = .standard) {
         defaults.set(enabled, forKey: enabledStorageKey)
         NotificationCenter.default.post(name: .companionPushStateChanged, object: nil)
+    }
+
+    /// Resetting the pairing token must also disconnect phones whose apps are closed.
+    /// Remember a fingerprint so changes to companion.json across launches count too.
+    static func updatePairingToken(_ token: String, defaults: UserDefaults = .standard) {
+        let fingerprint = Base64URL.encode(Data(SHA256.hash(data: Data(token.utf8))))
+        let revoked = lock.withLock {
+            let old = defaults.string(forKey: pairingFingerprintKey)
+            guard old != fingerprint else { return false }
+            defaults.set(fingerprint, forKey: pairingFingerprintKey)
+            guard old != nil else { return false } // Adopt pre-upgrade subscriptions.
+            defaults.removeObject(forKey: subscriptionsStorageKey)
+            return true
+        }
+        if revoked { NotificationCenter.default.post(name: .companionPushStateChanged, object: nil) }
     }
 
     static func loadOrCreateVAPIDPrivateKey(defaults: UserDefaults = .standard) -> P256.Signing.PrivateKey {
@@ -373,7 +414,10 @@ enum CompanionWebPushStore {
 
     @discardableResult
     static func upsert(_ subscription: WebPushSubscription, defaults: UserDefaults = .standard) -> [WebPushSubscription]? {
-        guard subscription.isValid else { return nil }
+        guard subscription.isValid,
+              let key = subscription.decodedPublicKey,
+              (try? P256.KeyAgreement.PublicKey(x963Representation: key)) != nil
+        else { return nil }
         let updated: [WebPushSubscription] = lock.withLock {
             var list = loadUnlocked(defaults: defaults)
             if let existingIndex = list.firstIndex(where: { $0.endpoint == subscription.endpoint }) {
@@ -394,10 +438,13 @@ enum CompanionWebPushStore {
     }
 
     @discardableResult
-    static func remove(endpoint: String, defaults: UserDefaults = .standard) -> [WebPushSubscription] {
+    static func remove(
+        endpoint: String, matching subscription: WebPushSubscription? = nil, defaults: UserDefaults = .standard
+    ) -> [WebPushSubscription] {
         let updated: [WebPushSubscription] = lock.withLock {
             var list = loadUnlocked(defaults: defaults)
-            list.removeAll { $0.endpoint == endpoint }
+            // A late 410 must not remove a registration renewed while the send was in flight.
+            list.removeAll { $0.endpoint == endpoint && (subscription == nil || $0 == subscription) }
             saveUnlocked(list, defaults: defaults)
             return list
         }
@@ -434,7 +481,48 @@ enum CompanionWebPushStore {
 
 // MARK: - Push Delivery Service
 
+private struct WebPushMessage: Sendable {
+    let title: String
+    let body: String
+    let workstreamID: UUID?
+    let kind: DesktopNotificationKind
+
+    var urgency: String {
+        switch kind {
+        case .waiting, .error, .test: "high"
+        case .completed, .terminal: "normal"
+        }
+    }
+
+    func encoded(for subscription: WebPushSubscription) throws -> Data {
+        let id = workstreamID?.uuidString.lowercased()
+        let path = id.map { "/#task/\($0)" } ?? "/"
+        let tag = id.map { "dockyard-\($0)" } ?? (kind == .test ? "dockyard-test" : "dockyard-alert")
+        // Limit even pathological Unicode or terminal input to a single encrypted record.
+        func preview(_ text: String, limit: Int) -> String {
+            let prefix = text.unicodeScalars.prefix(limit)
+            return prefix.endIndex == text.endIndex ? text : String(prefix) + "…"
+        }
+        let title = preview(self.title.isEmpty ? AppConstants.appName : self.title, limit: 80)
+        let body = preview(self.body, limit: 180)
+        // Keep the original fields for already-installed service workers. WebKit
+        // 18.4+ can display and open the notification without running JavaScript.
+        var payload: [String: Any] = [
+            "title": title, "body": body, "tag": tag, "kind": kind.rawValue, "url": path,
+        ]
+        payload["workstreamId"] = id
+        if let origin = WebPushSubscription.httpsOrigin(subscription.companionOrigin) {
+            payload["web_push"] = 8030
+            payload["notification"] = [
+                "title": title, "body": body, "tag": tag, "navigate": origin + path,
+            ]
+        }
+        return try JSONSerialization.data(withJSONObject: payload, options: [.withoutEscapingSlashes])
+    }
+}
+
 struct WebPushDispatchSummary: Equatable, Sendable {
+    // A successful HTTP response acknowledges acceptance, not lock-screen delivery.
     let delivered: Int
     let failed: Int
     let removedExpired: Int
@@ -453,6 +541,7 @@ final class CompanionWebPushService: ObservableObject {
 
     private let defaults: UserDefaults
     private let httpSender: WebPushHTTPSender
+    private let authorizations = WebPushAuthorizationCache()
     private nonisolated(unsafe) var changeObserver: NSObjectProtocol?
 
     init(
@@ -490,114 +579,70 @@ final class CompanionWebPushService: ObservableObject {
         subscriptionCount = CompanionWebPushStore.subscriptions(defaults: defaults).count
     }
 
-    /// Sends a Web Push notification for a workstream event if mobile push is enabled and devices are subscribed.
     func sendWorkstreamPush(
         title: String,
         body: String,
         workstreamID: UUID?,
-        kind: DesktopNotificationKind,
-        tag: String? = nil
-    ) {
+        kind: DesktopNotificationKind
+    ) async {
         guard !isRunningXCTest() || defaults != .standard else { return }
-        guard CompanionWebPushStore.isEnabled(defaults: defaults) else { return }
+        guard defaults.bool(forKey: CompanionServer.enabledStorageKey),
+              CompanionWebPushStore.isEnabled(defaults: defaults) else { return }
         let subs = CompanionWebPushStore.subscriptions(defaults: defaults)
         guard !subs.isEmpty else { return }
-
-        let urgency = (kind == .waiting || kind == .error) ? "high" : "normal"
-        let urlPath = workstreamID.map { "/#task-\($0.uuidString.lowercased())" } ?? "/"
-        var payloadDict: [String: Any] = [
-            "title": title,
-            "body": body,
-            "kind": kindString(kind),
-            "url": urlPath,
-            "tag": tag ?? workstreamID.map { "dockyard-\($0.uuidString.lowercased())" } ?? "dockyard-alert",
-        ]
-        if let workstreamID {
-            payloadDict["workstreamId"] = workstreamID.uuidString.lowercased()
-        }
-
-        guard let payloadData = try? JSONSerialization.data(withJSONObject: payloadDict) else { return }
-        let privateKey = CompanionWebPushStore.loadOrCreateVAPIDPrivateKey(defaults: defaults)
-        let sender = httpSender
-
-        Task { @MainActor [weak self] in
-            let (_, expiredEndpoints) = await Task.detached(priority: .utility) {
-                await Self.dispatch(
-                    payloadData: payloadData,
-                    subscriptions: subs,
-                    privateKey: privateKey,
-                    urgency: urgency,
-                    ttl: 3600,
-                    httpSender: sender
-                )
-            }.value
-            guard let self else { return }
-            for endpoint in expiredEndpoints {
-                CompanionWebPushStore.remove(endpoint: endpoint, defaults: self.defaults)
-            }
-            if !expiredEndpoints.isEmpty {
-                self.refreshSubscriptionCount()
-            }
-        }
+        let message = WebPushMessage(title: title, body: body, workstreamID: workstreamID, kind: kind)
+        _ = await send(message, to: subs)
     }
 
-    /// Sends a test push notification to a specific endpoint (or all subscribed devices) and returns the delivery summary.
+    /// The Mac can test all devices. The phone endpoint always supplies a target.
     func sendTestPush(targetEndpoint: String? = nil) async -> WebPushDispatchSummary {
-        var subs = CompanionWebPushStore.subscriptions(defaults: defaults)
-        if let targetEndpoint, !targetEndpoint.isEmpty {
-            subs = subs.filter { $0.endpoint == targetEndpoint }
+        let subs = CompanionWebPushStore.subscriptions(defaults: defaults).filter { sub in
+            targetEndpoint == nil || sub.endpoint == targetEndpoint
         }
-        guard !subs.isEmpty else {
-            let empty = WebPushDispatchSummary(delivered: 0, failed: 0, removedExpired: 0, lastError: "No subscribed devices found.")
-            lastTestSummary = empty
-            return empty
+        guard !subs.isEmpty, CompanionWebPushStore.isEnabled(defaults: defaults) else {
+            let error = subs.isEmpty
+                ? NSLocalizedString("No subscribed devices found.", comment: "")
+                : NSLocalizedString("Mobile push notifications are paused.", comment: "")
+            let summary = WebPushDispatchSummary(delivered: 0, failed: 0, removedExpired: 0, lastError: error)
+            lastTestSummary = summary
+            return summary
         }
-
-        let payloadDict: [String: Any] = [
-            "title": AppConstants.appName,
-            "body": NSLocalizedString("Mobile push notifications are working for your workstreams.", comment: "Test mobile push body"),
-            "kind": "test",
-            "url": "/",
-            "tag": "dockyard-test",
-        ]
-        guard let payloadData = try? JSONSerialization.data(withJSONObject: payloadDict) else {
-            let err = WebPushDispatchSummary(delivered: 0, failed: subs.count, removedExpired: 0, lastError: "Failed to encode payload.")
-            lastTestSummary = err
-            return err
-        }
-
-        let privateKey = CompanionWebPushStore.loadOrCreateVAPIDPrivateKey(defaults: defaults)
-        let sender = httpSender
-        let (summary, expiredEndpoints) = await Task.detached(priority: .userInitiated) {
-            await Self.dispatch(
-                payloadData: payloadData,
-                subscriptions: subs,
-                privateKey: privateKey,
-                urgency: "high",
-                ttl: 300,
-                httpSender: sender
-            )
-        }.value
-
-        for endpoint in expiredEndpoints {
-            CompanionWebPushStore.remove(endpoint: endpoint, defaults: defaults)
-        }
-        refreshSubscriptionCount()
+        let message = WebPushMessage(
+            title: AppConstants.appName,
+            body: NSLocalizedString("Mobile push notifications are working for your workstreams.", comment: "Test mobile push body"),
+            workstreamID: nil,
+            kind: .test
+        )
+        let summary = await send(message, to: subs)
         lastTestSummary = summary
         return summary
     }
 
+    private func send(_ message: WebPushMessage, to subscriptions: [WebPushSubscription]) async -> WebPushDispatchSummary {
+        let (summary, expired) = await Self.dispatch(
+            message: message,
+            subscriptions: subscriptions,
+            privateKey: CompanionWebPushStore.loadOrCreateVAPIDPrivateKey(defaults: defaults),
+            authorizations: authorizations,
+            httpSender: httpSender
+        )
+        for sub in expired {
+            CompanionWebPushStore.remove(endpoint: sub.endpoint, matching: sub, defaults: defaults)
+        }
+        if !expired.isEmpty { refreshSubscriptionCount() }
+        return summary
+    }
+
     private nonisolated static func dispatch(
-        payloadData: Data,
+        message: WebPushMessage,
         subscriptions: [WebPushSubscription],
         privateKey: P256.Signing.PrivateKey,
-        urgency: String,
-        ttl: Int,
+        authorizations: WebPushAuthorizationCache,
         httpSender: @escaping WebPushHTTPSender
-    ) async -> (WebPushDispatchSummary, [String]) {
+    ) async -> (WebPushDispatchSummary, [WebPushSubscription]) {
         var delivered = 0
         var failed = 0
-        var expiredEndpoints: [String] = []
+        var expired: [WebPushSubscription] = []
         var lastError: String?
 
         for sub in subscriptions {
@@ -606,20 +651,17 @@ final class CompanionWebPushService: ObservableObject {
                   let auth = sub.decodedAuthSecret
             else {
                 failed += 1
-                lastError = "Invalid subscription."
+                lastError = NSLocalizedString("Invalid push subscription.", comment: "")
                 continue
             }
 
             do {
                 let encryptedBody = try WebPushCrypto.encryptPayload(
-                    payloadData,
+                    message.encoded(for: sub),
                     subscriberPublicKey: pubKey,
                     subscriberAuthSecret: auth
                 )
-                let authHeader = try WebPushCrypto.makeVAPIDAuthorizationHeader(
-                    endpoint: url,
-                    privateKey: privateKey
-                )
+                let authHeader = try await authorizations.header(for: url, privateKey: privateKey)
 
                 var request = URLRequest(url: url)
                 request.httpMethod = "POST"
@@ -627,8 +669,8 @@ final class CompanionWebPushService: ObservableObject {
                 request.httpBody = encryptedBody
                 request.setValue("aes128gcm", forHTTPHeaderField: "Content-Encoding")
                 request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-                request.setValue(String(ttl), forHTTPHeaderField: "TTL")
-                request.setValue(urgency, forHTTPHeaderField: "Urgency")
+                request.setValue(message.kind == .test ? "300" : "3600", forHTTPHeaderField: "TTL")
+                request.setValue(message.urgency, forHTTPHeaderField: "Urgency")
                 request.setValue(authHeader, forHTTPHeaderField: "Authorization")
 
                 let (responseData, httpResponse) = try await httpSender(request)
@@ -636,41 +678,33 @@ final class CompanionWebPushService: ObservableObject {
 
                 if (200 ... 299).contains(code) {
                     delivered += 1
-                } else if code == 404 || code == 410 {
-                    expiredEndpoints.append(sub.endpoint)
-                    failed += 1
-                    lastError = "Subscription expired (HTTP \(code)) and was removed."
-                    logger.info("Removed expired mobile push subscription (HTTP \(code, privacy: .public))")
                 } else {
                     failed += 1
-                    let snippet = String(data: responseData.prefix(200), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    lastError = snippet.isEmpty ? "Push service returned HTTP \(code)." : "HTTP \(code): \(snippet)"
-                    logger.warning("Mobile push failed with HTTP \(code, privacy: .public): \(snippet, privacy: .public)")
+                    // A key mismatch is permanent for this subscription. Other 403s
+                    // can be transient (e.g. clock skew), so keep those endpoints.
+                    let reason = (try? JSONDecoder().decode([String: String].self, from: responseData))?["reason"]
+                    if code == 404 || code == 410 || (code == 403 && reason == "VapidPkHashMismatch") {
+                        expired.append(sub)
+                        lastError = NSLocalizedString("Subscription expired. Enable notifications again on the device.", comment: "")
+                    } else {
+                        lastError = String(format: NSLocalizedString("Push service returned HTTP %d.", comment: ""), code)
+                    }
+                    logger.warning("Mobile push failed with HTTP \(code, privacy: .public)")
                 }
             } catch {
                 failed += 1
-                lastError = error.localizedDescription
-                logger.warning("Mobile push error: \(error.localizedDescription, privacy: .public)")
+                lastError = NSLocalizedString("Could not send the notification. Check your connection and try again.", comment: "")
+                logger.warning("Mobile push error: \(error.localizedDescription, privacy: .private)")
             }
         }
 
         let summary = WebPushDispatchSummary(
             delivered: delivered,
             failed: failed,
-            removedExpired: expiredEndpoints.count,
+            removedExpired: expired.count,
             lastError: lastError
         )
-        return (summary, expiredEndpoints)
-    }
-
-    private func kindString(_ kind: DesktopNotificationKind) -> String {
-        switch kind {
-        case .waiting: "waiting"
-        case .completed: "completed"
-        case .error: "error"
-        case .terminal: "terminal"
-        case .test: "test"
-        }
+        return (summary, expired)
     }
 }
 

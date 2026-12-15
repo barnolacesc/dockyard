@@ -367,10 +367,19 @@
 "Enter a valid pairing token (letters, numbers, underscores or hyphens)." = "Enter a valid pairing token (letters, numbers, underscores or hyphens).";
 
 /* Push support and feedback */
+"Leave “Open as Web App” on if shown." = "Leave “Open as Web App” on if shown.";
+"Use a trusted HTTPS address for the Companion. On your Mac, set the Custom Base URL in Settings → Mobile Companion, then scan the new QR code." = "Use a trusted HTTPS address for the Companion. On your Mac, set the Custom Base URL in Settings → Mobile Companion, then scan the new QR code.";
+"Checking this device with your Mac…" = "Checking this device with your Mac…";
+"Could not check notifications" = "Could not check notifications";
+"Check your connection to Dockyard on the Mac and try again." = "Check your connection to Dockyard on the Mac and try again.";
+"Turn on push notifications in Dockyard on your Mac under Settings → Mobile Companion." = "Turn on push notifications in Dockyard on your Mac under Settings → Mobile Companion.";
+"Get lock-screen alerts when agents need input, finish or stop with an error. Alerts include project and workstream names." = "Get lock-screen alerts when agents need input, finish or stop with an error. Alerts include project and workstream names.";
+"Could not finish disabling notifications. Check your connection and try again." = "Could not finish disabling notifications. Check your connection and try again.";
+"Test accepted by the push service. Check Notification Center on this device." = "Test accepted by the push service. Check Notification Center on this device.";
+"Subscription expired. Enable notifications again." = "Subscription expired. Enable notifications again.";
 "Mobile push notifications active" = "Mobile push notifications active";
 "Enable mobile push notifications" = "Enable mobile push notifications";
 "HTTPS required for Push" = "HTTPS required for Push";
-"Apple and browsers only allow Web Push over HTTPS. Open your custom HTTPS domain (instead of a local http:// IP) to enable notifications." = "Apple and browsers only allow Web Push over HTTPS. Open your custom HTTPS domain (instead of a local http:// IP) to enable notifications.";
 "Add to Home Screen first" = "Add to Home Screen first";
 "On iPhone and iPad, Apple only delivers Web Push notifications to web apps opened from the Home Screen." = "On iPhone and iPad, Apple only delivers Web Push notifications to web apps opened from the Home Screen.";
 "Not supported in this browser" = "Not supported in this browser";
@@ -380,12 +389,9 @@
 "Push active on this device" = "Push active on this device";
 "Your Mac will push alerts here when a workstream needs input, finishes a turn, or stops with an error." = "Your Mac will push alerts here when a workstream needs input, finishes a turn, or stops with an error.";
 "Paused in Dockyard Mac Settings" = "Paused in Dockyard Mac Settings";
-"This device is subscribed, but mobile push is toggled off in Dockyard Mac → Settings → Mobile Companion." = "This device is subscribed, but mobile push is toggled off in Dockyard Mac → Settings → Mobile Companion.";
 "Ready to enable" = "Ready to enable";
-"Get native lock-screen notifications straight from your Mac when agents wait for approval or finish — zero cloud required." = "Get native lock-screen notifications straight from your Mac when agents wait for approval or finish — zero cloud required.";
 "Enabling…" = "Enabling…";
 "Server error (HTTP {status})" = "Server error (HTTP {status})";
-"Could not fetch VAPID public key from your Mac." = "Could not fetch VAPID public key from your Mac.";
 "Notification permission was not granted." = "Notification permission was not granted.";
 "Browser did not return encryption keys for push subscription." = "Browser did not return encryption keys for push subscription.";
 "Failed to save subscription (HTTP {status})" = "Failed to save subscription (HTTP {status})";
@@ -395,7 +401,6 @@
 "Push notifications disabled on this device." = "Push notifications disabled on this device.";
 "Push disabled" = "Push disabled";
 "Sending test push through Apple / browser push service…" = "Sending test push through Apple / browser push service…";
-"Test push delivered! Check your notification center." = "Test push delivered! Check your notification center.";
 "Could not deliver test push." = "Could not deliver test push.";
 "Network error sending test push." = "Network error sending test push.";
 "Interrupt agent" = "Interrupt agent";

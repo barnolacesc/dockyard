@@ -922,7 +922,6 @@
 "Mobile Companion: Online (click to pair)" = "Mobile Companion: Online (click to pair)";
 "Tailscale" = "Tailscale";
 "Local Wi-Fi" = "Local Wi-Fi";
-"Scan with your phone's camera, then tap 'Add to Home Screen' in Safari." = "Scan with your phone's camera, then tap 'Add to Home Screen' in Safari.";
 "Waiting for phone..." = "Waiting for phone...";
 "1 device connected" = "1 device connected";
 "%d devices connected" = "%d devices connected";
@@ -930,7 +929,6 @@
 "Copy URL" = "Copy URL";
 "Open in Browser" = "Open in Browser";
 "Reset Token" = "Reset Token";
-"Invalidates the current pairing URL and disconnects active phones." = "Invalidates the current pairing URL and disconnects active phones.";
 "Control and observe coding agents on this Mac from your phone without cloud services." = "Control and observe coding agents on this Mac from your phone without cloud services.";
 "Start Companion Server" = "Start Companion Server";
 "Persistent Sessions Required" = "Persistent Sessions Required";
@@ -1065,17 +1063,26 @@
 "Send frequent commands like Continue, TL;DR, Recap, or ELI5 in one tap from the Mobile Companion bar, long-press to draft, or customize your own synced presets." = "Send frequent commands like Continue, TL;DR, Recap, or ELI5 in one tap from the Mobile Companion bar, long-press to draft, or customize your own synced presets.";
 
 /* Mobile Push Notifications */
+"Scan in Safari and add Dockyard to your Home Screen. Open it there and tap the bell for notifications." = "Scan in Safari and add Dockyard to your Home Screen. Open it there and tap the bell for notifications.";
+"Scan to connect. For iPhone notifications, set an HTTPS Custom Base URL in Mobile Companion settings." = "Scan to connect. For iPhone notifications, set an HTTPS Custom Base URL in Mobile Companion settings.";
+"Changing the token disconnects phones and clears their push subscriptions." = "Changing the token disconnects phones and clears their push subscriptions.";
+"No subscribed devices found." = "No subscribed devices found.";
+"Mobile push notifications are paused." = "Mobile push notifications are paused.";
+"Invalid push subscription." = "Invalid push subscription.";
+"Subscription expired. Enable notifications again on the device." = "Subscription expired. Enable notifications again on the device.";
+"Push service returned HTTP %d." = "Push service returned HTTP %d.";
+"Could not send the notification. Check your connection and try again." = "Could not send the notification. Check your connection and try again.";
+"Push service accepted %d of %d test notifications. Check the devices." = "Push service accepted %d of %d test notifications. Check the devices.";
+"Workstream alerts on iPhone" = "Workstream alerts on iPhone";
+"Add the HTTPS Companion to your Home Screen and tap the bell to enable alerts. Tap a notification to open its workstream." = "Add the HTTPS Companion to your Home Screen and tap the bell to enable alerts. Tap a notification to open its workstream.";
 "Send push notifications to paired phones" = "Send push notifications to paired phones";
 "No phones subscribed yet. Open Dockyard Mobile over HTTPS, add it to your Home Screen, and tap the bell icon." = "No phones subscribed yet. Open Dockyard Mobile over HTTPS, add it to your Home Screen, and tap the bell icon.";
 "1 device subscribed for lock-screen push notifications." = "1 device subscribed for lock-screen push notifications.";
 "%d devices subscribed for lock-screen push notifications." = "%d devices subscribed for lock-screen push notifications.";
 "Send Test Push" = "Send Test Push";
 "Clear Subscriptions" = "Clear Subscriptions";
-"Test push delivered to %d device(s)." = "Test push delivered to %d device(s).";
 "Test push failed: %@" = "Test push failed: %@";
 "Mobile push notifications are working for your workstreams." = "Mobile push notifications are working for your workstreams.";
-"Mobile Push Notifications (iOS PWA)" = "Mobile Push Notifications (iOS PWA)";
-"Receive native lock-screen push notifications on iPhone or browsers directly from your Mac using self-hosted Web Push (VAPID) with zero cloud dependencies." = "Receive native lock-screen push notifications on iPhone or browsers directly from your Mac using self-hosted Web Push (VAPID) with zero cloud dependencies.";
 
 /* Pairing Code */
 "Pairing Code" = "Pairing Code";

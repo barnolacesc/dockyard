@@ -922,7 +922,6 @@
 "Mobile Companion: Online (click to pair)" = "Company mòbil: En línia (fes clic per vincular)";
 "Tailscale" = "Tailscale";
 "Local Wi-Fi" = "Wi-Fi local";
-"Scan with your phone's camera, then tap 'Add to Home Screen' in Safari." = "Escaneja amb la càmera del telèfon i toca 'Afegeix a la pantalla d'inici' a Safari.";
 "Waiting for phone..." = "Esperant el telèfon...";
 "1 device connected" = "1 dispositiu connectat";
 "%d devices connected" = "%d dispositius connectats";
@@ -930,7 +929,6 @@
 "Copy URL" = "Copia l'URL";
 "Open in Browser" = "Obre al navegador";
 "Reset Token" = "Restableix el testimoni";
-"Invalidates the current pairing URL and disconnects active phones." = "Invalida l'URL de vinculació actual i desconnecta els telèfons actius.";
 "Control and observe coding agents on this Mac from your phone without cloud services." = "Controla i observa els agents de codi d'aquest Mac des del teu telèfon sense serveis al núvol.";
 "Start Companion Server" = "Inicia el servidor del company";
 "Persistent Sessions Required" = "Sessions persistents requerides";
@@ -1065,17 +1063,26 @@
 "Send frequent commands like Continue, TL;DR, Recap, or ELI5 in one tap from the Mobile Companion bar, long-press to draft, or customize your own synced presets." = "Envia comandes freqüents com Continue, TL;DR, Recap o ELI5 amb un sol toc des de la barra de l'app mòbil, mantén premut per editar-les abans d'enviar o personalitza els teus propis presets sincronitzats.";
 
 /* Mobile Push Notifications */
+"Scan in Safari and add Dockyard to your Home Screen. Open it there and tap the bell for notifications." = "Escaneja el codi amb el Safari i afegeix el Dockyard a la pantalla d’inici. Obre’l des d’allà i toca la campana per rebre avisos.";
+"Scan to connect. For iPhone notifications, set an HTTPS Custom Base URL in Mobile Companion settings." = "Escaneja el codi per connectar-te. Per rebre avisos a l’iPhone, defineix un URL base personalitzat amb HTTPS a la configuració del company mòbil.";
+"Changing the token disconnects phones and clears their push subscriptions." = "Si canvies el testimoni, es desconnectaran els telèfons i se n’esborraran les subscripcions a les notificacions.";
+"No subscribed devices found." = "No hi ha cap dispositiu subscrit.";
+"Mobile push notifications are paused." = "Les notificacions al mòbil estan en pausa.";
+"Invalid push subscription." = "La subscripció a les notificacions no és vàlida.";
+"Subscription expired. Enable notifications again on the device." = "La subscripció ha caducat. Torna a activar les notificacions al dispositiu.";
+"Push service returned HTTP %d." = "El servei de notificacions ha retornat el codi HTTP %d.";
+"Could not send the notification. Check your connection and try again." = "No s’ha pogut enviar l’avís. Comprova la connexió i torna-ho a provar.";
+"Push service accepted %d of %d test notifications. Check the devices." = "El servei ha acceptat %d de %d notificacions de prova. Comprova els dispositius.";
+"Workstream alerts on iPhone" = "Avisos dels fluxos de treball a l’iPhone";
+"Add the HTTPS Companion to your Home Screen and tap the bell to enable alerts. Tap a notification to open its workstream." = "Obre el company mòbil per HTTPS, afegeix-lo a la pantalla d’inici i toca la campana per activar els avisos. Toca un avís per obrir el flux de treball corresponent.";
 "Send push notifications to paired phones" = "Envia notificacions push als telèfons emparellats";
 "No phones subscribed yet. Open Dockyard Mobile over HTTPS, add it to your Home Screen, and tap the bell icon." = "Encara no hi ha cap telèfon subscrit. Obre Dockyard Mòbil per HTTPS, afegeix-lo a la pantalla d'inici i toca la icona de la campana.";
 "1 device subscribed for lock-screen push notifications." = "1 dispositiu subscrit per a notificacions push a la pantalla bloquejada.";
 "%d devices subscribed for lock-screen push notifications." = "%d dispositius subscrits per a notificacions push a la pantalla bloquejada.";
 "Send Test Push" = "Envia push de prova";
 "Clear Subscriptions" = "Esborra subscripcions";
-"Test push delivered to %d device(s)." = "Push de prova lliurat a %d dispositiu(s).";
 "Test push failed: %@" = "Error en enviar el push de prova: %@";
 "Mobile push notifications are working for your workstreams." = "Les notificacions push mòbils funcionen per als teus workstreams.";
-"Mobile Push Notifications (iOS PWA)" = "Notificacions push mòbils (PWA iOS)";
-"Receive native lock-screen push notifications on iPhone or browsers directly from your Mac using self-hosted Web Push (VAPID) with zero cloud dependencies." = "Rep notificacions push natives a la pantalla bloquejada de l'iPhone o del navegador directament des del teu Mac amb Web Push (VAPID) autoallotjat, sense núvol extern.";
 
 /* Codi de vinculació */
 "Pairing Code" = "Codi de vinculació";

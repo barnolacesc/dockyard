@@ -545,6 +545,26 @@ final class CompanionServerTests: XCTestCase {
         task.cancel()
     }
 
+    func testHomeScreenManifestAndPushWorkerAreAvailableBeforePairing() async throws {
+        try await withTestServer { baseURL, token in
+            let (manifestData, manifestResponse) = try await URLSession.shared.data(from: baseURL.appendingPathComponent("manifest.json"))
+            XCTAssertEqual(manifestResponse.mimeType, "application/manifest+json")
+            let manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: manifestData) as? [String: Any])
+            XCTAssertEqual(manifest["id"] as? String, "/")
+            XCTAssertEqual(manifest["start_url"] as? String, "/")
+            XCTAssertEqual(manifest["scope"] as? String, "/")
+            XCTAssertEqual(manifest["display"] as? String, "standalone")
+            let (script, response) = try await URLSession.shared.data(from: baseURL.appendingPathComponent("sw.js"))
+            let http = try XCTUnwrap(response as? HTTPURLResponse)
+            XCTAssertEqual(http.statusCode, 200)
+            XCTAssertEqual(http.mimeType, "application/javascript")
+            XCTAssertEqual(http.value(forHTTPHeaderField: "Service-Worker-Allowed"), "/")
+            XCTAssertEqual(http.value(forHTTPHeaderField: "Cache-Control"), "no-cache")
+            XCTAssertTrue(String(decoding: script, as: UTF8.self).contains("notificationclick"))
+            XCTAssertFalse(String(decoding: script, as: UTF8.self).contains(token))
+        }
+    }
+
     func testCreateWorkstreamEndpointAuthValidation() async throws {
         try await withTestServer { baseURL, _ in
             let projectID = UUID()

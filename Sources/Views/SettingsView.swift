@@ -710,6 +710,7 @@ struct SettingsView: View {
                                     companionToken = companionServer.token
                                 }
                                 .buttonStyle(.bordered)
+                                .help(NSLocalizedString("Changing the token disconnects phones and clears their push subscriptions.", comment: ""))
                             }
 
                             if let fileToken = companionServer.configFileToken, !fileToken.isEmpty {
@@ -1434,6 +1435,7 @@ struct AppInfo: Identifiable, @unchecked Sendable {
 
 private struct CompanionMobilePushSettingsView: View {
     @ObservedObject private var pushService = CompanionWebPushService.shared
+    @ObservedObject private var server = CompanionServer.shared
     @AppStorage(CompanionWebPushStore.enabledStorageKey) private var pushEnabled: Bool = true
     @State private var isTesting = false
     @State private var testFeedback: (message: String, isError: Bool)?
@@ -1486,16 +1488,17 @@ private struct CompanionMobilePushSettingsView: View {
                             if summary.delivered > 0 {
                                 testFeedback = (
                                     String(
-                                        format: NSLocalizedString("Test push delivered to %d device(s).", comment: "Mobile test push delivered"),
-                                        summary.delivered
+                                        format: NSLocalizedString("Push service accepted %d of %d test notifications. Check the devices.", comment: ""),
+                                        summary.delivered,
+                                        summary.delivered + summary.failed
                                     ),
-                                    false
+                                    summary.failed > 0
                                 )
                             } else {
                                 testFeedback = (
                                     String(
                                         format: NSLocalizedString("Test push failed: %@", comment: "Mobile test push failed"),
-                                        summary.lastError ?? "Unknown error"
+                                        summary.lastError ?? NSLocalizedString("Invalid push subscription.", comment: "")
                                     ),
                                     true
                                 )
@@ -1504,7 +1507,7 @@ private struct CompanionMobilePushSettingsView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .disabled(isTesting)
+                    .disabled(isTesting || !pushEnabled || !server.isRunning)
 
                     Button("Clear Subscriptions") {
                         CompanionWebPushStore.removeAll()

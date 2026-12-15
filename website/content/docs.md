@@ -322,13 +322,21 @@ From the sidebar, run one-click operations: **Create PR** (AI-generated title an
 
 ### Mobile Companion
 
-Monitor and drive your coding agents from your phone or tablet over local Wi-Fi or Tailscale without relying on third-party cloud services.
+Monitor and drive your coding agents from your phone or tablet over local Wi-Fi or Tailscale.
 
 - **Instant Pairing**: Open **Dockyard > Mobile Companion...** to show a QR code. Scan it with your phone to open the PWA, then tap **Add to Home Screen** in Safari or Chrome for a fullscreen mobile app.
 - **Live Terminal Mirroring**: Stream raw terminal output from Claude Code, Codex, Antigravity, or OpenCode in real time with word wrap and font scaling toggles.
 - **Image Upload & Clipboard Paste**: Tap the camera icon or paste images directly into the prompt box. The PWA automatically optimizes high-resolution photos and uploads them to your Mac, inserting the local file path into the prompt so your agent can inspect screenshots or mockups.
 - **Workstream Management**: Tap the drawer icon to switch workstreams, spin up new workstreams with automatic naming, or archive finished ones on the go.
 - **Private & Local**: The companion server runs locally on your Mac with token-based authentication and strict origin checks.
+
+#### iPhone notifications
+
+1. On the Mac, enable **Mobile Companion** and **Send push notifications to paired phones**. Set up a private HTTPS reverse proxy for the Companion's root path and WebSocket. If both devices use Tailscale and the default port is available, [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve) can do this with `tailscale serve 7890`. Keep it running and paste its HTTPS URL into **Settings → Mobile Companion → Custom Base URL**. A plain HTTP address on Wi-Fi or Tailscale cannot enable iPhone push.
+2. On iOS 16.4 or later, open the new QR link in Safari, tap **Share → Add to Home Screen**, and leave **Open as Web App** enabled if shown. Launch Dockyard from its icon and enter the Mac's pairing code if asked.
+3. Tap the inbox bell, then **Enable Push** and allow notifications. Use **Send Test** to check this phone. **Send Test Push** on the Mac tests all subscribed devices, including locked phones.
+
+Keep Dockyard and the Companion server running. Apple delivers the encrypted alerts even when the web app is closed. Tap an alert to open its workstream. If the test is accepted but no alert appears, check **Settings → Notifications** and Focus on the iPhone. Muted workstreams stay quiet. Changing the pairing token or clearing subscriptions requires enabling notifications again.
 
 ### Updates
 
