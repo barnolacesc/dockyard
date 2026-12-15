@@ -58,6 +58,7 @@ Dockyard is a native macOS app built on [Ghostty](https://ghostty.org)'s GPU-ren
 - **Setup & Run Scripts** &mdash; Configure setup, run, and teardown scripts per project via `.dockyard.json`. Environment tab with split-pane terminals, Start/Rerun (⌘⇧⏎).
 - **Embedded Browser** &mdash; WKWebView tab with automatic port detection. The browser navigates to the port your run script opens.
 - **Floating Attention Bar** &mdash; Use your regular browser and reply to waiting agents from a movable bar above it.
+- **[Mobile Companion](https://dockyard.barnola.net/docs/#mobile-companion)** &mdash; Receive iPhone lock-screen alerts for approvals, completed turns and errors. Tap an alert to open its workstream.
 - **Agent Browser** &mdash; Optional [Terminal Browser](https://terminal-browser.com/) tab that gives Claude Code or Codex a visible Chromium browser it can inspect and control. Install it separately with `brew install terminal-browser`; Dockyard never downloads or upgrades it automatically.
 - **Code Editor** &mdash; Launches your configured terminal editor (such as `nvim .`) directly in a native GPU-rendered terminal tab with ⌘O.
 - **Mac Dictation** &mdash; Press the Mac's Dictation key (F5/microphone) in Agent and Terminal tabs, just like in standalone Ghostty.
@@ -92,6 +93,14 @@ the workstream status active while one or more subagents run, displaying active 
 subagent identities, transcripts, and status timelines are not shown, and no
 other CLI currently claims subagent reporting. Broader status work remains
 tracked in [issue #54](https://github.com/barnolacesc/dockyard/issues/54).
+
+### iPhone notifications
+
+1. Enable **Settings → Mobile Companion** on the Mac. Use a private HTTPS reverse proxy or [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve) to forward the site's root to the Companion (default `http://127.0.0.1:7890`). Set **Custom Base URL** to that HTTPS address. The setting changes the QR code and links, so the proxy must already be running.
+2. On [iOS 16.4 or later](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/), scan the HTTPS QR code in Safari, choose **Share → Add to Home Screen**, and keep **Open as Web App** enabled if offered. Open Dockyard from that icon. Enter the Mac's pairing code if prompted.
+3. Tap the inbox bell, choose **Enable Push**, allow notifications, then **Send Test**. Check Notification Center. To test with the phone locked, use **Send Test Push** on the Mac.
+
+Keep Dockyard running and Mobile Companion enabled. The Mac sends encrypted Web Push messages through Apple's push service even when the phone app is closed. Agent alerts respect muted workstreams and are independent of desktop banners. When you are watching the agent on the Mac, alerts pause until the Mac has been idle for 45 seconds. Changing the pairing token or clearing subscriptions requires enabling push again on each phone.
 
 ### Floating Attention Bar
 

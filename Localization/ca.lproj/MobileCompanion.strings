@@ -367,10 +367,19 @@
 "Enter a valid pairing token (letters, numbers, underscores or hyphens)." = "Introdueix un testimoni d’enllaç vàlid amb lletres, números, guions baixos o guions.";
 
 /* Push support and feedback */
+"Leave “Open as Web App” on if shown." = "Si apareix «Obre com a app web», deixa aquesta opció activada.";
+"Use a trusted HTTPS address for the Companion. On your Mac, set the Custom Base URL in Settings → Mobile Companion, then scan the new QR code." = "Cal una adreça HTTPS de confiança. Al Mac, defineix l’URL base personalitzat a Configuració → Company mòbil i escaneja el codi QR nou.";
+"Checking this device with your Mac…" = "Es comprova la subscripció d’aquest dispositiu al Mac…";
+"Could not check notifications" = "No s’han pogut comprovar les notificacions";
+"Check your connection to Dockyard on the Mac and try again." = "Comprova la connexió amb el Dockyard del Mac i torna-ho a provar.";
+"Turn on push notifications in Dockyard on your Mac under Settings → Mobile Companion." = "Activa les notificacions al Dockyard del Mac, a Configuració → Company mòbil.";
+"Get lock-screen alerts when agents need input, finish or stop with an error. Alerts include project and workstream names." = "Rep avisos a la pantalla de bloqueig quan els agents esperin una resposta, acabin o s’aturin per un error. Els avisos inclouen el nom del projecte i del flux de treball.";
+"Could not finish disabling notifications. Check your connection and try again." = "No s’han pogut acabar de desactivar les notificacions. Comprova la connexió i torna-ho a provar.";
+"Test accepted by the push service. Check Notification Center on this device." = "El servei de notificacions ha acceptat la prova. Consulta el centre de notificacions del dispositiu.";
+"Subscription expired. Enable notifications again." = "La subscripció ha caducat. Torna a activar les notificacions.";
 "Mobile push notifications active" = "Notificacions al mòbil actives";
 "Enable mobile push notifications" = "Activa les notificacions al mòbil";
 "HTTPS required for Push" = "Cal HTTPS per rebre notificacions";
-"Apple and browsers only allow Web Push over HTTPS. Open your custom HTTPS domain (instead of a local http:// IP) to enable notifications." = "Obre el domini HTTPS del Mac per activar les notificacions al navegador.";
 "Add to Home Screen first" = "Afegeix el Dockyard a la pantalla d’inici";
 "On iPhone and iPad, Apple only delivers Web Push notifications to web apps opened from the Home Screen." = "A l’iPhone i l’iPad, obre l’app des de la pantalla d’inici per rebre notificacions.";
 "Not supported in this browser" = "Aquest navegador no és compatible";
@@ -380,12 +389,9 @@
 "Push active on this device" = "Notificacions actives";
 "Your Mac will push alerts here when a workstream needs input, finishes a turn, or stops with an error." = "El Mac t’avisarà quan un flux esperi una resposta, acabi un torn o s’aturi per un error.";
 "Paused in Dockyard Mac Settings" = "Notificacions en pausa al Mac";
-"This device is subscribed, but mobile push is toggled off in Dockyard Mac → Settings → Mobile Companion." = "El dispositiu està subscrit. Activa les notificacions al Dockyard del Mac, a Configuració → Mobile Companion.";
 "Ready to enable" = "A punt per activar";
-"Get native lock-screen notifications straight from your Mac when agents wait for approval or finish — zero cloud required." = "Rep avisos del Mac a la pantalla de bloqueig quan els agents esperin aprovació o acabin un torn.";
 "Enabling…" = "S’estan activant…";
 "Server error (HTTP {status})" = "Error del servidor (HTTP {status})";
-"Could not fetch VAPID public key from your Mac." = "No s’ha pogut obtenir la clau pública VAPID del Mac.";
 "Notification permission was not granted." = "No s’ha concedit permís per enviar notificacions.";
 "Browser did not return encryption keys for push subscription." = "El navegador no ha retornat les claus de xifratge de la subscripció.";
 "Failed to save subscription (HTTP {status})" = "No s’ha pogut desar la subscripció (HTTP {status})";
@@ -395,7 +401,6 @@
 "Push notifications disabled on this device." = "Notificacions desactivades en aquest dispositiu.";
 "Push disabled" = "Notificacions desactivades";
 "Sending test push through Apple / browser push service…" = "S’envia una notificació de prova…";
-"Test push delivered! Check your notification center." = "Prova lliurada. Comprova el centre de notificacions.";
 "Could not deliver test push." = "No s’ha pogut lliurar la notificació de prova.";
 "Network error sending test push." = "Error de xarxa en enviar la prova.";
 "Interrupt agent" = "Interromp l’agent";

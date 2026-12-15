@@ -336,6 +336,7 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
             }
         }
         currentPort = port
+        CompanionWebPushStore.updatePairingToken(lastObservedToken)
         if Thread.isMainThread {
             MainActor.assumeIsolated {
                 setupStateObservation()
@@ -949,16 +950,21 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
             )
         }
         let subs = CompanionWebPushStore.subscriptions(defaults: defaults)
-        let queryEndpoint = request.query["endpoint"]
-        let subscribed = queryEndpoint.map { ep in subs.contains(where: { $0.endpoint == ep }) } ?? !subs.isEmpty
+        // Keep the push capability out of reverse proxy URL logs. Older clients
+        // can still check a specific endpoint through the query parameter.
+        let endpoint = request.headers[HTTPHeader("X-Dockyard-Push-Endpoint")] ?? request.query["endpoint"]
         let payload: [String: Any] = [
             "vapidPublicKey": CompanionWebPushStore.vapidPublicKeyBase64URL(defaults: defaults),
             "subscriptionCount": subs.count,
             "enabled": CompanionWebPushStore.isEnabled(defaults: defaults),
-            "subscribed": subscribed,
+            "subscribed": subs.contains { $0.endpoint == endpoint },
         ]
         let data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{}".utf8)
-        return HTTPResponse(statusCode: .ok, headers: [.contentType: "application/json; charset=utf-8"], body: data)
+        return HTTPResponse(
+            statusCode: .ok,
+            headers: [.contentType: "application/json; charset=utf-8", .cacheControl: "no-store"],
+            body: data
+        )
     }
 
     static func handlePushSubscribe(request: HTTPRequest, defaults: UserDefaults = .standard) async -> HTTPResponse {
@@ -978,6 +984,7 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
             let endpoint: String
             let keys: SubscribeKeys
             let deviceLabel: String?
+            let companionOrigin: String?
         }
 
         guard let body = try? await request.bodyData,
@@ -990,11 +997,21 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
             )
         }
 
+        // A pairing may have changed while we read the body.
+        let token = currentToken()
+        guard isAuthorized(request, token: token) else {
+            return HTTPResponse(statusCode: .unauthorized)
+        }
+        if defaults === UserDefaults.standard {
+            CompanionWebPushStore.updatePairingToken(token)
+        }
         let sub = WebPushSubscription(
             endpoint: decoded.endpoint.trimmingCharacters(in: .whitespacesAndNewlines),
             p256dh: decoded.keys.p256dh.trimmingCharacters(in: .whitespacesAndNewlines),
             auth: decoded.keys.auth.trimmingCharacters(in: .whitespacesAndNewlines),
-            deviceLabel: decoded.deviceLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
+            deviceLabel: decoded.deviceLabel?.trimmingCharacters(in: .whitespacesAndNewlines),
+            // Some HTTPS reverse proxies omit Origin. Store only a bare HTTPS origin.
+            companionOrigin: request.headers[HTTPHeader("Origin")] ?? decoded.companionOrigin
         )
         guard let updated = CompanionWebPushStore.upsert(sub, defaults: defaults) else {
             return HTTPResponse(
@@ -1048,7 +1065,8 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
         return HTTPResponse(statusCode: .ok, headers: [.contentType: "application/json; charset=utf-8"], body: data)
     }
 
-    static func handlePushTest(request: HTTPRequest) async -> HTTPResponse {
+    @MainActor
+    static func handlePushTest(request: HTTPRequest, service: CompanionWebPushService = .shared) async -> HTTPResponse {
         guard isAuthorized(request) else {
             return HTTPResponse(
                 statusCode: .unauthorized,
@@ -1057,14 +1075,20 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
             )
         }
 
-        struct TestPayload: Codable {
-            let endpoint: String?
+        struct TestPayload: Decodable {
+            let endpoint: String
         }
-        let body = try? await request.bodyData
-        let decoded = body.flatMap { try? JSONDecoder().decode(TestPayload.self, from: $0) }
-        let summary = await MainActor.run {
-            CompanionWebPushService.shared
-        }.sendTestPush(targetEndpoint: decoded?.endpoint)
+        guard let body = try? await request.bodyData,
+              let decoded = try? JSONDecoder().decode(TestPayload.self, from: body),
+              !decoded.endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else {
+            return HTTPResponse(
+                statusCode: .badRequest,
+                headers: [.contentType: "application/json"],
+                body: Data("{\"error\":\"missing push endpoint\"}".utf8)
+            )
+        }
+        let summary = await service.sendTestPush(targetEndpoint: decoded.endpoint)
 
         var responsePayload: [String: Any] = [
             "ok": summary.delivered > 0,
@@ -1447,8 +1471,7 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
         return try? Data(contentsOf: candidate)
     }
 
-    private static func isAuthorized(_ request: HTTPRequest) -> Bool {
-        let token = currentToken()
+    private static func isAuthorized(_ request: HTTPRequest, token: String = currentToken()) -> Bool {
         if let q = request.query["token"], q == token { return true }
         if let auth = request.headers[.authorization], auth == "Bearer \(token)" { return true }
         if let cookie = request.headers[.cookie], cookie.contains("dockyard_token=\(token)") { return true }
@@ -2567,6 +2590,7 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
                 let current = Self.currentToken()
                 if current != self.lastObservedToken {
                     self.lastObservedToken = current
+                    CompanionWebPushStore.updatePairingToken(current)
                     Self.disconnectAllClients()
                     self.connectedClientsCount = 0
                 }

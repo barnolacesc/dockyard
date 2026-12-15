@@ -310,13 +310,21 @@ Des del sidebar, executa operacions d'un sol clic: **Create PR** (títol i descr
 
 ### Mobile Companion {#mobile-companion}
 
-Monitoritza i guia els teus agents de codi des del teu telèfon o tauleta mitjançant Wi-Fi local o Tailscale sense dependre de serveis al núvol de tercers.
+Monitoritza i guia els teus agents de codi des del telèfon o la tauleta per Wi-Fi local o Tailscale.
 
 - **Vinculació instantània**: Obre **Dockyard > Mobile Companion...** per veure un codi QR. Escaneja'l amb el mòbil per obrir la PWA i toca **Afegeix a la pantalla d'inici** a Safari o Chrome per gaudir d'una aplicació mòbil a pantalla completa.
 - **Transmissió de terminal en viu**: Rep la sortida del terminal en temps real de Claude Code, Codex, Antigravity o OpenCode amb ajust de línia i mida de lletra configurables.
 - **Pujada d'imatges i enganxat des del porta-retalls**: Toca la icona de la càmera o enganxa captures de pantalla directament al quadre d'indicacions. La PWA optimitza automàticament les imatges d'alta resolució, les puja al teu Mac i insereix la ruta local perquè el teu agent pugui inspeccionar dissenys o captures.
 - **Gestió de fluxos de treball**: Obre el menú lateral per canviar de flux de treball, crear-ne de nous amb noms automàtics o arxivar els completats des de qualsevol lloc.
 - **Privat i local**: El servidor s'executa localment al teu Mac amb autenticació per testimoni i validacions d'origen estrictes.
+
+#### Notificacions a l’iPhone {#iphone-notifications}
+
+1. Al Mac, activa el **Company mòbil** i l’enviament de notificacions als telèfons vinculats. Configura un servidor intermediari HTTPS privat per a l’arrel del Companion i el WebSocket. Si tots dos dispositius fan servir Tailscale i el Companion utilitza el port per defecte, pots executar `tailscale serve 7890` amb [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve). Deixa’l en marxa i enganxa l’adreça HTTPS a **Configuració → Company mòbil → URL base personalitzat**. Amb l’adreça HTTP de la xarxa Wi-Fi o de Tailscale no es poden activar els avisos a l’iPhone.
+2. Amb l’iOS 16.4 o posterior, obre l’enllaç del codi QR nou al Safari i toca **Comparteix → Afegeix a la pantalla d’inici**. Si apareix l’opció **Obre com a app web**, deixa-la activada. Obre el Dockyard des de la icona i introdueix el codi de vinculació del Mac si te’l demana.
+3. Toca la campana de la llista de tasques, tria **Activa les notificacions** i dona-hi permís. Toca **Envia una prova** per comprovar aquest iPhone. Des del Mac pots enviar una prova a tots els dispositius subscrits, fins i tot si estan bloquejats.
+
+Mantén el Dockyard i el servidor del company mòbil en marxa. Apple lliura els avisos xifrats encara que l’app web estigui tancada. Toca un avís per obrir el flux de treball corresponent. Si el servei accepta la prova però no reps cap avís, comprova **Configuració → Notificacions** i els modes de concentració de l’iPhone. Els fluxos silenciats no envien avisos. Si canvies el testimoni de vinculació o esborres les subscripcions, hauràs de tornar a activar les notificacions.
 
 ### Actualitzacions {#updates}
 

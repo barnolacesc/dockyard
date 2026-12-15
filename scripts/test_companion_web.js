@@ -402,3 +402,76 @@ test('6-digit pairing code input normalization, formatting, and modal markup', (
   assert.match(htmlSource, /id="token-fallback-details"/);
   assert.match(htmlSource, /id="token-input"/);
 });
+
+// Exercise the actual service worker without permission prompts or a push provider.
+function pushWorker(windows = []) {
+  const handlers = {};
+  const shown = [], opened = [];
+  const self = {
+    location: new URL('https://companion.example.com/sw.js'),
+    addEventListener: (name, handler) => { handlers[name] = handler; },
+    registration: {
+      showNotification: async (title, options) => { shown.push({ title, ...options }); }
+    },
+    clients: {
+      matchAll: async () => windows,
+      openWindow: async url => { opened.push(url); }
+    }
+  };
+  require('node:vm').runInNewContext(
+    fs.readFileSync(path.join(__dirname, '../Resources/Web/sw.js'), 'utf8'), { self, URL }
+  );
+  async function fire(name, event) {
+    let pending;
+    handlers[name]({ ...event, waitUntil(task) { pending = task; } });
+    assert.ok(pending, name + ' must keep the worker alive');
+    await pending;
+  }
+  return {
+    shown, opened,
+    push: data => fire('push', { data }),
+    click: data => fire('notificationclick', { notification: { data, close() {} } })
+  };
+}
+
+test('the push worker always shows an alert and opens the precise Companion task from a cold start', async () => {
+  const worker = pushWorker();
+  const id = 'aaaaaaaa-1111-2222-3333-444444444444';
+  const content = { title: 'Project', body: 'Needs input', tag: 'dockyard-' + id };
+  for (const payload of [
+    { ...content, workstreamId: id, url: '/#task-' + id },
+    { web_push: 8030, notification: { ...content, navigate: 'https://other.example/' }, workstreamId: id }
+  ]) {
+    await worker.push({ json: () => payload });
+    const note = worker.shown.at(-1);
+    assert.equal(note.title, content.title);
+    assert.equal(note.body, content.body);
+    assert.equal(note.tag, content.tag);
+    await worker.click(note.data);
+    assert.equal(worker.opened.at(-1), 'https://companion.example.com/#task/' + id);
+  }
+  await worker.push(null);
+  await worker.push({ json() { throw new Error('not JSON'); }, text: () => 'A text alert' });
+  assert.equal(worker.shown.length, 4);
+  assert.equal(worker.shown.at(-1).body, 'A text alert');
+  await worker.click({ url: '//other.example/', workstreamId: '../other' });
+  assert.equal(worker.opened.at(-1), 'https://companion.example.com/');
+});
+
+test('a tap reuses the open Companion and can recover from a suspended window', async () => {
+  const id = 'aaaaaaaa-1111-2222-3333-444444444444';
+  const messages = [];
+  const gone = { url: 'https://companion.example.com/', focus: async () => { throw new Error('closed'); } };
+  const working = {
+    url: 'https://companion.example.com/#task/other',
+    focus: async () => messages.push('focused'),
+    postMessage: message => messages.push(message.workstreamId)
+  };
+  const worker = pushWorker([gone, working]);
+  await worker.click({ workstreamId: id.toUpperCase() });
+  assert.deepEqual(messages, ['focused', id]);
+  assert.deepEqual(worker.opened, []);
+  const cold = pushWorker([gone]);
+  await cold.click({ workstreamId: id });
+  assert.deepEqual(cold.opened, ['https://companion.example.com/#task/' + id]);
+});

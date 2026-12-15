@@ -1,81 +1,51 @@
-// Dockyard Mobile Companion — Service Worker for W3C Web Push Notifications
+// Dockyard Mobile Companion — Web Push fallback for browsers without Declarative Web Push.
 
-self.addEventListener('install', (event) => {
-  event.waitUntil(self.skipWaiting());
+self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
+self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
+
+function workstreamID(value) {
+  return typeof value === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value)
+    ? value.toLowerCase() : null;
+}
+
+self.addEventListener('push', event => {
+  let payload;
+  try {
+    payload = event.data?.json();
+  } catch {
+    payload = { body: event.data?.text() };
+  }
+  // Always show a visible notification, even if an old sender supplied bad data.
+  const text = value => typeof value === 'string' ? value.trim() : '';
+  const content = payload?.notification || payload;
+  event.waitUntil(self.registration.showNotification(text(content?.title) || 'Dockyard', {
+    body: text(content?.body),
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
+    tag: text(content?.tag) || 'dockyard-alert',
+    renotify: true,
+    data: { workstreamId: workstreamID(payload?.workstreamId) }
+  }));
 });
 
-self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
-});
-
-self.addEventListener('push', (event) => {
-  let payload = {
-    title: 'Dockyard',
-    body: 'A workstream needs your attention.',
-    url: '/',
-    tag: 'dockyard-alert',
-    workstreamId: null
-  };
-
-  if (event.data) {
+async function openCompanion(id) {
+  // Build our own same-origin path. Older notifications used /#task-<uuid>.
+  const target = new URL(id ? '/#task/' + id : '/', self.location.origin);
+  const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  for (const client of clients) {
+    if (!client.url || new URL(client.url).origin !== target.origin || !client.focus) continue;
     try {
-      const parsed = event.data.json();
-      if (parsed && typeof parsed === 'object') {
-        payload = {
-          title: typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title : payload.title,
-          body: typeof parsed.body === 'string' && parsed.body.trim() ? parsed.body : payload.body,
-          url: typeof parsed.url === 'string' && parsed.url.startsWith('/') ? parsed.url : '/',
-          tag: typeof parsed.tag === 'string' && parsed.tag.trim() ? parsed.tag : payload.tag,
-          workstreamId: typeof parsed.workstreamId === 'string' ? parsed.workstreamId : null
-        };
-      }
-    } catch (_) {
-      const text = event.data.text();
-      if (text) payload.body = text;
+      await client.focus();
+      if (id) client.postMessage({ type: 'dockyard_open_workstream', workstreamId: id });
+      return;
+    } catch {
+      // A suspended client can disappear while iOS is bringing it to the front.
     }
   }
+  await self.clients.openWindow(target.href);
+}
 
-  event.waitUntil(
-    self.registration.showNotification(payload.title, {
-      body: payload.body,
-      icon: '/icon-192.png',
-      badge: '/icon-192.png',
-      tag: payload.tag,
-      renotify: true,
-      data: {
-        url: payload.url,
-        workstreamId: payload.workstreamId
-      }
-    })
-  );
-});
-
-self.addEventListener('notificationclick', (event) => {
+self.addEventListener('notificationclick', event => {
   event.notification.close();
-  const data = (event.notification && event.notification.data) || {};
-  const targetUrl = typeof data.url === 'string' && data.url.startsWith('/') ? data.url : '/';
-  const workstreamId = typeof data.workstreamId === 'string' ? data.workstreamId : null;
-
-  event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
-      for (const client of windowClients) {
-        if (client.url && client.url.startsWith(self.location.origin)) {
-          if (workstreamId) {
-            client.postMessage({
-              type: 'dockyard_open_workstream',
-              workstreamId,
-              url: targetUrl
-            });
-          }
-          if ('focus' in client) {
-            return client.focus();
-          }
-        }
-      }
-      if (self.clients.openWindow) {
-        return self.clients.openWindow(targetUrl);
-      }
-      return undefined;
-    })
-  );
+  event.waitUntil(openCompanion(workstreamID(event.notification.data?.workstreamId)));
 });

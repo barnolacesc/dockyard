@@ -551,7 +551,7 @@
           <button id="push-close-btn" class="modal-close-btn" aria-label="Close" type="button">✕</button>
         </div>
         <div class="modal-body">
-          <div id="push-status-card" class="push-status-card">
+          <div id="push-status-card" class="push-status-card" role="status" aria-atomic="true">
             <span id="push-status-dot" class="push-status-dot" aria-hidden="true"></span>
             <div class="push-status-copy">
               <div id="push-status-title" class="push-status-title">Checking support…</div>
@@ -562,6 +562,7 @@
           <ol id="push-ios-guide" class="push-ios-guide" hidden>
             <li>Tap the <strong>Share</strong> button in Safari.</li>
             <li>Choose <strong>Add to Home Screen</strong>.</li>
+            <li>Leave “Open as Web App” on if shown.</li>
             <li>Open <strong>Dockyard</strong> from your Home Screen and tap the bell icon again to enable Push.</li>
           </ol>
 
@@ -579,6 +580,6 @@
     <div id="live-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
   </div>
 
-  <script src="/app.js?v=9"></script>
+  <script src="/app.js?v=10"></script>
 </body>
 </html>
