@@ -269,6 +269,7 @@ final class CompanionWebPushTests: XCTestCase {
             "endpoint": endpoint,
             "keys": ["p256dh": subscriberKey, "auth": auth],
             "deviceLabel": "iPhone PWA",
+            "companionOrigin": "https://proxy.example.com",
         ])
         let subReq = HTTPRequest(
             method: .POST,
@@ -286,6 +287,14 @@ final class CompanionWebPushTests: XCTestCase {
         let saved = CompanionWebPushStore.subscriptions(defaults: defaults)
         XCTAssertEqual(saved.count, 1)
         XCTAssertEqual(saved.first?.companionOrigin, "https://companion.example.com:8443")
+
+        let proxied = HTTPRequest(
+            method: .POST, version: .http11, path: "/api/push/subscribe", query: [],
+            headers: [.authorization: "Bearer \(token)", .contentType: "application/json"], body: subBody
+        )
+        let proxyResponse = await CompanionServer.handlePushSubscribe(request: proxied, defaults: defaults)
+        XCTAssertEqual(proxyResponse.statusCode, .ok)
+        XCTAssertEqual(CompanionWebPushStore.subscriptions(defaults: defaults).first?.companionOrigin, "https://proxy.example.com")
 
         for phone in [endpoint, "https://web.push.apple.com/other"] {
             let req = HTTPRequest(

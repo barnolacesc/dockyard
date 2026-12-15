@@ -295,6 +295,9 @@ final class AgentAttentionNotifier: ObservableObject {
             guard let wsID = notification.object as? UUID else { return }
             Task { @MainActor [weak self] in
                 self?.clearWorkstreamNotifications(for: wsID)
+                self?.lastMobileCompletionAt.removeValue(forKey: wsID)
+                self?.lastCompletedNotificationAt.removeValue(forKey: wsID)
+                self?.lastHookNotificationAt.removeValue(forKey: wsID)
             }
         }
 

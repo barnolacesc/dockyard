@@ -774,7 +774,7 @@
     pushBusy: false,
     pushChecking: false,
     pushCheckFailed: false,
-    swRegistration: null,
+    pushManager: null,
     seenAttention: loadJsonStorage(localStorage, SEEN_STORAGE_KEY, {}),
     outboxByWorkstream: loadOutboxMap(),
     activityByWorkstream: new Map(), // id -> { lines, summaryLine, hasApprovalPrompt, capturedAt, tmuxActive, fetchedAt }
@@ -3532,11 +3532,14 @@
     if (Array.isArray(data.quickPrompts)) syncQuickPromptsFromServer(data.quickPrompts);
     if (data.push && typeof data.push === 'object') {
       const changed = !state.connected || data.push.vapidPublicKey !== state.pushVapidPublicKey
-        || data.push.subscriptionCount !== state.pushSubscriptionCount;
-      applyPushConfig(data.push);
-      if (changed) refreshLocalPushSubscription();
-      renderPushHeaderIndicator();
-      if (els.pushModal && !els.pushModal.hidden) renderPushModal();
+        || data.push.subscriptionCount !== state.pushSubscriptionCount
+        || data.push.enabled !== state.pushEnabledOnServer;
+      // Avoid interrupting VoiceOver and keyboard focus on every heartbeat.
+      if (changed) {
+        applyPushConfig(data.push);
+        renderPushHeaderIndicator();
+        refreshLocalPushSubscription();
+      }
     }
     if (data.generatedAt) state.serverGeneratedAt = data.generatedAt;
     state.lastConfirmedAt = Date.now();
@@ -4181,7 +4184,7 @@
     if (isIOS && !isStandalone) {
       return { status: 'ios_needs_install', isIOS, isStandalone };
     }
-    if (!('serviceWorker' in navigator) || !('PushManager' in window) || typeof Notification === 'undefined') {
+    if (typeof Notification === 'undefined' || (!window.pushManager && (!navigator.serviceWorker || !window.PushManager))) {
       return { status: 'unsupported', isIOS, isStandalone };
     }
     if (Notification.permission === 'denied') {
@@ -4256,7 +4259,7 @@
     } else if (state.pushChecking) {
       els.pushStatusTitle.textContent = localize('Checking support…');
       els.pushStatusSubtitle.textContent = localize('Checking this device with your Mac…');
-    } else if (state.pushCheckFailed || !state.swRegistration || !state.pushVapidPublicKey) {
+    } else if (state.pushCheckFailed || !state.pushManager || !state.pushVapidPublicKey) {
       els.pushStatusCard.classList.add('error');
       els.pushStatusTitle.textContent = localize('Could not check notifications');
       els.pushStatusSubtitle.textContent = localize('Check your connection to Dockyard on the Mac and try again.');
@@ -4312,6 +4315,26 @@
     return actual.length === expected.length && actual.every((byte, i) => byte === expected[i]);
   }
 
+  async function preparePushManager() {
+    // Declarative Web Push (iOS 18.4+) shares the root worker's subscription
+    // and keeps working even when iOS has removed the service worker.
+    if (window.pushManager) return window.pushManager;
+
+    // An unsuccessful install can leave serviceWorker.ready pending forever.
+    let timer;
+    try {
+      const ready = navigator.serviceWorker.register('/sw.js', { scope: '/' })
+        .then(() => navigator.serviceWorker.ready);
+      const registration = await Promise.race([
+        ready,
+        new Promise((_, reject) => { timer = setTimeout(reject, 10000); })
+      ]);
+      return registration.pushManager;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function refreshLocalPushSubscription() {
     if (state.pushBusy || state.pushChecking) return;
     if (detectPushEnvironment().status !== 'ready') {
@@ -4324,15 +4347,13 @@
     state.pushCheckFailed = false;
     if (!els.pushModal.hidden) renderPushModal();
     try {
-      // Prepare both the active worker and the public key before the user taps Enable.
-      if (!state.swRegistration) {
-        await navigator.serviceWorker.register('/sw.js', { scope: '/' });
-        state.swRegistration = await navigator.serviceWorker.ready;
-      }
-      const existing = await state.swRegistration.pushManager.getSubscription();
-      if (existing || !state.pushVapidPublicKey) {
+      // Prepare the manager and public key before the user taps Enable.
+      if (!state.pushManager) state.pushManager = await preparePushManager();
+      const existing = await state.pushManager.getSubscription();
+      if (existing || !state.pushVapidPublicKey || !state.connected) {
         const response = await apiFetch('/api/push/config', {
           cache: 'no-store',
+          signal: AbortSignal.timeout(10000),
           headers: existing ? { 'X-Dockyard-Push-Endpoint': existing.endpoint } : {}
         });
         if (!response.ok) throw new Error('push config');
@@ -4360,7 +4381,7 @@
   async function enableMobilePush() {
     if (state.pushBusy || state.pushChecking || detectPushEnvironment().status !== 'ready') return;
     setPushFeedback('');
-    if (state.pushCheckFailed || !state.swRegistration || !state.pushVapidPublicKey) {
+    if (state.pushCheckFailed || !state.pushManager || !state.pushVapidPublicKey) {
       return refreshLocalPushSubscription();
     }
     if (!state.pushEnabledOnServer) return;
@@ -4370,7 +4391,7 @@
     try {
       // Safari prompts for permission here. An intervening fetch, permission
       // request, or service worker lookup can lose the tap's user activation.
-      const sub = await state.swRegistration.pushManager.subscribe({
+      const sub = await state.pushManager.subscribe({
         userVisibleOnly: true,
         applicationServerKey: urlBase64ToUint8Array(state.pushVapidPublicKey)
       });
@@ -4382,8 +4403,9 @@
 
       const res = await apiFetch('/api/push/subscribe', {
         method: 'POST',
+        signal: AbortSignal.timeout(10000),
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ endpoint, keys, deviceLabel: inferDeviceLabel() })
+        body: JSON.stringify({ endpoint, keys, deviceLabel: inferDeviceLabel(), companionOrigin: location.origin })
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.ok) {
@@ -4418,6 +4440,7 @@
       const sub = state.pushSubscription;
       const response = await apiFetch('/api/push/unsubscribe', {
         method: 'POST',
+        signal: AbortSignal.timeout(10000),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ endpoint: sub.endpoint })
       });
@@ -4440,12 +4463,14 @@
   async function sendTestMobilePush() {
     if (state.pushBusy || state.pushChecking || !state.pushSubscription || !state.pushEnabledOnServer) return;
     state.pushBusy = true;
+    let recheck = false;
     setPushFeedback(localize('Sending test push through Apple / browser push service…'));
     renderPushModal();
 
     try {
       const res = await apiFetch('/api/push/test', {
         method: 'POST',
+        signal: AbortSignal.timeout(20000),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ endpoint: state.pushSubscription.endpoint })
       });
@@ -4460,6 +4485,9 @@
           await stale.unsubscribe().catch(() => {});
           setPushFeedback(localize('Subscription expired. Enable notifications again.'), 'error');
         } else {
+          // A test with no send attempts means this phone was removed or the
+          // Mac paused push while the dialog was open.
+          recheck = res.ok && json.failed === 0;
           setPushFeedback(json.error || localize('Could not deliver test push.'), 'error');
         }
       }
@@ -4467,7 +4495,8 @@
       setPushFeedback(localize('Network error sending test push.'), 'error');
     } finally {
       state.pushBusy = false;
-      renderPushModal();
+      if (recheck) await refreshLocalPushSubscription();
+      else renderPushModal();
     }
   }
 
@@ -4857,7 +4886,7 @@
   if (els.pushDisableBtn) els.pushDisableBtn.addEventListener('click', disableMobilePush);
   if (els.pushTestBtn) els.pushTestBtn.addEventListener('click', sendTestMobilePush);
 
-  if ('serviceWorker' in navigator) {
+  if (navigator.serviceWorker) {
     navigator.serviceWorker.addEventListener('message', (event) => {
       const msg = event && event.data;
       if (msg?.type !== 'dockyard_open_workstream' || typeof msg.workstreamId !== 'string'

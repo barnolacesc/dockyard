@@ -371,6 +371,8 @@ enum CompanionWebPushStore {
     /// Resetting the pairing token must also disconnect phones whose apps are closed.
     /// Remember a fingerprint so changes to companion.json across launches count too.
     static func updatePairingToken(_ token: String, defaults: UserDefaults = .standard) {
+        // Server tests rotate the host app's token. Leave its actual phones alone.
+        guard defaults !== UserDefaults.standard || !isRunningXCTest() else { return }
         let fingerprint = Base64URL.encode(Data(SHA256.hash(data: Data(token.utf8))))
         let revoked = lock.withLock {
             let old = defaults.string(forKey: pairingFingerprintKey)
@@ -402,14 +404,7 @@ enum CompanionWebPushStore {
     }
 
     static func subscriptions(defaults: UserDefaults = .standard) -> [WebPushSubscription] {
-        lock.withLock {
-            guard let data = defaults.data(forKey: subscriptionsStorageKey),
-                  let decoded = try? JSONDecoder().decode([WebPushSubscription].self, from: data)
-            else {
-                return []
-            }
-            return decoded.filter(\.isValid)
-        }
+        lock.withLock { loadUnlocked(defaults: defaults) }
     }
 
     @discardableResult
@@ -579,16 +574,24 @@ final class CompanionWebPushService: ObservableObject {
         subscriptionCount = CompanionWebPushStore.subscriptions(defaults: defaults).count
     }
 
+    private func subscriptionsForDelivery() -> [WebPushSubscription] {
+        if defaults === UserDefaults.standard {
+            guard !isRunningXCTest() else { return [] }
+            // A file-based token can change without a UserDefaults notification.
+            CompanionWebPushStore.updatePairingToken(CompanionServer.currentToken())
+        }
+        return CompanionWebPushStore.subscriptions(defaults: defaults)
+    }
+
     func sendWorkstreamPush(
         title: String,
         body: String,
         workstreamID: UUID?,
         kind: DesktopNotificationKind
     ) async {
-        guard !isRunningXCTest() || defaults != .standard else { return }
         guard defaults.bool(forKey: CompanionServer.enabledStorageKey),
               CompanionWebPushStore.isEnabled(defaults: defaults) else { return }
-        let subs = CompanionWebPushStore.subscriptions(defaults: defaults)
+        let subs = subscriptionsForDelivery()
         guard !subs.isEmpty else { return }
         let message = WebPushMessage(title: title, body: body, workstreamID: workstreamID, kind: kind)
         _ = await send(message, to: subs)
@@ -596,7 +599,7 @@ final class CompanionWebPushService: ObservableObject {
 
     /// The Mac can test all devices. The phone endpoint always supplies a target.
     func sendTestPush(targetEndpoint: String? = nil) async -> WebPushDispatchSummary {
-        let subs = CompanionWebPushStore.subscriptions(defaults: defaults).filter { sub in
+        let subs = subscriptionsForDelivery().filter { sub in
             targetEndpoint == nil || sub.endpoint == targetEndpoint
         }
         guard !subs.isEmpty, CompanionWebPushStore.isEnabled(defaults: defaults) else {

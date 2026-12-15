@@ -984,6 +984,7 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
             let endpoint: String
             let keys: SubscribeKeys
             let deviceLabel: String?
+            let companionOrigin: String?
         }
 
         guard let body = try? await request.bodyData,
@@ -996,12 +997,21 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
             )
         }
 
+        // A pairing may have changed while we read the body.
+        let token = currentToken()
+        guard isAuthorized(request, token: token) else {
+            return HTTPResponse(statusCode: .unauthorized)
+        }
+        if defaults === UserDefaults.standard {
+            CompanionWebPushStore.updatePairingToken(token)
+        }
         let sub = WebPushSubscription(
             endpoint: decoded.endpoint.trimmingCharacters(in: .whitespacesAndNewlines),
             p256dh: decoded.keys.p256dh.trimmingCharacters(in: .whitespacesAndNewlines),
             auth: decoded.keys.auth.trimmingCharacters(in: .whitespacesAndNewlines),
             deviceLabel: decoded.deviceLabel?.trimmingCharacters(in: .whitespacesAndNewlines),
-            companionOrigin: request.headers[HTTPHeader("Origin")]
+            // Some HTTPS reverse proxies omit Origin. Store only a bare HTTPS origin.
+            companionOrigin: request.headers[HTTPHeader("Origin")] ?? decoded.companionOrigin
         )
         guard let updated = CompanionWebPushStore.upsert(sub, defaults: defaults) else {
             return HTTPResponse(
@@ -1461,8 +1471,7 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
         return try? Data(contentsOf: candidate)
     }
 
-    private static func isAuthorized(_ request: HTTPRequest) -> Bool {
-        let token = currentToken()
+    private static func isAuthorized(_ request: HTTPRequest, token: String = currentToken()) -> Bool {
         if let q = request.query["token"], q == token { return true }
         if let auth = request.headers[.authorization], auth == "Bearer \(token)" { return true }
         if let cookie = request.headers[.cookie], cookie.contains("dockyard_token=\(token)") { return true }

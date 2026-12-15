@@ -451,7 +451,7 @@ mobileTest('keyboard focus stays in the active sheet or modal and returns to the
 
 // Keep the real Companion UI, gesture handler and HTTP requests. Substitute only
 // the OS permission prompt, PushManager and the Mac so no device receives a push.
-async function installPushFixture(page, fixture) {
+async function installPushFixture(page, fixture, { declarative = false, stalled = false } = {}) {
   const key = Buffer.alloc(65, 1);
   key[0] = 4;
   const endpoint = 'https://web.push.apple.com/this-phone';
@@ -479,14 +479,18 @@ async function installPushFixture(page, fixture) {
         config.subscriptionCount = 0;
         return route.fulfill({ json: { ok: false, removedExpired: 1 } });
       }
+      if (push.revoked) {
+        config.subscriptionCount = 0;
+        return route.fulfill({ json: { ok: false, failed: 0, removedExpired: 0 } });
+      }
     } else if (url.pathname === '/api/push/unsubscribe') {
       if (push.unavailable) return route.fulfill({ status: 503 });
       config.subscriptionCount = 0;
     }
     return route.fulfill({ json: { ...config, ok: true } });
   });
-  await page.addInitScript(endpoint => {
-    const phone = window.phone = { installed: true, permission: 'default', subscribed: false, taps: [] };
+  await page.addInitScript(({ endpoint, declarative, stalled }) => {
+    const phone = window.phone = { installed: true, permission: 'default', subscribed: false, taps: [], stalled };
     Object.defineProperty(navigator, 'standalone', { get: () => phone.installed });
     Object.defineProperty(window, 'Notification', { value: { get permission() { return phone.permission; } } });
     Object.defineProperty(window, 'PushManager', { value: class {} });
@@ -516,9 +520,12 @@ async function installPushFixture(page, fixture) {
     };
     const worker = new EventTarget();
     worker.register = async () => reg;
-    worker.ready = Promise.resolve(reg);
-    Object.defineProperty(navigator, 'serviceWorker', { value: worker });
-  }, endpoint);
+    Object.defineProperty(worker, 'ready', {
+      get: () => phone.stalled ? new Promise(() => {}) : Promise.resolve(reg)
+    });
+    Object.defineProperty(window, 'pushManager', { value: declarative ? reg.pushManager : undefined });
+    Object.defineProperty(navigator, 'serviceWorker', { value: declarative ? undefined : worker });
+  }, { endpoint, declarative, stalled });
   await page.goto('https://companion.test/');
   await page.waitForSelector('.inbox-card');
   return push;
@@ -542,7 +549,8 @@ mobileTest('iPhone push requires HTTPS, Home Screen and a direct tap, then tests
   await page.waitForSelector('#push-test-btn');
   assert.deepEqual(await page.evaluate(() => phone.taps), [[true, true, 65]]);
   assert.deepEqual(push.saves, [{
-    endpoint: push.endpoint, keys: { auth: 'auth', p256dh: 'public' }, deviceLabel: 'iPhone PWA'
+    endpoint: push.endpoint, keys: { auth: 'auth', p256dh: 'public' },
+    deviceLabel: 'iPhone PWA', companionOrigin: 'https://companion.test'
   }]);
   await page.tap('#push-test-btn');
   await page.waitForFunction(() => document.getElementById('push-feedback').textContent.includes('accepted'));
@@ -551,6 +559,38 @@ mobileTest('iPhone push requires HTTPS, Home Screen and a direct tap, then tests
   await page.waitForSelector('#push-enable-btn');
   assert.equal(await page.evaluate(() => phone.subscribed), false);
   assert.ok(await page.isHidden('#push-btn-dot'));
+});
+
+mobileTest('declarative push works without a worker and a new Mac key requires a new tap', async (page, fixture) => {
+  const push = await installPushFixture(page, fixture, { declarative: true });
+  await page.tap('#push-btn');
+  await page.tap('#push-enable-btn');
+  await page.waitForSelector('#push-test-btn');
+  assert.deepEqual(await page.evaluate(() => phone.taps), [[true, true, 65]]);
+  await page.tap('#push-close-btn');
+  const newKey = Buffer.alloc(65, 2);
+  newKey[0] = 4;
+  fixture.status.push.vapidPublicKey = newKey.toString('base64url');
+  await page.tap('#push-btn');
+  await page.waitForSelector('#push-enable-btn');
+  assert.equal(await page.evaluate(() => phone.subscribed), false);
+  assert.equal(push.saves.length, 1);
+  await page.tap('#push-enable-btn');
+  await page.waitForSelector('#push-test-btn');
+  assert.equal(push.saves.length, 2);
+});
+
+mobileTest('a stalled service worker offers Retry without requesting permission', async (page, fixture) => {
+  await page.clock.install();
+  await installPushFixture(page, fixture, { stalled: true });
+  await page.tap('#push-btn');
+  await page.clock.fastForward(11000);
+  await page.waitForSelector('#push-enable-btn');
+  assert.equal(await page.innerText('#push-enable-btn'), 'Retry');
+  await page.evaluate(() => { phone.stalled = false; });
+  await page.tap('#push-enable-btn');
+  await page.waitForFunction(() => document.getElementById('push-enable-btn').textContent === 'Enable Push');
+  assert.deepEqual(await page.evaluate(() => phone.taps), []);
 });
 
 mobileTest('push checks honor permission changes, Mac pauses and revocation without silently subscribing', async (page, fixture) => {
@@ -607,6 +647,11 @@ mobileTest('push errors never claim success and an expired endpoint can be repla
   assert.match(await page.innerText('#push-feedback'), /expired/);
   await page.tap('#push-enable-btn');
   await page.waitForSelector('#push-test-btn');
+  push.expired = false;
+  push.revoked = true;
+  await page.tap('#push-test-btn');
+  await page.waitForSelector('#push-enable-btn');
+  assert.ok(await page.isHidden('#push-btn-dot'));
 });
 
 mobileTest('a notification opens its task on launch, on resume and after reconnecting', async (page, fixture) => {
