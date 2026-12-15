@@ -10,6 +10,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  companion-web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+      - name: Test Companion logic and push service worker
+        run: node --test scripts/test_companion_web.js
+      - name: Test the iPhone Companion in WebKit
+        run: |
+          npm install --prefix build/companion-tests --no-save --no-package-lock playwright@1.66.0
+          export NODE_PATH="$PWD/build/companion-tests/node_modules"
+          "$NODE_PATH/.bin/playwright" install --with-deps webkit
+          node --test scripts/test_companion_mobile.js
+
   build-and-test:
     runs-on: macos-15
     steps:

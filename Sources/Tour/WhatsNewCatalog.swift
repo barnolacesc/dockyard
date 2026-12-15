@@ -97,6 +97,11 @@ enum WhatsNewCatalog {
                 bodyKey: "Open a terminal directly from the inbox, adjust text size and line wrapping, and use the arrow keys above the iPhone keyboard."
             ),
             WhatsNewEntry(
+                symbol: "terminal",
+                titleKey: "Terminal and model choices on iPhone",
+                bodyKey: "Open a workstream in Terminal, check its latest commands or choose an agent and model when creating a workstream."
+            ),
+            WhatsNewEntry(
                 symbol: "rectangle.stack",
                 titleKey: "Open Tabs in Sidebar",
                 bodyKey: "See open terminals, editors, browsers, and agent browsers directly under each workstream in the sidebar, and click any tab to jump straight to it."

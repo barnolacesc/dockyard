@@ -75,6 +75,7 @@ that the CLI itself supports resume after that session exits.
 | Capability | Claude Code | Codex | OpenCode | Antigravity CLI | Pi |
 |---|---:|---:|---:|---:|---:|
 | Direct launch in a workstream | Yes | Yes | Yes | Yes | Yes |
+| Model override from Mobile Companion | Yes | Yes | Yes | Yes | Yes |
 | Dockyard tmux persistence | Yes | Yes | Yes | Yes | Yes |
 | CLI session resume after tmux exits | Yes | Yes | No | No | No |
 | Dockyard agent-status hooks | Yes | Yes | No | Yes | No |
@@ -82,6 +83,10 @@ that the CLI itself supports resume after that session exits.
 | Dangerous permission bypass | Yes | Yes | No | No | No |
 | Automatic branch rename | Yes | Yes | Yes | No | No |
 | Agent Teams | Yes | No | No | No | No |
+
+On your phone, tap an active workstream to open **Terminal**. **Commands** shows the latest commands Dockyard can identify in the terminal output, newest first. Expand **Changes and activity** for Git details and the full timeline.
+
+When creating a workstream, keep the Mac defaults or choose an installed Coding Agent and a model. Companion offers local Codex model suggestions and Claude aliases. For any agent, you can enter a model ID supported by that CLI. The choice applies only to that workstream, including future launches.
 
 OpenCode support uses its per-launch configuration to supply Dockyard's
 auto-rename instructions; it does not change the project's own OpenCode files.

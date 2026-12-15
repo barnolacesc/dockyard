@@ -26,6 +26,54 @@ final class CommandBuilderTests: XCTestCase {
         XCTAssertEqual(cmd.command, "claude --name 'my workstream'")
     }
 
+    func testWorkstreamModelSurvivesFreshLaunchResumeAndInitialPrompt() {
+        let hooks = AgentHookInvocation(
+            generatedConfigURL: nil, commandConfigOverrides: [], commandFlags: [], sessionHelperPath: "/tmp/dy-agent-state"
+        )
+        for cli in CodingCLI.allCases {
+            let launch = CodingCLICommandBuilder.buildAgentCommand(
+                cli: cli, cliPath: cli.rawValue, workingDirectory: "/tmp/worktree",
+                projectName: "Project", workstreamName: "task", workstreamID: UUID(),
+                tmuxPath: nil, useTmux: false, bypassPermissions: false, allowOutsideWorktree: true,
+                autoRenameBranch: false, envVars: [:], supportsSessionName: false, hookInvocation: hooks,
+                initialPrompt: "Read README", model: "provider/model:v1"
+            )
+            let count = [.claude, .codex, .agy].contains(cli) ? 2 : 1
+            XCTAssertGreaterThanOrEqual(launch.intermediateCommands.count, count)
+            for command in launch.intermediateCommands.prefix(count) {
+                XCTAssertEqual(command.components(separatedBy: "--model provider/model:v1").count, 2, command)
+            }
+            // With an initial prompt the no-prompt continuation also needs the same model.
+            XCTAssertGreaterThanOrEqual(launch.finalCommand.components(separatedBy: "--model provider/model:v1").count, 3, cli.rawValue)
+        }
+    }
+
+    func testWorkstreamModelIsOptionalAndCannotAddShellArguments() {
+        var command = CommandBuilder("agent")
+        command.selectModel(nil)
+        for invalid in ["", "-v", "--help", "x --help", "x;id", "$(id)", "x\n", String(repeating: "a", count: 161)] {
+            XCTAssertFalse(CodingCLI.isValidModelID(invalid))
+            command.selectModel(invalid)
+        }
+        XCTAssertEqual(command.command, "agent")
+        command.selectModel("foo-bar_1.2+large@latest")
+        XCTAssertEqual(command.command, "agent --model foo-bar_1.2+large@latest")
+    }
+
+    func testWorkstreamModelPersistsWithItsAgentAndIsClearedWhenSwitching() throws {
+        let original = Workstream(name: "task", codingCLI: "claude", agentModel: "sonnet")
+        let data = try JSONEncoder().encode(original)
+        var saved = try JSONDecoder().decode(Workstream.self, from: data)
+        XCTAssertEqual(saved.agentModel, "sonnet")
+        saved.codingCLI = "claude"
+        XCTAssertEqual(saved.agentModel, "sonnet")
+        saved.codingCLI = "codex"
+        XCTAssertNil(saved.agentModel)
+        let legacy = try JSONEncoder().encode(saved)
+        XCTAssertFalse(String(decoding: legacy, as: UTF8.self).contains("agentModel"))
+        XCTAssertNil(try JSONDecoder().decode(Workstream.self, from: legacy).agentModel)
+    }
+
     // MARK: - shellQuote edge cases
 
     func testQuoteEmpty() {

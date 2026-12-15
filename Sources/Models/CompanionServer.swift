@@ -614,14 +614,14 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
             await server.appendRoute("GET /app.css") { _ in
                 serveStaticFile(named: "app", extension: "css", contentType: "text/css; charset=utf-8")
             }
-            await server.appendRoute("GET /icon.svg") { _ in
-                serveStaticFile(named: "icon", extension: "svg", contentType: "image/svg+xml")
+            await server.appendRoute("GET /icon-512.png") { _ in
+                serveStaticFile(named: "icon-512", extension: "png", contentType: "image/png")
             }
             await server.appendRoute("GET /icon-192.png") { _ in
                 serveStaticFile(named: "icon-192", extension: "png", contentType: "image/png")
             }
             await server.appendRoute("GET /apple-touch-icon.png") { _ in
-                serveStaticFile(named: "icon-192", extension: "png", contentType: "image/png")
+                serveStaticFile(named: "icon-512", extension: "png", contentType: "image/png")
             }
             await server.appendRoute("GET /sw.js") { _ in
                 guard let data = loadStaticFileData(named: "sw", extension: "js") else {
@@ -641,6 +641,18 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
             // REST API
             await server.appendRoute("POST /api/pair") { request in
                 await handlePairWithCode(request: request)
+            }
+
+            await server.appendRoute("GET /api/agents") { request in
+                guard isAuthorized(request) else { return HTTPResponse(statusCode: .unauthorized) }
+                let tools = await MainActor.run { Self.shared.attachedAppEnvironment?.toolStatus ?? ToolStatus() }
+                let options = CompanionAgentOptions(
+                    tools: tools, preferredAgent: UserDefaults.standard.string(forKey: "dockyard.codingCLI") ?? ""
+                )
+                let data = try JSONEncoder().encode(options)
+                return HTTPResponse(
+                    statusCode: .ok, headers: [.contentType: "application/json; charset=utf-8", .cacheControl: "no-store"], body: data
+                )
             }
 
             await server.appendRoute("GET /api/status") { request in
@@ -722,14 +734,25 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
                     let name: String?
                     let baseBranch: String?
                     let codingCLI: String?
+                    let model: String?
                     let bypassPermissions: Bool?
                 }
-                let body = try? await request.bodyData
-                let payload = body.flatMap { try? JSONDecoder().decode(CreateWorkstreamPayload.self, from: $0) }
+                // Validate before creating a worktree. A model always belongs to an explicit agent.
+                guard let body = try? await request.bodyData,
+                      let payload = try? JSONDecoder().decode(CreateWorkstreamPayload.self, from: body.isEmpty ? Data("{}".utf8) : body),
+                      payload.codingCLI.map({ CodingCLI(rawValue: $0) != nil || $0 == "gemini" }) ?? true,
+                      payload.model.map({ payload.codingCLI != nil && CodingCLI.isValidModelID($0) }) ?? true
+                else {
+                    let message = NSLocalizedString("Choose a valid Coding Agent and model.", comment: "")
+                    return HTTPResponse(
+                        statusCode: .badRequest, headers: [.contentType: "application/json; charset=utf-8"],
+                        body: try JSONEncoder().encode(["error": message])
+                    )
+                }
 
                 let existingNames = Set(project.workstreams.map(\.name))
                 let workstreamName: String
-                if let requested = payload?.name?.trimmingCharacters(in: .whitespacesAndNewlines), !requested.isEmpty {
+                if let requested = payload.name?.trimmingCharacters(in: .whitespacesAndNewlines), !requested.isEmpty {
                     workstreamName = requested
                 } else {
                     workstreamName = NameGenerator.generate(avoiding: existingNames)
@@ -745,7 +768,7 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
                         workstreamName: workstreamName,
                         branchPrefix: branchPrefix,
                         symlinkEnv: symlinkEnv,
-                        baseBranch: payload?.baseBranch
+                        baseBranch: payload.baseBranch
                     )
                 }.value
 
@@ -755,14 +778,15 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
 
                 let defaultBypass = UserDefaults.standard.bool(forKey: "dockyard.bypassPermissions") || UserDefaults.standard.bool(forKey: "dockyard.defaultBypassPermissions")
                 let defaultCLIRaw = UserDefaults.standard.string(forKey: "dockyard.codingCLI")
-                let effectiveBypass = payload?.bypassPermissions ?? defaultBypass
-                let effectiveCLI = payload?.codingCLI ?? ((defaultCLIRaw?.isEmpty == false) ? defaultCLIRaw : nil)
+                let effectiveBypass = payload.bypassPermissions ?? defaultBypass
+                let effectiveCLI = payload.codingCLI ?? ((defaultCLIRaw?.isEmpty == false) ? defaultCLIRaw : nil)
 
                 let newWorkstream = Workstream(
                     name: workstreamName,
                     worktreePath: worktreePath,
                     bypassPermissions: effectiveBypass,
-                    codingCLI: effectiveCLI
+                    codingCLI: effectiveCLI,
+                    agentModel: payload.model
                 )
                 projects[projectIndex].workstreams.append(newWorkstream)
                 ProjectStore.save(projects)
@@ -789,6 +813,8 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
                         let id: String
                         let name: String
                         let branch: String
+                        let codingCLI: String?
+                        let model: String?
                     }
 
                     let ok: Bool
@@ -800,7 +826,9 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
                     workstream: .init(
                         id: newWorkstream.id.uuidString.lowercased(),
                         name: workstreamName,
-                        branch: branch
+                        branch: branch,
+                        codingCLI: effectiveCLI,
+                        model: payload.model
                     )
                 )
 
@@ -1606,7 +1634,52 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
         let maxLines = max(1, min(30, Int(request.query["lines"] ?? "") ?? 14))
         let maxEvents = max(1, min(20, Int(request.query["events"] ?? "") ?? 10))
         let now = Date()
-        let isoNow = ISO8601DateFormatter().string(from: now)
+        let captured = captureWorkstreamTerminal(workstreamID: id, lines: 120, joinWrappedLines: true)
+        let cleaned = cleanTerminalLines(from: captured ?? "")
+        let excerpt = extractActivityExcerpt(from: cleaned, maxLines: maxLines)
+        let timeline = extractActivityTimeline(from: cleaned, maxEvents: maxEvents)
+        let milestoneDicts: [[String: Any]] = timeline.milestones.map { item in
+            var dict: [String: Any] = [
+                "kind": item.kind.rawValue,
+                "title": item.title,
+                "groupedCount": item.groupedCount,
+            ]
+            if let detail = item.detail {
+                dict["detail"] = detail
+            }
+            return dict
+        }
+
+        var payload: [String: Any] = [
+            "workstreamId": id.uuidString.lowercased(),
+            "capturedAt": ISO8601DateFormatter().string(from: now),
+            "tmuxActive": captured != nil,
+            "lines": excerpt.lines,
+            "recentCommands": recentCommands(in: cleaned),
+            "milestones": milestoneDicts,
+            "totalCleanLines": timeline.totalCleanLines,
+            "groupedNoiseCount": timeline.groupedNoiseCount,
+            "hasApprovalPrompt": excerpt.hasApprovalPrompt,
+        ]
+        if captured == nil { payload["reason"] = "session_offline" }
+        if let summaryLine = excerpt.summaryLine { payload["summaryLine"] = summaryLine }
+
+        // Keep the original API response for older phones. The inbox and collapsed
+        // Commands view need only the pane, so avoid running Git for those polls.
+        if request.query["details"] != "0" {
+            let details = await activityDetails(for: workstream, in: project, now: now)
+            payload["outcome"] = details.outcome
+            payload["providerDetail"] = details.provider
+        }
+        let data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{}".utf8)
+        return HTTPResponse(
+            statusCode: .ok, headers: [.contentType: "application/json; charset=utf-8", .cacheControl: "no-store"], body: data
+        )
+    }
+
+    private static func activityDetails(
+        for workstream: Workstream, in project: Project, now: Date
+    ) async -> (outcome: [String: Any], provider: [String: Any]) {
         let workDir = workstream.workingDirectory(projectDirectory: project.directory)
 
         let defaultAgentRaw = UserDefaults.standard.string(forKey: "dockyard.codingCLI") ?? ""
@@ -1627,7 +1700,7 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
 
         let (subagentSnapshots, cachedPR, requiredChecks, githubBranchURL) = await MainActor.run {
             let env = CompanionServer.shared.attachedAppEnvironment
-            let subs = caps.reportsSubagentState ? AgentStateStore.shared.activeSubagents(for: id) : []
+            let subs = caps.reportsSubagentState ? AgentStateStore.shared.activeSubagents(for: workstream.id) : []
             let pr = env?.githubPR(for: project.directory, branch: resolvedBranch)
             let reqChecks = pr.flatMap { env?.requiredChecks(for: $0) }
             let ghURL = env?.githubURL(for: project.directory, branch: resolvedBranch)?.absoluteString
@@ -1644,58 +1717,10 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
             )
         }.value
 
-        let outcomeDict = buildOutcomeDict(from: outcomeSnapshot, now: now)
-        let providerDetail = buildProviderDetailDict(cli: cli, subagents: subagentSnapshots)
-
-        guard let captured = captureWorkstreamTerminal(workstreamID: id, lines: 120) else {
-            let payload: [String: Any] = [
-                "workstreamId": id.uuidString.lowercased(),
-                "capturedAt": isoNow,
-                "tmuxActive": false,
-                "lines": [String](),
-                "milestones": [[String: Any]](),
-                "totalCleanLines": 0,
-                "groupedNoiseCount": 0,
-                "hasApprovalPrompt": false,
-                "reason": "session_offline",
-                "outcome": outcomeDict,
-                "providerDetail": providerDetail,
-            ]
-            let data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{}".utf8)
-            return HTTPResponse(statusCode: .ok, headers: [.contentType: "application/json; charset=utf-8"], body: data)
-        }
-
-        let excerpt = extractActivityExcerpt(from: captured, maxLines: maxLines)
-        let timeline = extractActivityTimeline(from: captured, maxEvents: maxEvents)
-        let milestoneDicts: [[String: Any]] = timeline.milestones.map { item in
-            var dict: [String: Any] = [
-                "kind": item.kind.rawValue,
-                "title": item.title,
-                "groupedCount": item.groupedCount,
-            ]
-            if let detail = item.detail {
-                dict["detail"] = detail
-            }
-            return dict
-        }
-
-        var payload: [String: Any] = [
-            "workstreamId": id.uuidString.lowercased(),
-            "capturedAt": isoNow,
-            "tmuxActive": true,
-            "lines": excerpt.lines,
-            "milestones": milestoneDicts,
-            "totalCleanLines": timeline.totalCleanLines,
-            "groupedNoiseCount": timeline.groupedNoiseCount,
-            "hasApprovalPrompt": excerpt.hasApprovalPrompt,
-            "outcome": outcomeDict,
-            "providerDetail": providerDetail,
-        ]
-        if let summaryLine = excerpt.summaryLine {
-            payload["summaryLine"] = summaryLine
-        }
-        let data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{}".utf8)
-        return HTTPResponse(statusCode: .ok, headers: [.contentType: "application/json; charset=utf-8"], body: data)
+        return (
+            buildOutcomeDict(from: outcomeSnapshot, now: now),
+            buildProviderDetailDict(cli: cli, subagents: subagentSnapshots)
+        )
     }
 
     static func handleWorkstreamInput(request: HTTPRequest) async -> HTTPResponse {
@@ -1896,27 +1921,10 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
     }
 
     static func extractActivityExcerpt(from rawPane: String, maxLines: Int = 14) -> ActivityExcerpt {
-        let stripped = stripANSI(rawPane)
-        let rawLines = stripped.components(separatedBy: "\n")
+        extractActivityExcerpt(from: cleanTerminalLines(from: rawPane), maxLines: maxLines)
+    }
 
-        var cleaned: [String] = []
-        cleaned.reserveCapacity(min(rawLines.count, 64))
-
-        for rawLine in rawLines {
-            let normalized = rawLine
-                .replacingOccurrences(of: "\t", with: "  ")
-                .unicodeScalars
-                .filter { $0 == "\n" || !CharacterSet.controlCharacters.contains($0) }
-                .map(String.init)
-                .joined()
-                .trimmingCharacters(in: .whitespaces)
-
-            guard !normalized.isEmpty else { continue }
-            if isTerminalNoiseLine(normalized) { continue }
-            if cleaned.last == normalized { continue }
-            cleaned.append(normalized)
-        }
-
+    private static func extractActivityExcerpt(from cleaned: [String], maxLines: Int) -> ActivityExcerpt {
         let boundedMax = max(1, min(maxLines, 30))
         let tail = Array(cleaned.suffix(boundedMax))
         let approvalCheckLines = Array(tail.suffix(8))
@@ -2015,6 +2023,38 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
         "gh ", "./scripts/",
     ]
 
+    /// Keep separate commands in reverse order. The timeline groups similar events and
+    /// may discard commands entirely, so read the captured pane before grouping.
+    static func recentCommands(in pane: String, limit: Int = 8) -> [String] {
+        recentCommands(in: cleanTerminalLines(from: pane), limit: limit)
+    }
+
+    private static func recentCommands(in cleaned: [String], limit: Int = 8) -> [String] {
+        guard limit > 0 else { return [] }
+        let edges = CharacterSet(charactersIn: " •●⏺│┃")
+        var commands: [String] = []
+        for line in cleaned.reversed() {
+            let text = line.trimmingCharacters(in: edges)
+            let command: String
+            if text.hasPrefix("Ran "), text != line {
+                // In Codex this is a bulleted tool entry. Plain "Ran 10 tests" is output.
+                command = String(text.dropFirst(4))
+            } else if let prefix = ["$ ", "% "].first(where: { text.hasPrefix($0) }) {
+                command = String(text.dropFirst(prefix.count))
+            } else if text.hasPrefix("Bash("), text.hasSuffix(")") {
+                command = String(text.dropFirst(5).dropLast())
+            } else {
+                continue
+            }
+            let trimmed = command.trimmingCharacters(in: .whitespaces)
+            let preview = truncatePreview(trimmed, maxLength: 360)
+            guard !preview.isEmpty, commands.last != preview else { continue }
+            commands.append(preview)
+            if commands.count >= min(12, limit) { break }
+        }
+        return commands
+    }
+
     static func classifyMilestoneLine(_ line: String, isNearTail: Bool) -> ActivityMilestoneKind {
         if matchesApprovalPrompt(line) {
             return .prompt
@@ -2043,7 +2083,10 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
     }
 
     static func extractActivityTimeline(from rawPane: String, maxEvents: Int = 10) -> ActivityTimeline {
-        let cleaned = cleanTerminalLines(from: rawPane)
+        extractActivityTimeline(from: cleanTerminalLines(from: rawPane), maxEvents: maxEvents)
+    }
+
+    private static func extractActivityTimeline(from cleaned: [String], maxEvents: Int) -> ActivityTimeline {
         guard !cleaned.isEmpty else {
             return ActivityTimeline(milestones: [], totalCleanLines: 0, groupedNoiseCount: 0)
         }
@@ -2416,6 +2459,7 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
                     "chromeActive": chrome,
                     "listeningPorts": ports,
                 ]
+                if let model = ws.agentModel { wsDict["model"] = model }
                 if let updatedAt = stateUpdatedAt[ws.id] {
                     wsDict["agentStateUpdatedAt"] = isoFormatter.string(from: updatedAt)
                 }
