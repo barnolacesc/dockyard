@@ -749,7 +749,7 @@
 
   const state = {
     view: 'home', // 'home' | 'task'
-    taskTab: 'overview', // 'overview' | 'terminal'
+    taskTab: 'terminal', // 'overview' | 'terminal'
     activityMode: 'timeline', // 'timeline' | 'raw'
     outcomeDetailsExpanded: false,
     homeFilter: 'all', // 'all' | 'needs_you' | 'working'
@@ -921,6 +921,13 @@
     taskArchiveBtn: document.getElementById('task-archive-btn'),
     panelOverview: document.getElementById('panel-overview'),
     panelTerminal: document.getElementById('panel-terminal'),
+    commandCard: document.getElementById('command-card'),
+    commandHeading: document.getElementById('command-heading'),
+    commandTime: document.getElementById('command-time'),
+    commandCaption: document.getElementById('command-caption'),
+    commandList: document.getElementById('command-list'),
+    commandOutput: document.getElementById('command-output'),
+    sessionDetails: document.getElementById('session-details'),
     taskStatusCard: document.getElementById('task-status-card'),
     taskStatusBadge: document.getElementById('task-status-badge'),
     taskStatusLabel: document.getElementById('task-status-label'),
@@ -1004,6 +1011,13 @@
     modalProjectName: document.getElementById('modal-project-name'),
     newWsForm: document.getElementById('new-ws-form'),
     wsNameInput: document.getElementById('ws-name-input'),
+    agentOptions: document.getElementById('agent-options'),
+    agentRetry: document.getElementById('agent-retry'),
+    wsAgentSelect: document.getElementById('ws-agent-select'),
+    wsModelSelect: document.getElementById('ws-model-select'),
+    wsModelWrap: document.getElementById('ws-model-wrap'),
+    wsCustomModel: document.getElementById('ws-custom-model'),
+    wsCustomModelWrap: document.getElementById('ws-custom-model-wrap'),
     wsDiceBtn: document.getElementById('ws-dice-btn'),
     modalDefaultsText: document.getElementById('modal-defaults-text'),
     newWsError: document.getElementById('new-ws-error'),
@@ -1332,7 +1346,7 @@
   }
 
   function openTask(workstreamId, options = {}) {
-    const { tab = 'overview', updateHash = true } = options;
+    const { updateHash = true } = options;
     if (!workstreamId || !UUID_REGEX.test(workstreamId)) return;
     const found = findWorkstream(workstreamId);
     if (!found) {
@@ -1345,7 +1359,9 @@
     if (switchingTask || state.view !== 'task') dismissTaskControls();
     state.selectedWorkstreamId = found.workstream.id;
     state.view = 'task';
-    state.taskTab = tab === 'terminal' ? 'terminal' : 'overview';
+    // A card, drawer item, new task and notification all enter the same live view.
+    // Offline sessions have no pane to show, so lead with the reconnect actions.
+    state.taskTab = found.workstream.tmuxActive === false ? 'overview' : 'terminal';
     state.interruptArmedUntil = 0;
 
     // Mark attention seen when opening the task
@@ -1357,6 +1373,7 @@
     if (switchingTask) {
       state.failedSendInfo = null;
       state.outcomeDetailsExpanded = false;
+      els.sessionDetails.open = false;
       clearAttachment();
       els.promptInput.value = loadDraftForWorkstream(found.workstream.id);
       resetTerminal();
@@ -1654,7 +1671,7 @@
       terminal.className = 'inbox-terminal';
       terminal.setAttribute('aria-label', localize('Open terminal') + ' · ' + title);
       terminal.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="4"/><path d="m6.5 9 3 3-3 3M13 15h4"/></svg>';
-      terminal.addEventListener('click', () => openTask(ws.id, {tab: 'terminal'}));
+      terminal.addEventListener('click', () => openTask(ws.id));
       row.appendChild(terminal);
     }
     return row;
@@ -1690,10 +1707,18 @@
     // Header title
     if (els.currentWsName.textContent !== displayTitle) els.currentWsName.textContent = displayTitle;
     if (els.currentWsProject.textContent !== project.name) els.currentWsProject.textContent = project.name;
+    // The approval row is shared by the terminal and command history.
+    const showApproval = canShowApprovalControls(ws, activity);
+    els.taskApprovalBar.hidden = !showApproval;
+    els.btnApprove.disabled = state.isSendingAction || !state.connected;
+    els.btnDeny.disabled = state.isSendingAction || !state.connected;
+
     if (state.taskTab === 'terminal') {
       updateTerminalKeys(ws);
       return;
     }
+
+    renderRecentCommands(ws, activity);
 
     // Status hero card
     els.taskStatusCard.classList.toggle('waiting', ws.agentState === 'waiting');
@@ -1728,6 +1753,12 @@
     providerChip.appendChild(createProviderIconSpan(ws.codingCLI));
     providerChip.appendChild(document.createTextNode(ws.codingCLIName || ws.codingCLI || localize('Agent')));
     els.taskMetaChips.appendChild(providerChip);
+    if (ws.model) {
+      const model = document.createElement('span');
+      model.className = 'meta-pill mono';
+      model.textContent = ws.model;
+      els.taskMetaChips.appendChild(model);
+    }
 
     if (ws.branch) {
       const branchChip = document.createElement('span');
@@ -1742,12 +1773,6 @@
       chromeChip.textContent = localize('Browser tool active');
       els.taskMetaChips.appendChild(chromeChip);
     }
-
-    // Truthful Approval Controls (P0.2)
-    const showApproval = canShowApprovalControls(ws, activity);
-    els.taskApprovalBar.hidden = !showApproval;
-    els.btnApprove.disabled = state.isSendingAction || !state.connected;
-    els.btnDeny.disabled = state.isSendingAction || !state.connected;
 
     // Secondary Actions: Focus Reply (when waiting without approval buttons) + Safe 2-tap Stop Agent (when working)
     const showFocusReply = ws.agentState === 'waiting' && ws.tmuxActive !== false && !showApproval;
@@ -1772,6 +1797,8 @@
         els.taskOfflineText.textContent = localize('This workstream is not currently attached to a tmux session on your Mac, so remote replies cannot be delivered yet.');
       }
     }
+
+    if (!els.sessionDetails.open) return;
 
     // Verified Helpers Card (ONLY when provider reports real subagent events!)
     const verifiedSubagents = (ws.capabilities?.reportsSubagentState && Array.isArray(ws.subagents))
@@ -2033,6 +2060,39 @@
         els.taskOutcomeDetails.appendChild(block);
       }
     }
+  }
+
+  let lastCommandContent;
+  function renderRecentCommands(ws, activity) {
+    const offline = ws.tmuxActive === false || activity?.tmuxActive === false;
+    els.commandCard.hidden = offline;
+    if (offline) return;
+    // A pane capture time is not the time the command ran. Only flag stale data.
+    const capturedAt = parseTimestampMs(activity?.capturedAt);
+    els.commandTime.textContent = isSnapshotStale(capturedAt)
+      ? localize('Updated {time}', { time: formatRelativeTime(capturedAt) }) : '';
+    const commands = Array.isArray(activity?.recentCommands) ? activity.recentCommands.slice(0, 8) : [];
+    const output = !commands.length && Array.isArray(activity?.lines) ? activity.lines.slice(-8).join('\n') : '';
+    const content = JSON.stringify([ws.id, Boolean(activity), commands, output]);
+    if (content === lastCommandContent) return;
+    if (els.commandCard.dataset.workstreamId === ws.id && hasTerminalSelection(els.commandCard)) return;
+    lastCommandContent = content;
+    els.commandCard.dataset.workstreamId = ws.id;
+    els.commandHeading.textContent = commands.length ? localize('Recent commands') : localize('Latest output');
+    els.commandCaption.textContent = commands.length ? localize('From the terminal, newest first')
+      : output ? localize('No commands detected in the latest output.')
+      : activity ? localize('No recent output lines yet.') : localize('Loading latest activity…');
+    els.commandOutput.hidden = !output;
+    els.commandOutput.textContent = output;
+    els.commandList.hidden = !commands.length;
+    els.commandList.replaceChildren(...commands.map(command => {
+      const item = document.createElement('li');
+      const code = document.createElement('code');
+      code.dir = 'ltr';
+      code.textContent = command;
+      item.appendChild(code);
+      return item;
+    }));
   }
 
   let lastActivityContent;
@@ -2403,7 +2463,7 @@
         }
 
         card.addEventListener('click', () => {
-          openTask(ws.id, { tab: 'overview' });
+          openTask(ws.id);
         });
 
         const closeBtn = document.createElement('button');
@@ -3608,13 +3668,19 @@
     }
   }
 
+  function needsActivityDetails(wsId) {
+    return state.view === 'task' && state.selectedWorkstreamId === wsId &&
+      state.taskTab === 'overview' && els.sessionDetails.open;
+  }
+
   const inFlightActivity = new Set();
   async function fetchWorkstreamActivity(wsId) {
     if (!wsId || inFlightActivity.has(wsId) || document.visibilityState !== 'visible') return;
     inFlightActivity.add(wsId);
+    const includeDetails = needsActivityDetails(wsId);
     try {
       const safeId = validateWorkstreamId(wsId);
-      const res = await apiFetch(`/api/workstreams/${safeId}/activity?lines=14`);
+      const res = await apiFetch(`/api/workstreams/${safeId}/activity?lines=14&details=${includeDetails ? 1 : 0}`);
       if (res.ok) {
         const data = await res.json();
         state.activityByWorkstream.set(safeId, Object.assign({}, data, { fetchedAt: Date.now() }));
@@ -3628,6 +3694,8 @@
       // Ignore transient activity poll failures
     } finally {
       inFlightActivity.delete(wsId);
+      // A user may expand details while a compact request is still in flight.
+      if (!includeDetails && needsActivityDetails(wsId)) fetchWorkstreamActivity(wsId);
     }
   }
 
@@ -3846,18 +3914,60 @@
     }
   }
 
-  function updateModalDefaultsText() {
-    const agentMap = {
-      claude: 'Claude Code',
-      codex: 'Codex',
-      agy: 'Antigravity CLI',
-      opencode: 'OpenCode',
-      pi: 'Pi'
-    };
-    const host = state.host || {};
-    const agentName = agentMap[host.defaultAgent] || (host.defaultAgent ? host.defaultAgent : localize('Default agent'));
-    const bypassText = host.defaultBypass ? localize('YOLO permissions') : localize('Default permissions');
-    els.modalDefaultsText.textContent = `${agentName} • ${bypassText}`;
+  let agentCatalog = null;
+  let catalogRequest = 0;
+
+  function selectedAgent() {
+    if (!agentCatalog) return null;
+    const id = els.wsAgentSelect.value || agentCatalog.defaultAgent;
+    return agentCatalog.agents.find(agent => agent.id === id);
+  }
+
+  function updateModelOptions() {
+    const agent = selectedAgent();
+    els.wsModelWrap.hidden = !agent;
+    els.wsCustomModelWrap.hidden = true;
+    els.wsCustomModel.value = '';
+    els.wsModelSelect.replaceChildren(new Option(localize('Agent default'), ''));
+    if (!agent) return;
+    for (const model of agent.models) {
+      els.wsModelSelect.add(new Option(model.name, model.id));
+    }
+    els.wsModelSelect.add(new Option(localize('Custom model…'), '__custom'));
+  }
+
+  async function loadAgentOptions() {
+    const request = ++catalogRequest;
+    agentCatalog = null;
+    els.agentOptions.hidden = true;
+    els.wsAgentSelect.replaceChildren();
+    updateModelOptions();
+    const permissions = state.host?.defaultBypass ? localize('YOLO permissions') : localize('Default permissions');
+    els.modalDefaultsText.textContent = localize('Default agent') + ' • ' + permissions;
+    els.agentRetry.hidden = true;
+    try {
+      const response = await apiFetch('/api/agents', { cache: 'no-store', signal: AbortSignal.timeout(8000) });
+      if (!response.ok) throw new Error('agents');
+      const catalog = await response.json();
+      if (request !== catalogRequest) return;
+      if (!Array.isArray(catalog.agents) || !catalog.agents.length) throw new Error('agents');
+      agentCatalog = catalog;
+      const defaultAgent = catalog.agents.find(agent => agent.id === catalog.defaultAgent);
+      const label = defaultAgent ? localize('Mac default ({agent})', { agent: defaultAgent.name }) : localize('Default agent');
+      els.wsAgentSelect.add(new Option(label, ''));
+      for (const agent of catalog.agents) {
+        els.wsAgentSelect.add(new Option(agent.name, agent.id));
+      }
+      updateModelOptions();
+      els.agentOptions.hidden = false;
+      els.modalDefaultsText.textContent = permissions;
+    } catch {
+      if (request !== catalogRequest) return;
+      // Older Macs can still create a workstream with their configured defaults.
+      agentCatalog = null;
+      els.modalDefaultsText.textContent = localize('Agent list unavailable. Using Mac defaults.');
+      els.agentRetry.hidden = false;
+    }
   }
 
   function openNewWorkstreamModal(proj, triggerEl) {
@@ -3889,13 +3999,14 @@
     // tapping a preselected value moves the caret instead.
     els.wsNameInput.value = '';
     els.wsNameInput.placeholder = generateRandomWorkstreamName();
-    updateModalDefaultsText();
+    loadAgentOptions();
     setModalOpen(els.newWsModal, true);
     els.wsNameInput.focus({preventScroll: true});
   }
 
   function closeNewWorkstreamModal() {
     const wasOpen = !els.newWsModal.hidden;
+    catalogRequest++;
     state.activeNewWsProjectId = null;
     setModalOpen(els.newWsModal, false);
     els.newWsError.hidden = true;
@@ -3914,6 +4025,21 @@
     if (!projectId || els.modalSubmitBtn.disabled) return;
 
     const requestedName = els.wsNameInput.value.trim() || els.wsNameInput.placeholder;
+    const payload = requestedName ? { name: requestedName } : {};
+    const agent = selectedAgent();
+    if (agent) {
+      const custom = els.wsModelSelect.value === '__custom';
+      const model = custom ? els.wsCustomModel.value.trim() : els.wsModelSelect.value;
+      if (custom && !/^[a-zA-Z0-9][a-zA-Z0-9._+/@:-]{0,159}$/.test(model)) {
+        els.newWsError.textContent = localize('Enter a model ID without spaces or options.');
+        els.newWsError.hidden = false;
+        els.wsCustomModel.focus();
+        return;
+      }
+      // Pin the agent as well when overriding the model of the Mac default.
+      if (els.wsAgentSelect.value || model) payload.codingCLI = agent.id;
+      if (model) payload.model = model;
+    }
     els.modalSubmitBtn.disabled = true;
     els.modalSubmitBtn.textContent = localize('Creating…');
     els.newWsError.hidden = true;
@@ -3923,7 +4049,7 @@
       const res = await apiFetch(`/api/projects/${projId}/workstreams`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(requestedName ? { name: requestedName } : {})
+        body: JSON.stringify(payload)
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.ok && data.workstream) {
@@ -3934,6 +4060,8 @@
             id: data.workstream.id,
             name: data.workstream.name,
             branch: data.workstream.branch,
+            codingCLI: data.workstream.codingCLI,
+            model: data.workstream.model,
             agentState: 'idle',
             tmuxActive: true,
             hasLiveAgent: false,
@@ -3944,7 +4072,7 @@
           });
         }
         closeNewWorkstreamModal();
-        openTask(data.workstream.id, { tab: 'overview' });
+        openTask(data.workstream.id);
         fetchStatusSilently();
       } else {
         els.newWsError.textContent = data.error || localize('Could not create workstream.');
@@ -4603,6 +4731,12 @@
   els.emptyStateAction.addEventListener('click', () => openNewWorkstreamModal(null, els.emptyStateAction));
 
   // Task view tabs & controls
+  els.sessionDetails.addEventListener('toggle', () => {
+    if (needsActivityDetails(state.selectedWorkstreamId)) {
+      renderTaskOverview();
+      fetchWorkstreamActivity(state.selectedWorkstreamId);
+    }
+  });
   els.tabOverview.addEventListener('click', () => setTaskTab('overview'));
   els.tabTerminal.addEventListener('click', () => setTaskTab('terminal'));
   els.btnOpenTerminal.addEventListener('click', () => setTaskTab('terminal'));
@@ -4767,6 +4901,14 @@
   els.newWsModal.addEventListener('click', (e) => { if (e.target === els.newWsModal) closeNewWorkstreamModal(); });
   els.modalCloseBtn.addEventListener('click', closeNewWorkstreamModal);
   els.modalCancelBtn.addEventListener('click', closeNewWorkstreamModal);
+  els.agentRetry.addEventListener('click', loadAgentOptions);
+  els.agentOptions.addEventListener('input', () => { els.newWsError.hidden = true; });
+  els.wsAgentSelect.addEventListener('change', updateModelOptions);
+  els.wsModelSelect.addEventListener('change', () => {
+    const custom = els.wsModelSelect.value === '__custom';
+    els.wsCustomModelWrap.hidden = !custom;
+    if (custom) els.wsCustomModel.focus();
+  });
   els.newWsForm.addEventListener('submit', handleNewWorkstreamSubmit);
   els.wsDiceBtn.addEventListener('click', () => {
     els.wsNameInput.value = '';
@@ -4892,7 +5034,7 @@
     const hashId = parseTaskIdFromHash();
     if (hashId && findWorkstream(hashId)) {
       if (state.view !== 'task' || state.selectedWorkstreamId !== hashId) {
-        openTask(hashId, { tab: state.taskTab, updateHash: false });
+        openTask(hashId, { updateHash: false });
       }
     } else if (state.view !== 'home') {
       navigateToHome(false);
@@ -4957,7 +5099,7 @@
     }
   });
 
-  // Timers: terminal only when viewing Terminal, activity when viewing Overview/Home, freshness every 5s
+  // Poll the visible pane and refresh approval prompts while an agent waits.
   setInterval(() => {
     if (document.visibilityState === 'visible' && state.view === 'task' && state.taskTab === 'terminal' && state.selectedWorkstreamId) {
       fetchCurrentTerminal();
@@ -4966,8 +5108,11 @@
 
   setInterval(() => {
     if (document.visibilityState !== 'visible') return;
-    if (state.view === 'task' && state.taskTab === 'overview' && state.selectedWorkstreamId) {
-      fetchWorkstreamActivity(state.selectedWorkstreamId);
+    if (state.view === 'task' && state.selectedWorkstreamId) {
+      const ws = findWorkstream(state.selectedWorkstreamId)?.workstream;
+      if (state.taskTab === 'overview' || (ws?.agentState === 'waiting' && !ws.capabilities?.supportsLivePermissionControl)) {
+        fetchWorkstreamActivity(state.selectedWorkstreamId);
+      }
     } else if (state.view === 'home') {
       fetchWaitingPreviews();
     }

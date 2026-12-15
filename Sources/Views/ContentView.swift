@@ -330,6 +330,7 @@ struct ContentView: View {
                     projectName: project.name,
                     workstreamName: workstream.name,
                     initialAgentPrompt: workstream.initialAgentPrompt,
+                    agentModel: workstream.agentModel,
                     bypassPermissions: bypassPermissionsBinding,
                     workstreamCodingCLI: codingCLIBinding,
                     isActive: true,

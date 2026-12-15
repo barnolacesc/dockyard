@@ -2,6 +2,10 @@
 "More readable mobile terminals" = "More readable mobile terminals";
 "Open a terminal directly from the inbox, adjust text size and line wrapping, and use the arrow keys above the iPhone keyboard." = "Open a terminal directly from the inbox, adjust text size and line wrapping, and use the arrow keys above the iPhone keyboard.";
 
+"Terminal and model choices on iPhone" = "Terminal and model choices on iPhone";
+"Open a workstream in Terminal, check its latest commands or choose an agent and model when creating a workstream." = "Open a workstream in Terminal, check its latest commands or choose an agent and model when creating a workstream.";
+"Choose a valid Coding Agent and model." = "Choose a valid Coding Agent and model.";
+
 /* Menu */
 "New" = "New";
 "New Project" = "New Project";
