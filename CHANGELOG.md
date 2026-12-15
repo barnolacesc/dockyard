@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.2.9](https://github.com/barnolacesc/dockyard/compare/v0.2.8...v0.2.9) (2026-12-15)
+
+
+### Features
+
+* **attention:** add floating attention panel with native browser launch ([#308](https://github.com/barnolacesc/dockyard/issues/308)) ([393f99a](https://github.com/barnolacesc/dockyard/commit/393f99a6919eb9091924022c357cb795921d5d7a))
+* **companion:** add 6-digit pairing code alongside QR and token auth ([#300](https://github.com/barnolacesc/dockyard/issues/300)) ([8718f2d](https://github.com/barnolacesc/dockyard/commit/8718f2d02fcd2540aad96da4acabc1d90fe1db07))
+* **sidebar:** show open workspace tabs under workstreams ([#306](https://github.com/barnolacesc/dockyard/issues/306)) ([ed035e5](https://github.com/barnolacesc/dockyard/commit/ed035e59e4f8318ff0890ada5011fab6c99d10ed))
+* **sidebar:** show the selected provider in the usage meter ([#303](https://github.com/barnolacesc/dockyard/issues/303)) ([111b6fe](https://github.com/barnolacesc/dockyard/commit/111b6fe657bb8613a0b8083cd346081b65495515))
+* **sidebar:** start with projects and give workstream titles more room ([#302](https://github.com/barnolacesc/dockyard/issues/302)) ([0a295a0](https://github.com/barnolacesc/dockyard/commit/0a295a0c4248b6f40d87a77defe59d4f3b4f734c))
+
+
+### Bug Fixes
+
+* **companion:** optimize iPhone layout, terminal controls, and Catalan localization ([#307](https://github.com/barnolacesc/dockyard/issues/307)) ([37e91a6](https://github.com/barnolacesc/dockyard/commit/37e91a6bf5af2736fdb790ac4199406b18ec5ecd))
+* **terminal:** prevent use-after-free in ghostty surface close callback ([#309](https://github.com/barnolacesc/dockyard/issues/309)) ([2c28448](https://github.com/barnolacesc/dockyard/commit/2c28448603678d1b919b7ba920c91a0494b4053a))
+* **terminal:** restore tmux scrollback and isolate agy --resume sessions ([#301](https://github.com/barnolacesc/dockyard/issues/301)) ([6aab7df](https://github.com/barnolacesc/dockyard/commit/6aab7dfd227be53acf0c2e74531babc45862ec8c))
+* **whats-new:** show the sidebar changes in 0.2.9 ([#305](https://github.com/barnolacesc/dockyard/issues/305)) ([95d2f9e](https://github.com/barnolacesc/dockyard/commit/95d2f9ed0e0f0186a349bae808bffa5666ce1205))
+
 ## [0.2.8](https://github.com/barnolacesc/dockyard/compare/v0.2.7...v0.2.8) (2026-12-13)
 
 
