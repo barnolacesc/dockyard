@@ -54,6 +54,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
         ShortcutHintController.shared.start()
         CaffeinateController.shared.start()
+        do {
+            try CLIControlServer.shared.start()
+        } catch {
+            logger.warning("Local CLI control server failed to start: \(error.localizedDescription, privacy: .public)")
+        }
 
         // Debug settings should not persist across launches
         UserDefaults.standard.set(false, forKey: "dockyard.quickActionDebug")
@@ -165,6 +170,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 DockyardWindowActivator.activateMainWindow()
             }
         }
+    }
+
+    func applicationWillTerminate(_: Notification) {
+        CLIControlServer.shared.stop()
     }
 
     func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {

@@ -1088,3 +1088,16 @@
 "%d more tabs" = "%d more tabs";
 "Open Tabs in Sidebar" = "Open Tabs in Sidebar";
 "See open terminals, editors, browsers, and agent browsers directly under each workstream in the sidebar, and click any tab to jump straight to it." = "See open terminals, editors, browsers, and agent browsers directly under each workstream in the sidebar, and click any tab to jump straight to it.";
+
+/* Local CLI (`dy`) */
+"Update..." = "Update...";
+"A legacy '%@' launcher was detected. Update to enable full local CLI commands." = "A legacy '%@' launcher was detected. Update to enable full local CLI commands.";
+"Install the '%@' command to open directories and manage workstreams in %@ from any terminal." = "Install the '%@' command to open directories and manage workstreams in %@ from any terminal.";
+"Local CLI control" = "Local CLI control";
+"Full control" = "Full control";
+"Read-only" = "Read-only";
+"Disabled" = "Disabled";
+"Revoke Control" = "Revoke Control";
+"Control whether local `dy` commands can inspect only or also close idle sessions, pause, and message workstreams over the private Unix socket." = "Control whether local `dy` commands can inspect only or also close idle sessions, pause, and message workstreams over the private Unix socket.";
+"Local Agent Coordination CLI (`dy`)" = "Local Agent Coordination CLI (`dy`)";
+"Inspect projects, workstreams, resources, and orphan tmux sessions from the terminal, safely preview and close idle workstreams while keeping files intact, message agents, and coordinate cooperative pauses over a private local socket." = "Inspect projects, workstreams, resources, and orphan tmux sessions from the terminal, safely preview and close idle workstreams while keeping files intact, message agents, and coordinate cooperative pauses over a private local socket.";

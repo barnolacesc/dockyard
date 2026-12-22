@@ -79,6 +79,7 @@ public enum SettingsItemID: String, CaseIterable, Sendable {
     case envToolGit
     case envToolTmux
     case envInstallCLI
+    case envCLIControl
 
     // MARK: - General
 
@@ -201,6 +202,7 @@ public enum SettingsSearchRegistry {
             .envToolGit,
             .envToolTmux,
             .envInstallCLI,
+            .envCLIControl,
         ],
         .general: [
             .generalBaseDirectory,
@@ -347,8 +349,16 @@ public enum SettingsSearchRegistry {
             section: .environment,
             title: "Install command",
             description: "Install the command-line launcher (dy or ff-debug) to open directories in Dockyard from any terminal.",
-            options: ["Install...", "Installed", "Instal·la...", "Instal·lat"],
+            options: ["Install...", "Update...", "Installed", "Instal·la...", "Actualitza...", "Instal·lat"],
             keywords: ["install", "cli", "dy", "ff-debug", "launcher", "terminal", "command", "path", "open directories", "comanda"]
+        ),
+        .envCLIControl: SettingsItemDefinition(
+            id: .envCLIControl,
+            section: .environment,
+            title: "Local CLI control",
+            description: "Control whether local dy commands can inspect only or also close idle sessions, pause, and message workstreams over the private Unix socket.",
+            options: ["Full control", "Read-only", "Disabled", "Revoke Control", "Control complet", "Només lectura", "Desactivat", "Revoca el control"],
+            keywords: ["cli", "dy", "socket", "local control", "read-only", "revoke", "coordinator", "control local"]
         ),
 
         // MARK: - General

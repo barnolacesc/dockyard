@@ -125,6 +125,34 @@ Install it explicitly with `brew install terminal-browser`. The agent is
 instructed to avoid unrelated browser instances and to clear Terminal Browser's
 visible automation indicator when it finishes.
 
+### Command-Line Interface (`dy`)
+
+Dockyard bundles a `dy` CLI (`Contents/Helpers/dy-cli` via a unified `/usr/local/bin/dy` launcher) for both humans and local coordinator agents. Install or migrate it from **Settings > Environment** or by running `dy --install`.
+
+- **Open directories** (backwards compatible): `dy`, `dy .`, `dy <directory>`, `dy open <directory>`, `dy -- <directory>`.
+- **Inspect workstreams, resources, and orphan tmux sessions**:
+  ```bash
+  dy doctor --json
+  dy project list --json
+  dy workstream list --project my-app --include-orphans --json
+  dy resources --project my-app --json
+  ```
+- **Safely preview and close idle targets** (preserves worktrees, local files, branches, and PRs; never purges):
+  ```bash
+  dy workstream close "$WS_ID" --if-idle --keep-worktree --dry-run --json
+  dy workstream close "$WS_ID" --if-idle --keep-worktree --expect-revision "$REV" --json
+  dy sessions close "$SESSION_ID" --if-idle --dry-run --json
+  ```
+- **Coordinate agents** (idempotent messaging, cooperative pause/resume, and JSONL watch):
+  ```bash
+  printf '%s\n' 'Finish the current turn and yield.' | dy workstream message "$WS_ID" --stdin --request-id "$REQ_ID" --json
+  dy workstream pause "$WS_ID" --after-current --reason "Memory pressure" --json
+  dy workstream resume "$WS_ID" --json
+  dy watch --project my-app --jsonl
+  ```
+
+Control happens over a private same-user Unix domain socket (`0600`) with Mobile Companion off and read/control permission separation configurable in **Settings > Environment**. See [docs/cli.md](docs/cli.md) for the full command reference, exit codes, permissions policy, and per-provider limitations.
+
 ### Tmux Mode
 
 When tmux mode is enabled (Settings > Terminal), Dockyard wraps Coding Agent sessions in tmux using a dedicated socket (`dockyard`). This keeps sessions alive across app restarts without interfering with your personal tmux setup.
