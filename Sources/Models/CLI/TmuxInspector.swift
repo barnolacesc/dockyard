@@ -479,7 +479,8 @@ enum TmuxInspector {
     ) -> String? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: tmuxPath)
-        process.arguments = args
+        // Without UTF-8 output, tmux replaces tab delimiters and non-ASCII text with underscores.
+        process.arguments = ["-u"] + args
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice

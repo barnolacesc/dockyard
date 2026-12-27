@@ -144,6 +144,28 @@ final class CLIAcceptanceAndCoordinationTests: XCTestCase {
         }.value
     }
 
+    func testTmuxInspectionPreservesSessionAndPaneFieldsInCLocale() throws {
+        guard let tmuxPath else { throw XCTSkip("tmux required") }
+        let name = "\(testTmuxSocket!)/\(UUID().uuidString.lowercased())/codex"
+        try createTmuxSession(name: name, cwd: root, command: "/bin/sh", env: ["DY_PROJECT": "Cafè"])
+
+        // Isolate the client locale without changing the environment of other tests.
+        let client = root.appendingPathComponent("tmux-c-locale")
+        let script = """
+        #!/bin/sh
+        unset TMUX
+        export LC_ALL=C LC_CTYPE=C LANG=C
+        exec \(CommandBuilder.shellQuote(tmuxPath)) "$@"
+        """
+        try script.write(to: client, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: client.path)
+
+        let sessions = TmuxInspector.inspectAllSessions(tmuxPath: client.path, socket: testTmuxSocket)
+        let session = try XCTUnwrap(sessions.first { $0.sessionName == name })
+        XCTAssertEqual(session.envProjectName, "Cafè")
+        XCTAssertGreaterThan(try XCTUnwrap(session.panes.first).panePid, 0)
+    }
+
     // MARK: - Section 2 Full Acceptance Test
 
     func testSection2AcceptanceScenarioEndToEnd() async throws {
