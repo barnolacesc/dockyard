@@ -189,7 +189,13 @@ struct CompanionPairingView: View {
             }
             .padding(.vertical, 4)
 
-            Text("Scan with your phone's camera, then tap 'Add to Home Screen' in Safari.")
+            Group {
+                if activeURL?.scheme?.lowercased() == "https" {
+                    Text("Scan in Safari and add Dockyard to your Home Screen. Open it there and tap the bell for notifications.")
+                } else {
+                    Text("Scan to connect. For iPhone notifications, set an HTTPS Custom Base URL in Mobile Companion settings.")
+                }
+            }
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -270,7 +276,7 @@ struct CompanionPairingView: View {
                             .font(.caption)
                     }
                     .buttonStyle(.borderless)
-                    .help(NSLocalizedString("Invalidates the current pairing URL and disconnects active phones.", comment: ""))
+                    .help(NSLocalizedString("Changing the token disconnects phones and clears their push subscriptions.", comment: ""))
                 }
 
                 HStack(spacing: 4) {

@@ -1,6 +1,8 @@
 {
   "name": "Dockyard Companion",
   "short_name": "Dockyard",
+  "id": "/",
+  "scope": "/",
   "description": "Mobile companion for Dockyard Agent Development Environment",
   "start_url": "/",
   "display": "standalone",

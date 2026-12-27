@@ -12,9 +12,11 @@ anonymous installation ID from its preferences.)
 | --- | --- | --- |
 | `https://dockyard.barnola.net/appcast.xml` (Sparkle) | DMG installs only, when checking for updates | Standard HTTP request; Sparkle sends the app version in the user agent |
 | `git fetch` on Dockyard's own source checkout | Source installs only, periodic update check | Normal git traffic to whatever remote *you* cloned from |
+| Mobile Companion Web Push | When you enable notifications on a paired device | Your Mac sends encrypted alerts to that browser's push service (Apple on iOS). The provider receives the subscription endpoint, delivery headers, timing and encrypted payload. |
 
-That is the complete list. Everything else that touches the network is
-something you run yourself:
+The Companion connects your paired browser to the Mac. Notifications can show the project and workstream names and the kind of alert on the lock screen. The encrypted message includes a link back to the workstream. Dockyard excludes task descriptions, terminal output and pairing tokens from the message. Disable push on one phone from its inbox bell, or clear all subscriptions in **Settings → Mobile Companion** on the Mac.
+
+Other network activity depends on the tools you run.
 
 - **git / GitHub operations** (fetch, push, PR creation via `gh`) go to your
   repository's own remotes with your own credentials.
@@ -36,7 +38,7 @@ Everything Dockyard stores stays on your machine:
 
 | Location | Contents |
 | --- | --- |
-| UserDefaults (`com.barnolacesc.dockyard`) | Project paths, workstream metadata, settings, sidebar state, approved-script fingerprints |
+| UserDefaults (`com.barnolacesc.dockyard`) | Project paths, workstream metadata, settings, sidebar state, approved-script fingerprints, Companion pairing and Web Push subscription data, VAPID signing key |
 | `~/Library/Caches/dockyard/` | Run-state JSON (detected ports), generated tmux config, and — only when "Detailed logging" is enabled (default off) — launch logs that include script commands and their environment variables |
 | `~/.dockyard/worktrees/` | Your git worktrees (your own code) |
 

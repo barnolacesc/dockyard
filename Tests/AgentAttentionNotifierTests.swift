@@ -129,7 +129,7 @@ final class AgentAttentionNotifierTests: XCTestCase {
         XCTAssertEqual(center.requests.count, 1)
     }
 
-    func testOffModeSuppressesAllNotifications() {
+    func testOffModeSuppressesAllDesktopNotifications() {
         defaults.set(DesktopNotificationMode.off.rawValue, forKey: DesktopNotificationPreferences.modeKey)
         let workstream = Workstream(name: "workstream")
         let project = Project(name: "Project", directory: "/tmp/project", workstreams: [workstream])
@@ -565,6 +565,51 @@ final class AgentAttentionNotifierTests: XCTestCase {
         XCTAssertNil(
             notifier.nextActionableWorkstreamID(in: [project], currentWorkstreamID: nil, agentStates: [:])
         )
+    }
+
+    func testMobileAlertsAreIndependentOfDesktopAndDoNotIncludeTaskOrTerminalText() {
+        let ws = Workstream(name: "push-ws", worktreePath: "/tmp/example")
+        let project = Project(name: "Dockyard", directory: "/tmp/project", workstreams: [ws])
+        let center = AgentNotificationCenterStub()
+        var pushed: [(String, String, DesktopNotificationKind)] = []
+        var now = Date()
+        let notifier = AgentAttentionNotifier(
+            notificationCenter: center,
+            bannerPresenter: FloatingBannerPresenterStub(),
+            projectsProvider: { [project] },
+            taskDescriptionProvider: { _ in "private task description" },
+            applicationIsActive: { false },
+            defaults: defaults,
+            playSound: {},
+            requestUserAttention: {},
+            updateDockBadge: { _ in },
+            nowProvider: { now },
+            sendMobilePush: { title, body, id, kind in
+                XCTAssertEqual(id, ws.id)
+                pushed.append((title, body, kind))
+            },
+            initialAuthorizationState: .authorized
+        )
+        defaults.set(DesktopNotificationMode.off.rawValue, forKey: DesktopNotificationPreferences.modeKey)
+        notifier.notifyIfNeeded(for: .init(workstreamID: ws.id, kind: .waiting, occurredAt: now, reason: AgentStateReason.permissionPrompt))
+        notifier.notifyIfNeeded(for: .init(workstreamID: ws.id, kind: .completed, occurredAt: now, previousState: .working))
+        notifier.notifyIfNeeded(for: .init(workstreamID: ws.id, kind: .waiting, occurredAt: now, reason: AgentStateReason.idlePrompt))
+        notifier.notifyIfNeeded(for: .init(workstreamID: ws.id, kind: .completed, occurredAt: now, previousState: .working, reason: AgentStateReason.error))
+        notifier.notifyIfNeeded(for: .init(workstreamID: ws.id, kind: .completed, occurredAt: now, previousState: .working, reason: AgentStateReason.userCanceled))
+        XCTAssertTrue(center.requests.isEmpty)
+        XCTAssertTrue(notifier.unreadCompletedWorkstreamIDs.isEmpty)
+        XCTAssertEqual(pushed.map(\.2), [.waiting, .completed, .error])
+
+        defaults.set(DesktopNotificationMode.all.rawValue, forKey: DesktopNotificationPreferences.modeKey)
+        now = now.addingTimeInterval(10)
+        notifier.notifyTerminalNotification(workstreamID: ws.id, title: "private title", body: "private terminal output")
+        XCTAssertEqual(pushed.last?.2, .terminal)
+        XCTAssertEqual(center.requests.first?.content.body, "private terminal output")
+        for (title, body, _) in pushed {
+            XCTAssertEqual(title, project.name)
+            XCTAssertTrue(body.contains(ws.name))
+            XCTAssertFalse(body.contains("private"))
+        }
     }
 
     func testMobilePushFiresWhenBackgroundedOrWhenMacIsIdleEvenIfAgentFocused() {

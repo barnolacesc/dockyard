@@ -191,6 +191,7 @@ final class AgentAttentionNotifier: ObservableObject {
     private var deliveredIdentifiersByWorkstream: [UUID: Set<String>] = [:]
     private var lastHookNotificationAt: [UUID: Date] = [:]
     private var lastCompletedNotificationAt: [UUID: Date] = [:]
+    private var lastMobileCompletionAt: [UUID: Date] = [:]
     private var unreadCompletedAt: [UUID: Date] = [:]
 
     init(
@@ -216,12 +217,12 @@ final class AgentAttentionNotifier: ObservableObject {
             CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
         },
         sendMobilePush: @escaping @MainActor (String, String, UUID?, DesktopNotificationKind) -> Void = { title, body, workstreamID, kind in
-            CompanionWebPushService.shared.sendWorkstreamPush(
-                title: title,
-                body: body,
-                workstreamID: workstreamID,
-                kind: kind
-            )
+            guard !isRunningXCTest(), CompanionServer.shared.isRunning else { return }
+            Task {
+                await CompanionWebPushService.shared.sendWorkstreamPush(
+                    title: title, body: body, workstreamID: workstreamID, kind: kind
+                )
+            }
         },
         initialAuthorizationState: DesktopNotificationAuthorizationState = .unknown
     ) {
@@ -294,6 +295,9 @@ final class AgentAttentionNotifier: ObservableObject {
             guard let wsID = notification.object as? UUID else { return }
             Task { @MainActor [weak self] in
                 self?.clearWorkstreamNotifications(for: wsID)
+                self?.lastMobileCompletionAt.removeValue(forKey: wsID)
+                self?.lastCompletedNotificationAt.removeValue(forKey: wsID)
+                self?.lastHookNotificationAt.removeValue(forKey: wsID)
             }
         }
 
@@ -503,32 +507,21 @@ final class AgentAttentionNotifier: ObservableObject {
                 return
             }
 
-            let mode = DesktopNotificationPreferences.mode(in: defaults)
-            guard mode != .off else { return }
             guard !isMuted(workstreamID: event.workstreamID) else { return }
             guard let context = workstreamContext(for: event.workstreamID) else { return }
 
-            let body: String
-            if event.reason == AgentStateReason.permissionPrompt {
-                let format = NSLocalizedString(
+            let format = event.reason == AgentStateReason.permissionPrompt
+                ? NSLocalizedString(
                     "Coding Agent is waiting for approval in “%@”.",
                     comment: "System notification shown when an agent is waiting for tool permission approval"
                 )
-                body = String(format: format, context.displayName)
-            } else {
-                let format = NSLocalizedString(
+                : NSLocalizedString(
                     "Coding Agent needs your attention in “%@”.",
                     comment: "System notification shown when an agent is waiting for user input"
                 )
-                body = String(format: format, context.displayName)
-            }
-
-            if isAgentCurrentlyFocused(for: event.workstreamID) {
-                if macIdleSecondsProvider() >= Self.mobilePushIdleThresholdSeconds {
-                    sendMobilePush(context.projectName, body, event.workstreamID, .waiting)
-                }
-                return
-            }
+            let focused = isAgentCurrentlyFocused(for: event.workstreamID)
+            sendAgentPush(for: event, context: context, format: format, kind: .waiting, focused: focused)
+            guard !focused, DesktopNotificationPreferences.mode(in: defaults) != .off else { return }
 
             let now = nowProvider()
             lastHookNotificationAt[event.workstreamID] = now
@@ -539,7 +532,7 @@ final class AgentAttentionNotifier: ObservableObject {
                 eventID: event.id,
                 context: context,
                 title: context.projectName,
-                body: body,
+                body: String(format: format, context.displayName),
                 kind: .waiting
             )
 
@@ -554,11 +547,6 @@ final class AgentAttentionNotifier: ObservableObject {
                 return
             }
             guard event.reason != AgentStateReason.userCanceled else {
-                syncDockBadge()
-                return
-            }
-            let mode = DesktopNotificationPreferences.mode(in: defaults)
-            guard mode == .all else {
                 syncDockBadge()
                 return
             }
@@ -582,12 +570,9 @@ final class AgentAttentionNotifier: ObservableObject {
                     "Coding Agent finished in “%@”.",
                     comment: "System notification shown when an agent finishes a turn"
                 )
-            let body = String(format: format, context.displayName)
-
-            if isAgentCurrentlyFocused(for: event.workstreamID) {
-                if macIdleSecondsProvider() >= Self.mobilePushIdleThresholdSeconds {
-                    sendMobilePush(context.projectName, body, event.workstreamID, kind)
-                }
+            let focused = isAgentCurrentlyFocused(for: event.workstreamID)
+            sendAgentPush(for: event, context: context, format: format, kind: kind, focused: focused)
+            guard !focused, DesktopNotificationPreferences.mode(in: defaults) == .all else {
                 syncDockBadge()
                 return
             }
@@ -606,10 +591,30 @@ final class AgentAttentionNotifier: ObservableObject {
                 eventID: event.id,
                 context: context,
                 title: context.projectName,
-                body: body,
+                body: String(format: format, context.displayName),
                 kind: kind
             )
         }
+    }
+
+    /// The phone has its own opt-in. Keep task descriptions and terminal output off the lock screen.
+    private func sendAgentPush(
+        for event: AgentActivityEvent,
+        context: WorkstreamNotificationContext,
+        format: String,
+        kind: DesktopNotificationKind,
+        focused: Bool
+    ) {
+        guard !focused || macIdleSecondsProvider() >= Self.mobilePushIdleThresholdSeconds else { return }
+        let id = event.workstreamID
+        if event.reason == AgentStateReason.idlePrompt,
+           let last = lastMobileCompletionAt[id],
+           nowProvider().timeIntervalSince(last) < Self.idlePromptDedupWindow
+        {
+            return
+        }
+        if event.kind == .completed { lastMobileCompletionAt[id] = nowProvider() }
+        sendMobilePush(context.projectName, String(format: format, context.workstreamName), id, kind)
     }
 
     // MARK: - Terminal Notifications (OSC 9 / OSC 777 / Bell)
@@ -746,8 +751,9 @@ final class AgentAttentionNotifier: ObservableObject {
         let delivery = DesktopNotificationPreferences.delivery(in: defaults)
         let soundEnabled = DesktopNotificationPreferences.soundEnabled(in: defaults)
 
-        if kind != .test {
-            sendMobilePush(title, body, workstreamID, kind)
+        if kind == .terminal, let context, let workstreamID {
+            let format = NSLocalizedString("Terminal alert in “%@”.", comment: "")
+            sendMobilePush(context.projectName, String(format: format, context.workstreamName), workstreamID, kind)
         }
 
         if bounceDock,

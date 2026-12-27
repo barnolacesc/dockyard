@@ -14,11 +14,6 @@ enum WhatsNewCatalog {
                 bodyKey: "Inspect projects, workstreams, resources, and orphan tmux sessions from the terminal, safely preview and close idle workstreams while keeping files intact, message agents, and coordinate cooperative pauses over a private local socket."
             ),
             WhatsNewEntry(
-                symbol: "iphone.radiowaves.left.and.right",
-                titleKey: "Mobile Push Notifications (iOS PWA)",
-                bodyKey: "Receive native lock-screen push notifications on iPhone or browsers directly from your Mac using self-hosted Web Push (VAPID) with zero cloud dependencies."
-            ),
-            WhatsNewEntry(
                 symbol: "bolt.horizontal.fill",
                 titleKey: "Mobile Companion Quick Prompts",
                 bodyKey: "Send frequent commands like Continue, TL;DR, Recap, or ELI5 in one tap from the Mobile Companion bar, long-press to draft, or customize your own synced presets."
@@ -90,6 +85,11 @@ enum WhatsNewCatalog {
             ),
         ]),
         WhatsNewRelease(version: "0.2.9", entries: [
+            WhatsNewEntry(
+                symbol: "iphone.radiowaves.left.and.right",
+                titleKey: "Workstream alerts on iPhone",
+                bodyKey: "Add the HTTPS Companion to your Home Screen and tap the bell to enable alerts. Tap a notification to open its workstream."
+            ),
             WhatsNewEntry(
                 symbol: "rectangle.on.rectangle",
                 titleKey: "Floating Attention bar",

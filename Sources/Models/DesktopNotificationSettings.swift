@@ -84,7 +84,7 @@ enum DesktopNotificationDelivery: String, CaseIterable, Identifiable, Sendable {
 }
 
 /// Semantic kind of desktop notification for visual styling and copy.
-enum DesktopNotificationKind: Equatable, Sendable {
+enum DesktopNotificationKind: String, Equatable, Sendable {
     case waiting
     case completed
     case error
