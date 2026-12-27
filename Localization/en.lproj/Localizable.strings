@@ -1105,3 +1105,31 @@
 "Control whether local `dy` commands can inspect only or also close idle sessions, pause, and message workstreams over the private Unix socket." = "Control whether local `dy` commands can inspect only or also close idle sessions, pause, and message workstreams over the private Unix socket.";
 "Local Agent Coordination CLI (`dy`)" = "Local Agent Coordination CLI (`dy`)";
 "Inspect projects, workstreams, resources, and orphan tmux sessions from the terminal, safely preview and close idle workstreams while keeping files intact, message agents, and coordinate cooperative pauses over a private local socket." = "Inspect projects, workstreams, resources, and orphan tmux sessions from the terminal, safely preview and close idle workstreams while keeping files intact, message agents, and coordinate cooperative pauses over a private local socket.";
+
+/* System Permissions */
+"System Permissions" = "System Permissions";
+"Refresh permissions" = "Refresh permissions";
+"Signed build" = "Signed build";
+"Signed with %@. macOS permissions persist across rebuilds and updates." = "Signed with %@. macOS permissions persist across rebuilds and updates.";
+"Ad-hoc signed build" = "Ad-hoc signed build";
+"Unsigned build" = "Unsigned build";
+"Checking code signature…" = "Checking code signature…";
+"macOS, Keychain, and 1Password reset permissions after every rebuild. Run ./scripts/dev.sh setup-signing once, then reinstall to keep permissions across updates." = "macOS, Keychain, and 1Password reset permissions after every rebuild. Run ./scripts/dev.sh setup-signing once, then reinstall to keep permissions across updates.";
+"Could not inspect this build's code signature." = "Could not inspect this build's code signature.";
+"Copy Command" = "Copy Command";
+"Full Disk Access" = "Full Disk Access";
+"Recommended. Grants access to Desktop, Documents, Downloads, and other app data (such as 1Password) at once so macOS stops prompting for each directory." = "Recommended. Grants access to Desktop, Documents, Downloads, and other app data (such as 1Password) at once so macOS stops prompting for each directory.";
+"Accessibility" = "Accessibility";
+"Allows Dockyard and CLI tools running inside terminals to control UI elements and shortcuts." = "Allows Dockyard and CLI tools running inside terminals to control UI elements and shortcuts.";
+"Automation" = "Automation";
+"Allows Dockyard and terminal scripts to control other apps via AppleScript (for example Terminal during self-updates)." = "Allows Dockyard and terminal scripts to control other apps via AppleScript (for example Terminal during self-updates).";
+"Developer Tools" = "Developer Tools";
+"Allows terminals and agents to run locally built binaries with less Gatekeeper verification friction." = "Allows terminals and agents to run locally built binaries with less Gatekeeper verification friction.";
+"Allowed" = "Allowed";
+"Not allowed" = "Not allowed";
+"Unknown" = "Unknown";
+"Reveal App" = "Reveal App";
+"macOS does not allow apps to enable privacy permissions automatically. Grant them once in System Settings—if Dockyard is not listed yet, click Reveal App and drag it into the list." = "macOS does not allow apps to enable privacy permissions automatically. Grant them once in System Settings—if Dockyard is not listed yet, click Reveal App and drag it into the list.";
+"Coding Agent approval prompts (Claude, Codex, Antigravity) are configured separately under Coding Agent → Dangerously skip permissions." = "Coding Agent approval prompts (Claude, Codex, Antigravity) are configured separately under Coding Agent → Dangerously skip permissions.";
+"macOS Permissions & Stable Local Signing" = "macOS Permissions & Stable Local Signing";
+"Check Full Disk Access, Accessibility, Automation, and Developer Tools status in Settings with one-click links to System Settings, plus a local signing setup script so source builds keep macOS permissions across updates." = "Check Full Disk Access, Accessibility, Automation, and Developer Tools status in Settings with one-click links to System Settings, plus a local signing setup script so source builds keep macOS permissions across updates.";

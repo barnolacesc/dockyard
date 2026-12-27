@@ -7,6 +7,7 @@ public enum SettingsSectionID: String, CaseIterable, Sendable {
     case environment
     case general
     case notifications
+    case permissions
     case power
     case updates
     case mobileCompanion
@@ -18,6 +19,7 @@ public enum SettingsSectionID: String, CaseIterable, Sendable {
         case .environment: return "Environment"
         case .general: return "General"
         case .notifications: return "Notifications"
+        case .permissions: return "System Permissions"
         case .power: return "Power"
         case .updates: return "Updates"
         case .mobileCompanion: return "Mobile Companion"
@@ -31,6 +33,7 @@ public enum SettingsSectionID: String, CaseIterable, Sendable {
         case .environment: return ["Environment", "Entorn"]
         case .general: return ["General"]
         case .notifications: return ["Notifications", "Notificacions"]
+        case .permissions: return ["System Permissions", "Permissions", "Permisos del sistema", "Permisos"]
         case .power: return ["Power", "Energia"]
         case .updates: return ["Updates", "Actualitzacions"]
         case .mobileCompanion: return ["Mobile Companion", "Acompanyant mòbil"]
@@ -47,6 +50,8 @@ public enum SettingsSectionID: String, CaseIterable, Sendable {
             return ["preferences", "config", "defaults", "preferències", "configuració"]
         case .notifications:
             return ["notifications", "alerts", "banners", "desktop", "sound", "dock", "badge", "bounce", "bell", "notificacions", "avisos", "escriptori", "so"]
+        case .permissions:
+            return ["permissions", "privacy", "tcc", "files", "folders", "disk", "accessibility", "automation", "developer tools", "1password", "keychain", "github", "signing", "certificate", "ad-hoc", "permisos", "privacitat", "fitxers", "carpetes", "accessibilitat", "automatització", "firma", "certificat"]
         case .power:
             return ["energy", "battery", "sleep", "awake", "caffeinate", "idle", "energia", "repòs", "bateria"]
         case .updates:
@@ -101,6 +106,14 @@ public enum SettingsItemID: String, CaseIterable, Sendable {
     case notificationsDockBounce
     case notificationsDockBadge
     case notificationsSystemStatus
+
+    // MARK: - System Permissions
+
+    case permissionsSigning
+    case permissionsFullDiskAccess
+    case permissionsAccessibility
+    case permissionsAutomation
+    case permissionsDeveloperTools
 
     // MARK: - Power
 
@@ -222,6 +235,13 @@ public enum SettingsSearchRegistry {
             .notificationsDockBounce,
             .notificationsDockBadge,
             .notificationsSystemStatus,
+        ],
+        .permissions: [
+            .permissionsSigning,
+            .permissionsFullDiskAccess,
+            .permissionsAccessibility,
+            .permissionsAutomation,
+            .permissionsDeveloperTools,
         ],
         .power: [
             .powerKeepAwake,
@@ -499,6 +519,49 @@ public enum SettingsSearchRegistry {
             description: "Check macOS notification permission status, open System Settings, or send a test notification.",
             options: ["Send Test", "Open System Settings", "Allow…", "Envia una prova", "Obre Configuració del Sistema"],
             keywords: ["test notification", "permission", "system settings", "prova", "permisos", "estat", "notificacions"]
+        ),
+
+        // MARK: - System Permissions
+
+        .permissionsSigning: SettingsItemDefinition(
+            id: .permissionsSigning,
+            section: .permissions,
+            title: "Code signing stability",
+            description: "Shows whether this build has a stable signing identity so macOS, Keychain, and 1Password keep permissions across rebuilds.",
+            options: ["Signed build", "Ad-hoc signed build", "Copy Command", "Dockyard Local", "setup-signing"],
+            keywords: ["code signing", "ad-hoc", "adhoc", "certificate", "keychain", "1password", "gh", "github", "rebuilds", "firma", "certificat", "dockyard local"]
+        ),
+        .permissionsFullDiskAccess: SettingsItemDefinition(
+            id: .permissionsFullDiskAccess,
+            section: .permissions,
+            title: "Full Disk Access",
+            description: "Grants access to Desktop, Documents, Downloads, and other app data (such as 1Password) at once so macOS stops prompting for each directory.",
+            options: ["Allowed", "Not allowed", "Open System Settings", "Accés complet al disc", "Permès", "No permès"],
+            keywords: ["full disk access", "accés complet al disc", "files", "folders", "desktop", "documents", "downloads", "1password", "fitxers", "carpetes", "tcc", "privacy", "permisos"]
+        ),
+        .permissionsAccessibility: SettingsItemDefinition(
+            id: .permissionsAccessibility,
+            section: .permissions,
+            title: "Accessibility",
+            description: "Allows Dockyard and CLI tools running inside terminals to control UI elements and shortcuts.",
+            options: ["Allow…", "Open System Settings", "Allowed", "Not allowed", "Accessibilitat"],
+            keywords: ["accessibility", "accessibilitat", "ax", "shortcuts", "ui", "control", "privacy", "tcc", "permisos"]
+        ),
+        .permissionsAutomation: SettingsItemDefinition(
+            id: .permissionsAutomation,
+            section: .permissions,
+            title: "Automation",
+            description: "Allows Dockyard and terminal scripts to control other apps via AppleScript (for example Terminal during self-updates).",
+            options: ["Open System Settings", "Automatització"],
+            keywords: ["automation", "automatització", "applescript", "apple events", "terminal", "osascript", "privacy", "tcc"]
+        ),
+        .permissionsDeveloperTools: SettingsItemDefinition(
+            id: .permissionsDeveloperTools,
+            section: .permissions,
+            title: "Developer Tools",
+            description: "Allows terminals and agents to run locally built binaries with less Gatekeeper verification friction.",
+            options: ["Open System Settings", "Eines de desenvolupament"],
+            keywords: ["developer tools", "eines de desenvolupament", "gatekeeper", "binaries", "cli", "build", "privacy", "tcc"]
         ),
 
         // MARK: - Power

@@ -1105,3 +1105,31 @@
 "Control whether local `dy` commands can inspect only or also close idle sessions, pause, and message workstreams over the private Unix socket." = "Controla si les comandes locals de `dy` només poden consultar l'estat o també tancar sessions inactives, pausar i enviar missatges als workstreams mitjançant el socket Unix privat.";
 "Local Agent Coordination CLI (`dy`)" = "CLI local per coordinar agents (`dy`)";
 "Inspect projects, workstreams, resources, and orphan tmux sessions from the terminal, safely preview and close idle workstreams while keeping files intact, message agents, and coordinate cooperative pauses over a private local socket." = "Inspecciona projectes, workstreams, recursos i sessions residuals de tmux des del terminal, previsualitza i tanca de manera segura els workstreams inactius conservant els fitxers, envia missatges i coordina pauses cooperatives per un socket local privat.";
+
+/* Permisos del sistema */
+"System Permissions" = "Permisos del sistema";
+"Refresh permissions" = "Actualitza els permisos";
+"Signed build" = "Compilació firmada";
+"Signed with %@. macOS permissions persist across rebuilds and updates." = "Firmada amb %@. Els permisos de macOS es conserven entre recompilacions i actualitzacions.";
+"Ad-hoc signed build" = "Compilació amb firma ad-hoc";
+"Unsigned build" = "Compilació sense firma";
+"Checking code signature…" = "Comprovant la firma de codi…";
+"macOS, Keychain, and 1Password reset permissions after every rebuild. Run ./scripts/dev.sh setup-signing once, then reinstall to keep permissions across updates." = "macOS, el Clauer i 1Password reinicien els permisos després de cada recompilació. Executa ./scripts/dev.sh setup-signing una vegada i reinstal·la per conservar els permisos entre actualitzacions.";
+"Could not inspect this build's code signature." = "No s'ha pogut inspeccionar la firma de codi d'aquesta compilació.";
+"Copy Command" = "Copia la comanda";
+"Full Disk Access" = "Accés complet al disc";
+"Recommended. Grants access to Desktop, Documents, Downloads, and other app data (such as 1Password) at once so macOS stops prompting for each directory." = "Recomanat. Concedeix accés a l'Escriptori, Documents, Baixades i dades d'altres apps (com 1Password) d'un sol cop perquè macOS deixi de demanar permís per a cada directori.";
+"Accessibility" = "Accessibilitat";
+"Allows Dockyard and CLI tools running inside terminals to control UI elements and shortcuts." = "Permet que Dockyard i les eines CLI dins dels terminals controlin elements de la interfície i dreceres.";
+"Automation" = "Automatització";
+"Allows Dockyard and terminal scripts to control other apps via AppleScript (for example Terminal during self-updates)." = "Permet que Dockyard i els scripts de terminal controlin altres apps mitjançant AppleScript (per exemple Terminal durant les autoactualitzacions).";
+"Developer Tools" = "Eines de desenvolupament";
+"Allows terminals and agents to run locally built binaries with less Gatekeeper verification friction." = "Permet que els terminals i agents executin binaris compilats localment amb menys fricció de verificació de Gatekeeper.";
+"Allowed" = "Permès";
+"Not allowed" = "No permès";
+"Unknown" = "Desconegut";
+"Reveal App" = "Mostra l'app al Finder";
+"macOS does not allow apps to enable privacy permissions automatically. Grant them once in System Settings—if Dockyard is not listed yet, click Reveal App and drag it into the list." = "macOS no permet que les apps activin permisos de privacitat automàticament. Concedeix-los una vegada a Configuració del Sistema; si Dockyard encara no apareix a la llista, fes clic a Mostra l'app al Finder i arrossega-la-hi.";
+"Coding Agent approval prompts (Claude, Codex, Antigravity) are configured separately under Coding Agent → Dangerously skip permissions." = "Les confirmacions dels agents de codi (Claude, Codex, Antigravity) es configuren per separat a Agent de codi → Omiteix permisos perillosament.";
+"macOS Permissions & Stable Local Signing" = "Permisos de macOS i firma local estable";
+"Check Full Disk Access, Accessibility, Automation, and Developer Tools status in Settings with one-click links to System Settings, plus a local signing setup script so source builds keep macOS permissions across updates." = "Comprova l'estat d'Accés complet al disc, Accessibilitat, Automatització i Eines de desenvolupament a Configuració amb enllaços directes a Configuració del Sistema, més un script de firma local perquè les compilacions conservin els permisos entre actualitzacions.";

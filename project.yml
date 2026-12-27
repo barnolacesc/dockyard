@@ -154,7 +154,11 @@ targets:
           mkdir -p "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers"
           cp -f "${BUILT_PRODUCTS_DIR}/dy-run" "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/dy-run"
           chmod +x "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/dy-run"
-          codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY}" --timestamp --options=runtime --generate-entitlement-der "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/dy-run"
+          TIMESTAMP_FLAG="--timestamp=none"
+          case "${EXPANDED_CODE_SIGN_IDENTITY}" in
+            "Developer ID"*|"Apple "*) TIMESTAMP_FLAG="--timestamp" ;;
+          esac
+          codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY}" ${TIMESTAMP_FLAG} --options=runtime --generate-entitlement-der "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/dy-run"
         name: Bundle dy-run
         inputFiles:
           - $(BUILT_PRODUCTS_DIR)/dy-run
@@ -165,7 +169,11 @@ targets:
           mkdir -p "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers"
           cp -f "${BUILT_PRODUCTS_DIR}/dy-agent-state" "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/dy-agent-state"
           chmod +x "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/dy-agent-state"
-          codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY}" --timestamp --options=runtime --generate-entitlement-der "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/dy-agent-state"
+          TIMESTAMP_FLAG="--timestamp=none"
+          case "${EXPANDED_CODE_SIGN_IDENTITY}" in
+            "Developer ID"*|"Apple "*) TIMESTAMP_FLAG="--timestamp" ;;
+          esac
+          codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY}" ${TIMESTAMP_FLAG} --options=runtime --generate-entitlement-der "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/dy-agent-state"
         name: Bundle dy-agent-state
         inputFiles:
           - $(BUILT_PRODUCTS_DIR)/dy-agent-state

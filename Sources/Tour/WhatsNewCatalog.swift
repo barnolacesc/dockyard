@@ -121,6 +121,11 @@ enum WhatsNewCatalog {
                 titleKey: "Usage Meter Icons",
                 bodyKey: "The sidebar shows which provider’s usage you’re viewing, even when the sidebar is collapsed. Use the arrows in the expanded sidebar to switch providers."
             ),
+            WhatsNewEntry(
+                symbol: "lock.shield.fill",
+                titleKey: "macOS Permissions & Stable Local Signing",
+                bodyKey: "Check Full Disk Access, Accessibility, Automation, and Developer Tools status in Settings with one-click links to System Settings, plus a local signing setup script so source builds keep macOS permissions across updates."
+            ),
         ]),
         WhatsNewRelease(version: "0.2.6", entries: [
             WhatsNewEntry(

@@ -303,4 +303,27 @@ final class SettingsSearchFilterTests: XCTestCase {
             XCTAssertTrue(filter.matches(section: .environment), "Query '\(name)' should keep Environment visible")
         }
     }
+
+    func testSystemPermissionsSectionMatchesEnglishAndCatalanQueries() {
+        let filterFullDisk = SettingsFilter(query: "Full Disk Access")
+        XCTAssertTrue(filterFullDisk.matches(section: .permissions))
+        XCTAssertTrue(filterFullDisk.matches(item: .permissionsFullDiskAccess))
+
+        let filterAccessibility = SettingsFilter(query: "Accessibilitat")
+        XCTAssertTrue(filterAccessibility.matches(section: .permissions))
+        XCTAssertTrue(filterAccessibility.matches(item: .permissionsAccessibility))
+
+        let filterOnePassword = SettingsFilter(query: "1password")
+        XCTAssertTrue(filterOnePassword.matches(section: .permissions))
+        XCTAssertTrue(filterOnePassword.matches(item: .permissionsFullDiskAccess))
+        XCTAssertTrue(filterOnePassword.matches(item: .permissionsSigning))
+
+        let filterAdHoc = SettingsFilter(query: "ad-hoc")
+        XCTAssertTrue(filterAdHoc.matches(section: .permissions))
+        XCTAssertTrue(filterAdHoc.matches(item: .permissionsSigning))
+
+        let filterDevTools = SettingsFilter(query: "Developer Tools")
+        XCTAssertTrue(filterDevTools.matches(section: .permissions))
+        XCTAssertTrue(filterDevTools.matches(item: .permissionsDeveloperTools))
+    }
 }

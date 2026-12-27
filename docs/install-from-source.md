@@ -29,6 +29,24 @@ cd ghostty && zig build && cd ..
 
 `dev.sh` handles `xcodegen generate` automatically.
 
+## Keeping macOS permissions across rebuilds
+
+By default, local source builds use ad-hoc code signing (`-`), which changes
+the binary's hash on every rebuild and causes macOS TCC, Keychain (`gh`), and
+1Password to re-prompt for permissions after updates.
+
+Run this once to create a trusted local code-signing certificate (`"Dockyard Local"`)
+in your login keychain:
+
+```bash
+./scripts/dev.sh setup-signing
+./scripts/dev.sh install
+```
+
+Once signed with `"Dockyard Local"`, grant permissions (such as Full Disk Access
+and Accessibility) from **Settings → System Permissions** and they will persist
+across rebuilds and self-updates.
+
 ## Updates
 
 Dockyard detects that it was built from a source checkout and periodically
