@@ -1100,6 +1100,10 @@
 "Open Tabs in Sidebar" = "Pestanyes obertes a la barra lateral";
 "See open terminals, editors, browsers, and agent browsers directly under each workstream in the sidebar, and click any tab to jump straight to it." = "Consulta els terminals, editors, navegadors i navegadors d'agent oberts directament sota cada workstream a la barra lateral, i fes clic a qualsevol pestanya per saltar-hi directament.";
 
+/* Project Terminal */
+"Project Terminal in Sidebar" = "Terminal del projecte a la barra lateral";
+"See open project terminals directly under each project in the sidebar, with automatic provider icons when running Claude Code, Codex, Antigravity, OpenCode, or Pi." = "Consulta els terminals de projecte oberts directament sota cada projecte a la barra lateral, amb icones automàtiques del proveïdor quan executes Claude Code, Codex, Antigravity, OpenCode o Pi.";
+
 /* CLI local (`dy`) */
 "Update..." = "Actualitza...";
 "A legacy '%@' launcher was detected. Update to enable full local CLI commands." = "S'ha detectat un llançador '%@' antic. Actualitza'l per activar totes les comandes de la CLI local.";

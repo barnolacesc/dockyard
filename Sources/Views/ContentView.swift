@@ -556,7 +556,7 @@ struct ContentView: View {
             return
         }
         for project in projects {
-            let rootTerminalID = derivedUUID(from: project.id, salt: "project-root-terminal")
+            let rootTerminalID = ProjectTerminal.surfaceID(for: project.id)
             if rootTerminalID == exitedSurfaceID {
                 openProjectTerminalIDs.remove(project.id)
                 projectActiveTabs[project.id] = .overview
@@ -923,6 +923,8 @@ struct ContentView: View {
                 projectActiveTabs[projectID] = .terminal
                 selection = .project(projectID)
             },
+            openProjectTerminalIDs: openProjectTerminalIDs,
+            projectActiveTabs: projectActiveTabs,
             selectedUsageProvider: selectedUsageProvider,
             availableUsageProviders: availableUsageProviders,
             onPreviousUsageProvider: { cycleUsageProvider(direction: -1) },

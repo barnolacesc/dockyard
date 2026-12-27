@@ -1100,6 +1100,10 @@
 "Open Tabs in Sidebar" = "Open Tabs in Sidebar";
 "See open terminals, editors, browsers, and agent browsers directly under each workstream in the sidebar, and click any tab to jump straight to it." = "See open terminals, editors, browsers, and agent browsers directly under each workstream in the sidebar, and click any tab to jump straight to it.";
 
+/* Project Terminal */
+"Project Terminal in Sidebar" = "Project Terminal in Sidebar";
+"See open project terminals directly under each project in the sidebar, with automatic provider icons when running Claude Code, Codex, Antigravity, OpenCode, or Pi." = "See open project terminals directly under each project in the sidebar, with automatic provider icons when running Claude Code, Codex, Antigravity, OpenCode, or Pi.";
+
 /* Local CLI (`dy`) */
 "Update..." = "Update...";
 "A legacy '%@' launcher was detected. Update to enable full local CLI commands." = "A legacy '%@' launcher was detected. Update to enable full local CLI commands.";

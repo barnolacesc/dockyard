@@ -89,6 +89,9 @@ struct SidebarRail: View {
     var onSetProjectColor: ((UUID, ProjectColor?) -> Void)? = nil
     var onSetProjectIcon: ((UUID, String?) -> Void)? = nil
     var onDeleteProject: ((UUID) -> Void)? = nil
+    var openProjectTerminalIDs: Set<UUID> = []
+    var projectActiveTabs: [UUID: ProjectTab] = [:]
+    var onOpenProjectTerminal: (UUID) -> Void = { _ in }
     var selectedUsageProvider: UsageMeterProvider = .claude
     var availableUsageProviders: [UsageMeterProvider] = [.claude]
 
@@ -139,7 +142,7 @@ struct SidebarRail: View {
                         RailProjectTile(
                             label: sidebarRailProjectLabel(for: project, at: index),
                             icon: project.displayIcon,
-                            tooltip: projectDirectoryName(project),
+                            tooltip: projectTooltip(project),
                             isSelected: isSelectedProject,
                             status: projectStatus,
                             projectColor: project.color,
@@ -165,6 +168,16 @@ struct SidebarRail: View {
                         )
 
                         if isSelectedProject {
+                            if let terminal = surfaceCache.projectTerminalInfo(
+                                for: project.id,
+                                isOpen: openProjectTerminalIDs.contains(project.id),
+                                isActive: selection == .project(project.id) && projectActiveTabs[project.id] == .terminal
+                            ) {
+                                RailProjectTerminalTile(
+                                    terminal: terminal,
+                                    onSelect: { onOpenProjectTerminal(project.id) }
+                                )
+                            }
                             let sortedWorkstreams = sidebarRailSortedWorkstreams(project.workstreams)
                             ForEach(Array(sortedWorkstreams.enumerated()), id: \.element.id) { workstreamIndex, workstream in
                                 RailWorkstreamTile(
@@ -406,6 +419,18 @@ struct SidebarRail: View {
         return name.isEmpty ? project.name : name
     }
 
+    private func projectTooltip(_ project: Project) -> String {
+        let base = projectDirectoryName(project)
+        guard let terminal = surfaceCache.projectTerminalInfo(
+            for: project.id,
+            isOpen: openProjectTerminalIDs.contains(project.id),
+            isActive: selection == .project(project.id) && projectActiveTabs[project.id] == .terminal
+        ) else {
+            return base
+        }
+        return "\(base)\n\(terminal.displayTitle)"
+    }
+
     private func workstreamTooltip(_ workstream: Workstream) -> String {
         let base = appEnv.branchName(for: workstream.worktreePath) ?? "dy/\(workstream.name)"
         let openTabs = surfaceCache.openTabs(for: workstream.id)
@@ -507,6 +532,48 @@ private struct RailProjectTile: View {
                 }
             }
         }
+    }
+}
+
+private struct RailProjectTerminalTile: View {
+    let terminal: SidebarProjectTerminal
+    let onSelect: () -> Void
+
+    private var tileShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: DesignRadius.md, style: .continuous)
+    }
+
+    private var tooltipText: String {
+        if let detail = terminal.tooltipDetail, !detail.isEmpty {
+            return "\(terminal.displayTitle)\n\(detail)"
+        }
+        return terminal.displayTitle
+    }
+
+    var body: some View {
+        Button(action: onSelect) {
+            Group {
+                if let cli = terminal.detectedCLI {
+                    CodingCLIIcon(cli: cli, size: 13, useBrandColor: true)
+                } else {
+                    Image(systemName: "terminal")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(terminal.isActive ? Color.accentColor : .secondary)
+                }
+            }
+            .frame(width: 36, height: 28)
+            .background(terminal.isActive ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05), in: tileShape)
+            .overlay {
+                if terminal.isActive {
+                    tileShape.stroke(Color.accentColor, lineWidth: 1.5)
+                }
+            }
+            .frame(minWidth: 40, minHeight: 32)
+            .contentShape(Rectangle())
+        }
+        .pressable()
+        .help(tooltipText)
+        .accessibilityLabel(Text("\(NSLocalizedString("Project Terminal", comment: "Collapsed sidebar project terminal accessibility label")): \(terminal.displayTitle)"))
     }
 }
 

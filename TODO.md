@@ -20,6 +20,7 @@
 
 ## Bugs
 
+- [ ] Investigate why removing the selected Antigravity workstream with Cmd+Shift+W can leave a newly created tmux session for the removed workstream. Confirm that sidebar removal and CLI closure both stop the agent.
 - [x] Codex workstream isolation: resume only the thread reported by the workstream's lifecycle hooks; new and legacy workstreams start fresh. Stop registered owned process trees and revoke respawn eligibility on removal.
 - [ ] Investigate safe attribution of legacy orphaned Codex processes that predate launcher ownership records; do not terminate them based only on executable names or missing working directories.
 - [x] Issue prompt launch lifecycle: persist a receipt after successful CLI exit so tmux respawns omit the original prompt and failed launches retain it for retry.

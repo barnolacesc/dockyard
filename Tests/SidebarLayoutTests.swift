@@ -134,4 +134,34 @@ final class SidebarLayoutTests: XCTestCase {
         let withTabsSize = NSHostingView(rootView: withTabs.frame(width: 220)).fittingSize
         XCTAssertGreaterThan(withTabsSize.height, baselineSize.height)
     }
+
+    func testOpenProjectTerminalAddsSubRowBelowProject() {
+        let project = Project(
+            name: "dockyard",
+            directory: "~/repos/dockyard",
+            workstreams: [Workstream(name: "sidebar")]
+        )
+        let baseline = SidebarProjectRow(
+            project: project, isSelected: false, isExpanded: true, onToggle: {},
+            isGitRepo: true, onAdd: {}, onAddWithPermissions: {}, onAddWithoutPermissions: {},
+            onOpenTerminal: {}, onSetColor: { _ in }, onSetIcon: { _ in }, onOpenIconPicker: {}, onDelete: {}
+        )
+        let terminal = SidebarProjectTerminal(
+            projectID: project.id,
+            surfaceID: ProjectTerminal.surfaceID(for: project.id),
+            detectedCLI: .agy,
+            terminalTitle: "agy",
+            isActive: true
+        )
+        let withTerminal = SidebarProjectRow(
+            project: project, isSelected: true, isProjectRowSelected: true, openTerminal: terminal,
+            isExpanded: true, onToggle: {},
+            isGitRepo: true, onAdd: {}, onAddWithPermissions: {}, onAddWithoutPermissions: {},
+            onOpenTerminal: {}, onSetColor: { _ in }, onSetIcon: { _ in }, onOpenIconPicker: {}, onDelete: {}
+        )
+
+        let baselineSize = NSHostingView(rootView: baseline.frame(width: 200)).fittingSize
+        let withTerminalSize = NSHostingView(rootView: withTerminal.frame(width: 200)).fittingSize
+        XCTAssertGreaterThan(withTerminalSize.height, baselineSize.height)
+    }
 }

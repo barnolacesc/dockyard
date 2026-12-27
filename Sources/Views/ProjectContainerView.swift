@@ -20,7 +20,7 @@ struct ProjectContainerView: View {
     @EnvironmentObject private var surfaceCache: TerminalSurfaceCache
 
     private var surfaceID: UUID {
-        derivedUUID(from: project.id, salt: "project-root-terminal")
+        ProjectTerminal.surfaceID(for: project.id)
     }
 
     var body: some View {
@@ -42,7 +42,8 @@ struct ProjectContainerView: View {
                 SingleTerminalView(
                     surfaceID: surfaceID,
                     workstreamID: project.id,
-                    workingDirectory: project.directory
+                    workingDirectory: project.directory,
+                    environmentVars: [ProjectTerminal.surfaceIDEnvVar: surfaceID.uuidString]
                 )
             }
         }
@@ -92,7 +93,12 @@ struct ProjectContainerView: View {
     }
 
     private var tabBar: some View {
-        HStack(spacing: 0) {
+        let terminalInfo = surfaceCache.projectTerminalInfo(
+            for: project.id,
+            isOpen: isTerminalOpen,
+            isActive: activeTab == .terminal
+        )
+        return HStack(spacing: 0) {
             ProjectTabButton(
                 label: "Overview",
                 icon: "info.circle",
@@ -104,8 +110,11 @@ struct ProjectContainerView: View {
 
             if isTerminalOpen {
                 ProjectTabButton(
-                    label: "Terminal",
+                    labelText: terminalInfo?.detectedCLI?.displayName
+                        ?? terminalInfo?.displayTitle
+                        ?? NSLocalizedString("Terminal", comment: ""),
                     icon: "terminal",
+                    cli: terminalInfo?.detectedCLI,
                     shortcut: "2",
                     isActive: activeTab == .terminal,
                     onSelect: { activeTab = .terminal },
@@ -151,8 +160,10 @@ struct ProjectContainerView: View {
 }
 
 private struct ProjectTabButton: View {
-    let label: LocalizedStringKey
+    var label: LocalizedStringKey? = nil
+    var labelText: String? = nil
     let icon: String
+    var cli: CodingCLI? = nil
     var shortcut: String? = nil
     let isActive: Bool
     let onSelect: () -> Void
@@ -163,12 +174,23 @@ private struct ProjectTabButton: View {
     var body: some View {
         Button(action: onSelect) {
             HStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(.system(size: 11))
-                    .offset(y: 0.5)
-                Text(label)
-                    .font(.system(size: 12, weight: isActive ? .semibold : .regular))
-                    .lineLimit(1)
+                if let cli {
+                    CodingCLIIcon(cli: cli, size: 11, useBrandColor: true)
+                } else {
+                    Image(systemName: icon)
+                        .font(.system(size: 11))
+                        .offset(y: 0.5)
+                }
+                Group {
+                    if let labelText {
+                        Text(labelText)
+                    } else if let label {
+                        Text(label)
+                    }
+                }
+                .font(.system(size: 12, weight: isActive ? .semibold : .regular))
+                .lineLimit(1)
+                .truncationMode(.tail)
                 if let shortcut {
                     (Text(Image(systemName: "command")) + Text(shortcut))
                         .font(.system(size: 9))
