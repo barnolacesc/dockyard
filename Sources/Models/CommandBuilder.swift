@@ -396,20 +396,14 @@ enum CodingCLICommandBuilder {
         }
 
         if useTmux, cli.capabilities.supportsDockyardTmuxPersistence, let tmuxPath {
-            let session: String
-            switch cli {
-            case .codex:
-                session = TmuxSession.codexSessionName(workstreamID: workstreamID)
-            case .agy:
-                session = TmuxSession.agySessionName(workstreamID: workstreamID)
-            default:
-                session = TmuxSession.sessionName(project: projectName, workstream: workstreamName, role: "agent")
-            }
+            let session = TmuxSession.agentSessionName(
+                cli: cli, workstreamID: workstreamID, project: projectName, workstream: workstreamName
+            )
             let wrapped = TmuxSession.wrapCommand(
                 tmuxPath: tmuxPath,
                 sessionName: session,
                 command: command.finalCommand,
-                environmentVars: envVars,
+                environmentVars: envVars.merging(["DY_CODING_CLI": cli.rawValue]) { _, provider in provider },
                 respawnOnExit: true
             )
             return AgentLaunchCommand(

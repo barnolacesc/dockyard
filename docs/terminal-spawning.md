@@ -95,8 +95,11 @@ shell -lc "exec sh -c '
 Key details:
 
 - **Dedicated socket** `-L dockyard` isolates from the user's tmux.
-- **Session naming**: `dockyard/project/workstream/role` where role is
-  `agent`, `setup`, or `run`.
+- Codex and Antigravity use `dockyard/<workstream-uuid>/codex` and
+  `dockyard/<workstream-uuid>/agy`. Other providers use
+  `dockyard/<project>/<workstream>/agent`. Dockyard also records
+  `DY_WORKSTREAM_ID` and `DY_CODING_CLI` in the tmux agent session so a
+  rename or a change of provider can be checked during reconnection.
 - **`new-session -A`** attaches to an existing session if present, providing
   persistence across app restarts.
 - **Env vars** are passed via `-e` flags on the tmux command.
@@ -130,7 +133,25 @@ Surfaces are cached by UUID in `TerminalSurfaceCache`. IDs are deterministic:
 | Terminal tabs | `derived(workstreamID, "terminal-{count}")` |
 
 Run script generation increments on restart, forcing a new surface. Agent
-surfaces auto-respawn on close; terminal tabs close and remove themselves.
+surfaces auto-respawn on close. Terminal tabs close and remove themselves.
+
+## Reconnecting after an app restart
+
+When Tmux Mode is enabled, startup tool detection reads the live panes on the
+app's dedicated tmux socket. Dockyard matches each session to an open
+workstream and its configured provider, then creates a hidden terminal client
+for it. The selected project and tabs stay in place. Background connections
+use an attach-only command that checks the pane PID and session ID on the
+server. They never run setup scripts, launch a provider, or send an initial
+prompt. A workstream with no matching session stays unloaded until visited.
+Dead panes, ambiguous identities, run scripts and sessions for archived
+workstreams are skipped. The normal launch path still handles a workstream
+opened explicitly.
+
+The source updater checks live sessions again before restarting. It warns if
+an active Coding Agent lacks a verified tmux session or another terminal has
+a job that needs confirmation. Cancelling leaves the running app in place.
+Restarting macOS or stopping the tmux server ends those sessions.
 
 ## Workstream Creation to Running Terminal
 

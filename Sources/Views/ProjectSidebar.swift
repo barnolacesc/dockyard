@@ -623,7 +623,7 @@ struct ProjectSidebar: View {
 
     @ViewBuilder
     private var updateControl: some View {
-        if appUpdater.isChecking || appUpdater.isUpdating {
+        if appUpdater.isChecking || appUpdater.isUpdating || appUpdater.isPreparingRestart {
             ProgressView()
                 .controlSize(.mini)
                 .frame(width: 28, height: 30)
@@ -633,7 +633,7 @@ struct ProjectSidebar: View {
             let icon = restart ? "checkmark.circle.fill" : "arrow.up.circle.fill"
             Button {
                 if restart {
-                    appUpdater.restartToApplyUpdate()
+                    appUpdater.restartToApplyUpdate(environment: appEnv, cache: surfaceCache)
                 } else {
                     appUpdater.applyUpdate()
                 }

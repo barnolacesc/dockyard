@@ -39,6 +39,7 @@ struct TmuxClassificationResult: Sendable {
 
 enum TmuxInspector {
     static let defaultTimeoutSeconds: TimeInterval = 3.0
+    static let maximumOutputBytes = 1024 * 1024
 
     static func inspectAllSessions(
         tmuxPath: String?,
@@ -494,7 +495,7 @@ enum TmuxInspector {
             return nil
         }
 
-        let collector = BoundedPipeReader(handle: pipe.fileHandleForReading, maxBytes: 1024 * 1024)
+        let collector = BoundedPipeReader(handle: pipe.fileHandleForReading, maxBytes: maximumOutputBytes)
         collector.start()
 
         if exitSem.wait(timeout: .now() + timeout) == .timedOut {

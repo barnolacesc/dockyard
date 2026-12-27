@@ -86,6 +86,11 @@ enum WhatsNewCatalog {
         ]),
         WhatsNewRelease(version: "0.2.9", entries: [
             WhatsNewEntry(
+                symbol: "arrow.triangle.2.circlepath",
+                titleKey: "Keep Coding Agents running during updates",
+                bodyKey: "With Tmux Mode on, Dockyard reconnects to running Coding Agents across all projects when it reopens. You can leave each workstream on its current tab."
+            ),
+            WhatsNewEntry(
                 symbol: "iphone.radiowaves.left.and.right",
                 titleKey: "Workstream alerts on iPhone",
                 bodyKey: "Add the HTTPS Companion to your Home Screen and tap the bell to enable alerts. Tap a notification to open its workstream."

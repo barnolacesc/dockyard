@@ -921,7 +921,7 @@ struct SettingsView: View {
                         SettingToggle(
                             "Tmux Mode",
                             isOn: $tmuxMode,
-                            description: "Coding Agent sessions persist across app restarts. The Terminal tab is not affected. Sessions are lost on system restart."
+                            description: "Keep Coding Agents running when you quit Dockyard and reconnect them automatically when it opens. Terminal tabs and Mac restarts are excluded."
                         )
                         .disabled(!appEnv.toolStatus.tmux.isInstalled)
 

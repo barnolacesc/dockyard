@@ -41,6 +41,67 @@ private final class UpdateCheckProcessDouble: UpdateCheckProcess, @unchecked Sen
 }
 
 final class AppUpdaterTests: XCTestCase {
+    @MainActor
+    func testVerifiedAgentsRestartWithoutASecondQuitDialog() {
+        let agents: Set<UUID> = [UUID(), UUID()]
+        let impact = UpdateRestartImpact(activeAgents: agents, tmuxAgents: agents)
+        let restart = UpdateRestart()
+        var terminations = 0
+        restart.request(impact: impact, verified: agents, confirm: {
+            XCTFail("Healthy agents should not require confirmation")
+            return false
+        }, terminate: {
+            XCTAssertTrue(restart.requested)
+            terminations += 1
+            restart.request(impact: impact, verified: agents, confirm: { true }, terminate: { terminations += 1 })
+        })
+        XCTAssertEqual(terminations, 1)
+        XCTAssertFalse(restart.requested)
+    }
+
+    @MainActor
+    func testInterruptibleWorkCanCancelWithoutSchedulingALaterRelaunch() {
+        let agent = UUID()
+        let restart = UpdateRestart()
+        let impact = UpdateRestartImpact(activeAgents: [agent], tmuxAgents: [agent])
+        var confirmations = 0
+        var terminations = 0
+        for accepted in [false, true] {
+            restart.request(impact: impact, verified: [], confirm: {
+                confirmations += 1
+                XCTAssertFalse(restart.requested)
+                return accepted
+            }, terminate: {
+                XCTAssertTrue(restart.requested)
+                terminations += 1
+            })
+            XCTAssertFalse(restart.requested)
+            XCTAssertEqual(terminations, accepted ? 1 : 0)
+        }
+        XCTAssertEqual(confirmations, 2)
+    }
+
+    func testTerminalJobsAndDirectAgentsAreNeverProtectedByAnUnrelatedSession() {
+        let id = UUID()
+        XCTAssertFalse(UpdateRestartImpact().needsConfirmation(verified: []))
+        XCTAssertTrue(UpdateRestartImpact(hasOtherTerminalJobs: true).needsConfirmation(verified: [id]))
+        XCTAssertTrue(UpdateRestartImpact(activeAgents: [id]).needsConfirmation(verified: [id]))
+        let impact = UpdateRestartImpact(activeAgents: [id, UUID()], tmuxAgents: [id])
+        XCTAssertTrue(impact.needsConfirmation(verified: [id]))
+    }
+
+    func testRestartWarningIdentifiesOnlyTheAffectedWorkstreams() {
+        let direct = Workstream(name: "manual")
+        let stale = Workstream(name: "missing")
+        let protected = Workstream(name: "persisted")
+        let project = Project(name: "Example", directory: "/example", workstreams: [direct, stale, protected])
+        let impact = UpdateRestartImpact(activeAgents: [direct.id, stale.id, protected.id], tmuxAgents: [stale.id, protected.id])
+        let message = impact.confirmationMessage(verified: [direct.id, protected.id], projects: [project])
+        XCTAssertTrue(message.contains("Example / manual"))
+        XCTAssertTrue(message.contains("Example / missing"))
+        XCTAssertFalse(message.contains("Example / persisted"))
+    }
+
     func testSourceUpdateBuildsWithoutTerminatingRunningApp() {
         XCTAssertEqual(SourceUpdateBuildMode.resolve(configuration: "Debug"), "build")
         XCTAssertEqual(SourceUpdateBuildMode.resolve(configuration: "Release"), "install-bg")

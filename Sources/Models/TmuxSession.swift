@@ -27,6 +27,14 @@ enum TmuxSession {
         "\(AppConstants.appID)/\(workstreamID.uuidString.lowercased())/agy"
     }
 
+    static func agentSessionName(cli: CodingCLI, workstreamID: UUID, project: String, workstream: String) -> String {
+        switch cli {
+        case .codex: codexSessionName(workstreamID: workstreamID)
+        case .agy: agySessionName(workstreamID: workstreamID)
+        case .claude, .opencode, .pi: sessionName(project: project, workstream: workstream, role: "agent")
+        }
+    }
+
     /// Config strips all UI chrome (status bar, prefix key, keybindings) so tmux is
     /// invisible inside Dockyard, which manages the terminal directly.
     /// Sessions are still accessible from external terminals via:

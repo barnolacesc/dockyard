@@ -180,6 +180,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {
+        if UpdateRestart.shared.requested {
+            return AppUpdater.scheduleRelaunch() ? .terminateNow : .terminateCancel
+        }
         let confirmQuit = UserDefaults.standard.object(forKey: "dockyard.confirmQuit") as? Bool ?? true
         guard confirmQuit else { return .terminateNow }
         let projects = ProjectStore.load()
@@ -189,7 +192,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
         let alert = NSAlert()
         alert.messageText = NSLocalizedString("Quit Dockyard?", comment: "")
-        alert.informativeText = NSLocalizedString("Active workstreams will be stopped.", comment: "")
+        alert.informativeText = NSLocalizedString(
+            "Coding Agents running in tmux will keep working. Other terminal processes may stop.",
+            comment: "Quit confirmation"
+        )
         alert.alertStyle = .warning
         alert.addButton(withTitle: NSLocalizedString("Quit", comment: ""))
         alert.addButton(withTitle: NSLocalizedString("Cancel", comment: ""))
