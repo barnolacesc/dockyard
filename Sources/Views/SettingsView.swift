@@ -921,7 +921,7 @@ struct SettingsView: View {
                         SettingToggle(
                             "Tmux Mode",
                             isOn: $tmuxMode,
-                            description: "Keep Coding Agents running when you quit Dockyard and reconnect them automatically when it opens. Terminal tabs and Mac restarts are excluded."
+                            description: "Keep Coding Agents, project terminals and floating tabs running across Dockyard restarts. Enable this before opening them. Workstream terminal tabs are excluded. Restarting your Mac ends these sessions."
                         )
                         .disabled(!appEnv.toolStatus.tmux.isInstalled)
 

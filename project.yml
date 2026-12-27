@@ -86,6 +86,8 @@ targets:
         buildPhase: resources
       - path: Resources/notification.wav
         buildPhase: resources
+      - path: Resources/ghostty-no-display.conf
+        buildPhase: resources
       - path: Resources/Web
         type: folder
         buildPhase: resources

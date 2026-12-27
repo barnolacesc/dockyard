@@ -90,7 +90,7 @@ La pestanya Coding Agent executa Claude Code, Codex, OpenCode, Antigravity CLI o
 #### Configuració de l'agent {#agent-settings}
 
 - **Bypass permission prompts** — salta els diàlegs de confirmació. Útil si confies en el teu agent (i vius perillosament).
-- **Mode Tmux** — manté els agents de codi en marxa durant les actualitzacions de l’app. Quan tornes a obrir Dockyard, es reconnecta automàticament a les sessions actives de tots els projectes. Requereix tmux. Les sessions s’acaben si reinicies el Mac.
+- **Mode Tmux** — manté els agents de codi, els terminals de projecte i les pestanyes flotants en marxa durant les actualitzacions. Activa’l abans d’obrir-los. Dockyard es reconnecta automàticament, fins i tot si el terminal flotant estava minimitzat. No s’aplica a les pestanyes de terminal dels fluxos de treball. Requereix tmux. Les sessions s’acaben si reinicies el Mac.
 - **Auto-rename branch** — permet que l'agent canviï el nom de la branch per coincidir amb la tasca.
 - **Agent Teams** — coordinació multi-agent experimental, cortesia de Claude Code. Confiem en Anthropic, oi?
 

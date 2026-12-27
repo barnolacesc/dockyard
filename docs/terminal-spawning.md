@@ -131,6 +131,8 @@ Surfaces are cached by UUID in `TerminalSurfaceCache`. IDs are deterministic:
 | Setup | `derived(workstreamID, "env-setup-0")` |
 | Run | `derived(workstreamID, "env-run-{generation}")` |
 | Terminal tabs | `derived(workstreamID, "terminal-{count}")` |
+| Project terminal | `derived(projectID, "project-root-terminal")` |
+| Floating tab | A UUID saved with the panel's tab order |
 
 Run script generation increments on restart, forcing a new surface. Agent
 surfaces auto-respawn on close. Terminal tabs close and remove themselves.
@@ -148,9 +150,27 @@ Dead panes, ambiguous identities, run scripts and sessions for archived
 workstreams are skipped. The normal launch path still handles a workstream
 opened explicitly.
 
+Floating tabs persist their surface IDs, display order and selection. Each
+project remembers whether its root terminal is open and whether Overview
+is selected. With Tmux Mode on, these shells use the separate
+`dockyard-terminals` socket and `terminal-tmux.conf` with `remain-on-exit`
+off. A normal shell exit closes the tab. Closing a tab explicitly ends only
+its matching session. Minimizing the panel or quitting the app leaves the
+shell running.
+
+On launch, Dockyard attaches only saved terminals with a matching session
+name, surface marker and live pane. It never starts a missing shell in the
+background. A visible tab can start a fresh shell if its process has ended.
+Workstream terminal tabs and scripts keep their existing lifecycle.
+
+When no display is active at terminal startup, Dockyard loads a bundled
+Ghostty override for that launch to avoid requiring a Core Video display
+link. The user's Ghostty configuration stays unchanged.
+
 The source updater checks live sessions again before restarting. It warns if
-an active Coding Agent lacks a verified tmux session or another terminal has
-a job that needs confirmation. Cancelling leaves the running app in place.
+a protected terminal or Coding Agent lacks a verified tmux session, or if an
+unprotected terminal has a job that needs confirmation. Cancelling leaves the
+running app in place.
 Restarting macOS or stopping the tmux server ends those sessions.
 
 ## Workstream Creation to Running Terminal

@@ -41,6 +41,10 @@ enum TmuxSession {
     ///   tmux -L dockyard list-sessions
     ///   tmux -L dockyard attach-session -t <name>
     static var configContents: String {
+        configContents(remainOnExit: true)
+    }
+
+    private static func configContents(remainOnExit: Bool) -> String {
         """
         # Managed by \(AppConstants.appID). Do not edit.
         # Makes tmux act as a transparent session persistence wrapper.
@@ -66,7 +70,7 @@ enum TmuxSession {
         set -g alternate-screen on
         set -g aggressive-resize on
         set -g window-size latest
-        set -g remain-on-exit on
+        set -g remain-on-exit \(remainOnExit ? "on" : "off")
         set -g remain-on-exit-format ""
         # Scroll tmux's history buffer at 1 line per Ghostty scroll event,
         # without trapping empty panes in copy-mode.
@@ -83,16 +87,30 @@ enum TmuxSession {
     }
 
     /// Path to the minimal tmux config that makes tmux invisible.
-    static func configPath(in cacheDirectory: URL = AppConstants.cacheDirectory) -> String {
-        let url = cacheDirectory.appendingPathComponent("tmux.conf")
+    static func configPath(in cacheDirectory: URL = AppConstants.cacheDirectory, remainOnExit: Bool = true) -> String {
+        let url = cacheDirectory.appendingPathComponent(remainOnExit ? "tmux.conf" : "terminal-tmux.conf")
+        let contents = configContents(remainOnExit: remainOnExit)
         // Write config if missing or outdated
         let fm = FileManager.default
         try? fm.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
-        if readCachedConfig(at: url) == configContents {
+        if readCachedConfig(at: url) == contents {
             return url.path
         }
-        try? configContents.write(to: url, atomically: true, encoding: .utf8)
+        try? contents.write(to: url, atomically: true, encoding: .utf8)
         return url.path
+    }
+
+    static func isNumericID(_ value: String, prefix: Character) -> Bool {
+        value.first == prefix && value.count > 1 && value.dropFirst().allSatisfy { $0.isASCII && $0.isNumber }
+    }
+
+    /// Validate the observed pane again on the server. An attach must never create a new job.
+    static func attachCommand(tmuxPath: String, socket: String, sessionID: String, paneID: String, panePID: Int32) -> String {
+        let samePane = "#{&&:#{==:#{pane_pid},\(panePID)},#{==:#{session_id},\(sessionID)}}"
+        let alive = "#{&&:#{==:#{pane_dead},0},\(samePane)}"
+        let attach = "attach-session -E -t \(CommandBuilder.shellQuote(sessionID))"
+        let args = [tmuxPath, "-u", "-L", socket, "if-shell", "-F", "-t", paneID, alive, attach]
+        return args.map(CommandBuilder.shellQuote).joined(separator: " ")
     }
 
     static func readCachedConfig(

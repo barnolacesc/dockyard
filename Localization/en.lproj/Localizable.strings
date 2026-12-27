@@ -87,7 +87,7 @@
 "Quickly locate settings across all sections with instant, case-insensitive keyword filtering." = "Quickly locate settings across all sections with instant, case-insensitive keyword filtering.";
 "Session" = "Session";
 "Tmux Mode" = "Tmux Mode";
-"Keep Coding Agents running when you quit Dockyard and reconnect them automatically when it opens. Terminal tabs and Mac restarts are excluded." = "Keep Coding Agents running when you quit Dockyard and reconnect them automatically when it opens. Terminal tabs and Mac restarts are excluded.";
+"Keep Coding Agents, project terminals and floating tabs running across Dockyard restarts. Enable this before opening them. Workstream terminal tabs are excluded. Restarting your Mac ends these sessions." = "Keep Coding Agents, project terminals and floating tabs running across Dockyard restarts. Enable this before opening them. Workstream terminal tabs are excluded. Restarting your Mac ends these sessions.";
 "Language" = "Language";
 "System Default" = "System Default";
 "Restart the app for the language change to take effect." = "Restart the app for the language change to take effect.";
@@ -173,7 +173,7 @@
 
 /* Quit confirmation */
 "Quit Dockyard?" = "Quit Dockyard?";
-"Coding Agents running in tmux will keep working. Other terminal processes may stop." = "Coding Agents running in tmux will keep working. Other terminal processes may stop.";
+"Agents and terminals running in tmux will keep working. Other processes may stop." = "Agents and terminals running in tmux will keep working. Other processes may stop.";
 "Quit" = "Quit";
 "Confirm before quitting" = "Confirm before quitting";
 "Show shortcut hints while holding ⌘" = "Show shortcut hints while holding ⌘";
@@ -762,15 +762,15 @@
 "Update failed" = "Update failed";
 "The update could not be completed. See the log at %@ for details." = "The update could not be completed. See the log at %@ for details.";
 "Update Installed" = "Update Installed";
-"Your tabs will reopen. Coding Agents in tmux keep working and reconnect automatically." = "Your tabs will reopen. Coding Agents in tmux keep working and reconnect automatically.";
-"Your tabs will reopen. Coding Agents outside tmux stop when you restart." = "Your tabs will reopen. Coding Agents outside tmux stop when you restart.";
+"Your tabs will reopen. Agents and terminals in tmux will keep running and reconnect automatically." = "Your tabs will reopen. Agents and terminals in tmux will keep running and reconnect automatically.";
+"Your tabs will reopen. Agents and terminal commands outside tmux may stop." = "Your tabs will reopen. Agents and terminal commands outside tmux may stop.";
 "Restart with work in progress?" = "Restart with work in progress?";
 "These Coding Agents may stop when Dockyard restarts." = "These Coding Agents may stop when Dockyard restarts.";
 "Running terminal commands may stop." = "Running terminal commands may stop.";
 "Save your work before restarting." = "Save your work before restarting.";
 "Restart Anyway" = "Restart Anyway";
-"Keep Coding Agents running during updates" = "Keep Coding Agents running during updates";
-"With Tmux Mode on, Dockyard reconnects to running Coding Agents across all projects when it reopens. You can leave each workstream on its current tab." = "With Tmux Mode on, Dockyard reconnects to running Coding Agents across all projects when it reopens. You can leave each workstream on its current tab.";
+"Keep agents and terminals running during updates" = "Keep agents and terminals running during updates";
+"Turn on Tmux Mode before opening a Coding Agent, project terminal or floating tab. Dockyard reconnects to these sessions after an update, even when the floating terminal is minimized." = "Turn on Tmux Mode before opening a Coding Agent, project terminal or floating tab. Dockyard reconnects to these sessions after an update, even when the floating terminal is minimized.";
 "Restart Now" = "Restart Now";
 "Restart" = "Restart";
 "Restart Dockyard to apply the installed update" = "Restart Dockyard to apply the installed update";

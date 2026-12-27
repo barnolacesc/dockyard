@@ -54,7 +54,7 @@ Dockyard is a native macOS app built on [Ghostty](https://ghostty.org)'s GPU-ren
 
 - **Git Worktrees** &mdash; Each workstream gets its own branch and worktree. Switch between tasks without stashing.
 - **Selectable Coding CLI** &mdash; Run Claude Code, Codex, OpenCode, Antigravity CLI, or Pi in the Agent tab. Capabilities vary by CLI as documented below.
-- **Tmux Persistence** &mdash; Agent sessions survive app restarts via tmux on a dedicated socket.
+- **Tmux Persistence** &mdash; Coding Agents, floating tabs and project terminals can keep running while Dockyard restarts.
 - **Setup & Run Scripts** &mdash; Configure setup, run, and teardown scripts per project via `.dockyard.json`. Environment tab with split-pane terminals, Start/Rerun (⌘⇧⏎).
 - **Embedded Browser** &mdash; WKWebView tab with automatic port detection. The browser navigates to the port your run script opens.
 - **Floating Attention Bar** &mdash; Use your regular browser and reply to waiting agents from a movable bar above it.
@@ -169,15 +169,16 @@ Control happens over a private same-user Unix domain socket (`0600`) with Mobile
 
 ### Tmux Mode
 
-Enable **Tmux Mode** in Settings before starting a Coding Agent. When an update is ready, click **Restart Now**. The agents keep running on Dockyard’s dedicated tmux server while the app restarts. Dockyard reconnects to live sessions across all projects, even if you left a project overview or a browser tab selected.
+Enable **Tmux Mode** in Settings before opening a Coding Agent, a project terminal or a floating terminal tab. When an update is ready, click **Restart Now**. Dockyard reconnects to those running sessions across all projects, including background terminals and minimized floating tabs. It remembers the tab order and selection without replaying commands.
 
-Dockyard checks for work that could be interrupted and asks before restarting if it finds an unprotected agent or a busy terminal. Ordinary terminal tabs reopen without their running processes. Restarting the Mac ends tmux sessions. Removing or purging a workstream still stops its agent.
+Dockyard asks before restarting if it finds an unprotected agent, an unverified session or a busy terminal outside tmux. Extra terminal tabs inside a workstream reopen without their processes. Closing a project or floating terminal tab ends its session. Removing or purging a workstream stops its agent. Restarting your Mac ends tmux sessions.
 
 The tmux config strips all UI chrome (status bar, prefix key, keybindings) since Dockyard manages the terminal directly. Sessions are still fully accessible from any external terminal:
 
 ```bash
-# List active sessions
+# List Coding Agents, then floating and project terminals
 tmux -L dockyard list-sessions
+tmux -L dockyard-terminals list-sessions
 
 # Attach to a session
 tmux -L dockyard attach-session -t <session-name>

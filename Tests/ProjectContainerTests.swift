@@ -5,6 +5,28 @@
 import XCTest
 
 final class ProjectContainerTests: XCTestCase {
+    @MainActor
+    func testProjectTerminalPersistenceDistinguishesOverviewClosedAndRemovedProjects() throws {
+        let suite = "ProjectTerminalTabs-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let selected = UUID(), inBackground = UUID(), removed = UUID()
+        let tabs = ProjectTerminalTabs(defaults: defaults)
+        tabs.select(.terminal, for: inBackground)
+        tabs.select(.overview, for: inBackground)
+        tabs.select(.terminal, for: selected)
+        tabs.select(.terminal, for: removed)
+
+        let restored = ProjectTerminalTabs(defaults: defaults)
+        restored.retainProjects([selected, inBackground])
+        XCTAssertEqual(restored.tabs, [selected: .terminal, inBackground: .overview])
+        restored.close(selected)
+        restored.select(.overview, for: selected)
+        XCTAssertEqual(ProjectTerminalTabs(defaults: defaults).openIDs, [inBackground])
+        restored.close(inBackground)
+        XCTAssertTrue(ProjectTerminalTabs(defaults: defaults).openIDs.isEmpty)
+    }
+
     func testProjectTabEnumCases() {
         let tabs = ProjectTab.allCases
         XCTAssertEqual(tabs, [.overview, .terminal])

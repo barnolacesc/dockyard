@@ -241,15 +241,11 @@ struct FloatingTerminalPanel: View {
             titleBar
             Divider()
             if let activeID = state.activeTabID {
-                SingleTerminalView(
+                PersistentTerminalView(
                     surfaceID: activeID,
                     workstreamID: GlobalTerminalState.globalWorkstreamID,
                     workingDirectory: state.workingDirectory,
-                    command: nil,
-                    initialInput: nil,
-                    consumesInitialPrompt: false,
-                    isFocused: true,
-                    environmentVars: [:]
+                    isSelected: { state.isOpen && state.activeTabID == activeID }
                 )
                 .id(activeID)
             } else {
@@ -669,6 +665,8 @@ final class GlobalTerminalWindowController: NSObject, NSWindowDelegate {
 
         panel.hideTrafficLights()
 
+        // AppKit closes even hidden panels on quit. Only the explicit close controls
+        // may forget the tabs and end their shells, never a window teardown callback.
         let contentView = FloatingTerminalPanel(
             state: state,
             onClose: { [weak self, weak state] in
@@ -682,7 +680,11 @@ final class GlobalTerminalWindowController: NSObject, NSWindowDelegate {
         )
         .environmentObject(surfaceCache)
 
-        panel.contentView = NSHostingView(rootView: contentView)
+        // The panel owns its saved size and minimum bounds. Asking SwiftUI to
+        // resize it around the temporary loading view can loop during restoration.
+        let host = NSHostingView(rootView: contentView)
+        host.sizingOptions = []
+        panel.contentView = host
         self.panel = panel
     }
 
@@ -716,10 +718,5 @@ final class GlobalTerminalWindowController: NSObject, NSWindowDelegate {
         }
         state?.saveSize(panel.frame.size)
         state?.savePosition(panel.frame.origin)
-    }
-
-    func windowWillClose(_: Notification) {
-        guard let state, let surfaceCache else { return }
-        state.close(surfaceCache: surfaceCache)
     }
 }

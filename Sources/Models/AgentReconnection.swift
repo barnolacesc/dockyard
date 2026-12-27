@@ -51,10 +51,9 @@ struct AgentReconnection: Equatable, Sendable {
     /// Ask the server to check the original pane again immediately before attaching.
     /// A vanished or recreated target must never start a fresh agent in the background.
     func attachCommand(tmuxPath: String, socket: String = AppConstants.appID) -> String {
-        let samePane = "#{&&:#{==:#{pane_pid},\(session.panePID)},#{==:#{session_id},\(session.sessionID)}}"
-        let alive = "#{&&:#{==:#{pane_dead},0},\(samePane)}"
-        let attach = "attach-session -E -t \(CommandBuilder.shellQuote(session.sessionID))"
-        let args = [tmuxPath, "-u", "-L", socket, "if-shell", "-F", "-t", session.paneID, alive, attach]
-        return args.map(CommandBuilder.shellQuote).joined(separator: " ")
+        TmuxSession.attachCommand(
+            tmuxPath: tmuxPath, socket: socket, sessionID: session.sessionID,
+            paneID: session.paneID, panePID: session.panePID
+        )
     }
 }

@@ -179,6 +179,75 @@ final class GlobalTerminalTests: XCTestCase {
 
     // MARK: - Persistence Tests
 
+    @MainActor
+    func testAppKitPanelTeardownKeepsMinimizedTabsForRelaunch() {
+        let state = GlobalTerminalState(userDefaults: testDefaults)
+        let cache = TerminalSurfaceCache()
+        state.open(surfaceCache: cache)
+        let id = state.addNewTab(surfaceCache: cache)
+        state.minimize(surfaceCache: cache)
+        let expected = state.tabs
+        let controller = GlobalTerminalWindowController()
+        controller.setup(state: state, surfaceCache: cache)
+        let panel = GlobalTerminalPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 400),
+            styleMask: [.titled], backing: .buffered, defer: false
+        )
+        panel.isReleasedWhenClosed = false
+        panel.delegate = controller
+        panel.close()
+        let restored = GlobalTerminalState(userDefaults: testDefaults)
+        XCTAssertTrue(restored.isMinimized)
+        XCTAssertEqual(restored.tabs, expected)
+        XCTAssertEqual(restored.activeTabID, id)
+    }
+
+    @MainActor
+    func testRestoresTabIdentityOrderAndSelectionWhileMinimized() throws {
+        let state = GlobalTerminalState(userDefaults: testDefaults)
+        state.open()
+        let first = try XCTUnwrap(state.surfaceID)
+        let second = state.addNewTab()
+        let third = state.addNewTab()
+        state.selectTab(second)
+        state.minimize()
+
+        let restored = GlobalTerminalState(userDefaults: testDefaults)
+        XCTAssertTrue(restored.isMinimized)
+        XCTAssertEqual(restored.tabs, [first, second, third])
+        XCTAssertEqual(restored.surfaceID, second)
+        restored.closeTab(second)
+        restored.handleProcessTerminated(surfaceID: second)
+        let remaining = GlobalTerminalState(userDefaults: testDefaults)
+        XCTAssertEqual(remaining.tabs, [first, third])
+        XCTAssertEqual(remaining.surfaceID, third)
+        remaining.close()
+        let closed = GlobalTerminalState(userDefaults: testDefaults)
+        XCTAssertTrue(closed.tabs.isEmpty)
+        XCTAssertFalse(closed.isOpen)
+        closed.open()
+        XCTAssertFalse(try restored.tabs.contains(XCTUnwrap(closed.surfaceID)))
+    }
+
+    @MainActor
+    func testLegacyOrInvalidSnapshotGetsOneStableTabAndDuplicateIDsAreIgnored() throws {
+        testDefaults.set(true, forKey: "dockyard.globalTerminal.isOpen")
+        for data in [nil, Data("invalid".utf8), Data(repeating: 0, count: SidebarPersistence.maximumSnapshotBytes + 1)] {
+            testDefaults.set(data, forKey: "dockyard.globalTerminal.tabs")
+            let first = GlobalTerminalState(userDefaults: testDefaults)
+            XCTAssertEqual(first.tabs.count, 1)
+            XCTAssertEqual(GlobalTerminalState(userDefaults: testDefaults).tabs, first.tabs)
+        }
+        let id = UUID()
+        let data = try JSONSerialization.data(withJSONObject: [
+            "tabs": [id.uuidString, id.uuidString], "active": UUID().uuidString,
+        ])
+        testDefaults.set(data, forKey: "dockyard.globalTerminal.tabs")
+        let normalized = GlobalTerminalState(userDefaults: testDefaults)
+        XCTAssertEqual(normalized.tabs, [id])
+        XCTAssertEqual(normalized.surfaceID, id)
+    }
+
     /// Tests that custom panel position coordinates persist across state initializations.
     @MainActor
     func testPersistenceOfPosition() {

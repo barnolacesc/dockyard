@@ -87,8 +87,8 @@ enum WhatsNewCatalog {
         WhatsNewRelease(version: "0.2.9", entries: [
             WhatsNewEntry(
                 symbol: "arrow.triangle.2.circlepath",
-                titleKey: "Keep Coding Agents running during updates",
-                bodyKey: "With Tmux Mode on, Dockyard reconnects to running Coding Agents across all projects when it reopens. You can leave each workstream on its current tab."
+                titleKey: "Keep agents and terminals running during updates",
+                bodyKey: "Turn on Tmux Mode before opening a Coding Agent, project terminal or floating tab. Dockyard reconnects to these sessions after an update, even when the floating terminal is minimized."
             ),
             WhatsNewEntry(
                 symbol: "iphone.radiowaves.left.and.right",
