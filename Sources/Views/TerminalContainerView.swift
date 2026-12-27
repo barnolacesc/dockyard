@@ -1098,6 +1098,13 @@ struct TerminalContainerView: View {
         case .agent:
             if sessionMode == .waitingForTools || appEnv.isDetecting {
                 terminalLoadingView(message: "Checking terminal tools...")
+            } else if selectedCodingCLIPath == nil, surfaceCache.existingAgentView(for: agentID) != nil {
+                // A live session is usable even if an update moved the provider binary.
+                GeometryReader { geo in
+                    TerminalSurfaceHost(size: geo.size, focus: .always) {
+                        surfaceCache.existingAgentView(for: agentID)
+                    }
+                }
             } else if selectedCodingCLIPath == nil {
                 VStack(spacing: 16) {
                     Image(systemName: "sparkle")
@@ -1119,6 +1126,7 @@ struct TerminalContainerView: View {
                     workingDirectory: workingDirectory,
                     command: agentCommand,
                     consumesInitialPrompt: initialAgentPrompt != nil,
+                    isTmuxAgent: useTmux,
                     isFocused: true,
                     environmentVars: agentEnvironmentVars
                 )
@@ -1882,6 +1890,7 @@ struct TerminalContainerView: View {
                 workingDirectory: workingDirectory,
                 command: cmd,
                 consumesInitialPrompt: initialAgentPrompt != nil,
+                isTmuxAgent: useTmux,
                 environmentVars: agentEnvironmentVars
             )
         }
@@ -2955,6 +2964,7 @@ struct SingleTerminalView: View {
     var command: String?
     var initialInput: String? = nil
     var consumesInitialPrompt: Bool = false
+    var isTmuxAgent: Bool = false
     var isFocused: Bool = true
     var environmentVars: [String: String] = [:]
 
@@ -2977,6 +2987,7 @@ struct SingleTerminalView: View {
                         command: command,
                         initialInput: initialInput,
                         consumesInitialPrompt: consumesInitialPrompt,
+                        isTmuxAgent: isTmuxAgent,
                         environmentVars: environmentVars
                     )
                 }
@@ -3172,6 +3183,8 @@ final class TerminalSurfaceCache: ObservableObject {
     var respawnableIDs: Set<UUID> = []
     /// Guards against concurrent respawns for the same surface ID.
     private var respawning = Set<UUID>()
+    /// An attach-only client must never respawn an agent if the session disappears.
+    private var backgroundAttachments = Set<UUID>()
     /// Surface IDs where creation failed, with the command that was attempted.
     private(set) var failedSurfaces: [UUID: String] = [:]
     /// Tracks when each surface was created, for detecting immediate process death.
@@ -3187,6 +3200,7 @@ final class TerminalSurfaceCache: ObservableObject {
         var initialInput: String?
         let environmentVars: [String: String]
         let waitAfterCommand: Bool
+        let isTmuxAgent: Bool
     }
 
     private nonisolated(unsafe) var notificationObservers: [NSObjectProtocol] = []
@@ -3278,7 +3292,39 @@ final class TerminalSurfaceCache: ObservableObject {
         }
     }
 
-    func surface(for id: UUID, workstreamID: UUID, app: ghostty_app_t, workingDirectory: String, command: String? = nil, initialInput: String? = nil, consumesInitialPrompt: Bool = false, environmentVars: [String: String] = [:], waitAfterCommand: Bool = true) -> TerminalView {
+    func reconnectAgents(_ plan: [AgentReconnection], tmuxPath: String) {
+        guard let app = TerminalApp.shared.app else { return }
+        var changed = false
+        for item in plan {
+            let id = item.session.workstreamID
+            guard !isSurfaceCached(for: id) else { continue }
+            let view = surface(
+                for: id, workstreamID: id, app: app, workingDirectory: item.workingDirectory,
+                command: item.attachCommand(tmuxPath: tmuxPath), isTmuxAgent: true,
+                environmentVars: ["TMUX": "", "TMUX_PANE": ""], waitAfterCommand: false
+            )
+            guard view.surface != nil else {
+                discardAttachment(for: id)
+                continue
+            }
+            backgroundAttachments.insert(id)
+            view.setVisible(false)
+            changed = true
+        }
+        if changed { objectWillChange.send() }
+    }
+
+    /// Dropping an attach-only client must not terminate the provider or discard tab state.
+    private func discardAttachment(for id: UUID) {
+        backgroundAttachments.remove(id)
+        surfaces.removeValue(forKey: id)?.destroy()
+        surfaceParams.removeValue(forKey: id)
+        failedSurfaces.removeValue(forKey: id)
+        creationTimes.removeValue(forKey: id)
+        objectWillChange.send()
+    }
+
+    func surface(for id: UUID, workstreamID: UUID, app: ghostty_app_t, workingDirectory: String, command: String? = nil, initialInput: String? = nil, consumesInitialPrompt: Bool = false, isTmuxAgent: Bool = false, environmentVars: [String: String] = [:], waitAfterCommand: Bool = true) -> TerminalView {
         if environmentVars[ProjectTerminal.surfaceIDEnvVar] != nil, id == ProjectTerminal.surfaceID(for: workstreamID) {
             registerProjectTerminal(projectID: workstreamID, surfaceID: id)
         }
@@ -3288,6 +3334,16 @@ final class TerminalSurfaceCache: ObservableObject {
         if let existing = surfaces[id] {
             existing.surfaceID = id
             existing.workstreamID = workstreamID
+            // From the first explicit visit, use the normal launch parameters for
+            // future retries. Leave the live tmux process and its input untouched.
+            if let command, backgroundAttachments.remove(id) != nil {
+                surfaceParams[id] = SurfaceParams(
+                    workstreamID: workstreamID, workingDirectory: workingDirectory, command: command,
+                    initialInput: nil, environmentVars: environmentVars, waitAfterCommand: waitAfterCommand,
+                    isTmuxAgent: true
+                )
+                existing.setVisible(true)
+            }
             // Refresh the stored command (e.g. session name follows a branch
             // rename) so a future respawn uses the up-to-date invocation.
             if let command, var params = surfaceParams[id], params.command != command {
@@ -3300,7 +3356,7 @@ final class TerminalSurfaceCache: ObservableObject {
         view.surfaceID = id
         view.workstreamID = workstreamID
         surfaces[id] = view
-        surfaceParams[id] = SurfaceParams(workstreamID: workstreamID, workingDirectory: workingDirectory, command: command, initialInput: initialInput, environmentVars: environmentVars, waitAfterCommand: waitAfterCommand)
+        surfaceParams[id] = SurfaceParams(workstreamID: workstreamID, workingDirectory: workingDirectory, command: command, initialInput: initialInput, environmentVars: environmentVars, waitAfterCommand: waitAfterCommand, isTmuxAgent: isTmuxAgent)
         if view.surface == nil {
             logger.error("Surface creation failed for \(id, privacy: .public) command=\(command ?? "<shell>", privacy: .public)")
             failedSurfaces[id] = command ?? "(default shell)"
@@ -3400,6 +3456,7 @@ final class TerminalSurfaceCache: ObservableObject {
 
     /// Removes and destroys the terminal surface view for the given ID, cleaning up parameters and visibility tracking.
     func removeSurface(for id: UUID) {
+        backgroundAttachments.remove(id)
         if let projectID = trackedProjectTerminals.first(where: { $0.value == id })?.key {
             clearProjectTerminalTracking(for: projectID)
         }
@@ -3574,6 +3631,10 @@ final class TerminalSurfaceCache: ObservableObject {
 
     private func handleSurfaceClosed(_ closedView: TerminalView) {
         guard let (id, _) = surfaces.first(where: { $0.value === closedView }) else { return }
+        if backgroundAttachments.contains(id) {
+            discardAttachment(for: id)
+            return
+        }
 
         // Check if the surface died immediately after creation (launch failure).
         let diedImmediately: Bool
@@ -3638,6 +3699,20 @@ final class TerminalSurfaceCache: ObservableObject {
     /// Returns true if a live terminal surface exists for the given ID.
     func hasSurface(for id: UUID) -> Bool {
         surfaces[id]?.surface != nil
+    }
+
+    var updateRestartImpact: UpdateRestartImpact {
+        var impact = UpdateRestartImpact()
+        for (id, view) in surfaces {
+            guard let surface = view.surface, !ghostty_surface_process_exited(surface) else { continue }
+            if let params = surfaceParams[id], params.workstreamID == id, params.command != nil {
+                impact.activeAgents.insert(id)
+                if params.isTmuxAgent { impact.tmuxAgents.insert(id) }
+            } else if ghostty_surface_needs_confirm_quit(surface) {
+                impact.hasOtherTerminalJobs = true
+            }
+        }
+        return impact
     }
 
     /// Attention can borrow the running Coding Agent, but must never launch a

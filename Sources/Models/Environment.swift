@@ -179,12 +179,18 @@ final class AppEnvironment: ObservableObject {
         return body()
     }
 
-    func refresh() {
+    func refresh(onLiveAgents: (@MainActor @Sendable ([UUID: LiveAgentSession]) -> Void)? = nil) {
         commitChanges { isDetecting = true }
+        let reconnect = onLiveAgents != nil && UserDefaults.standard.bool(forKey: "dockyard.tmuxMode")
         Task.detached {
             let tools = ToolStatus.detect()
             let terminals = AppInfo.detectTerminals()
             let browsers = AppInfo.detectBrowsers()
+            let sessions = if reconnect, let path = tools.tmux.path {
+                LiveAgentSession.discover(tmuxPath: path)
+            } else {
+                [UUID: LiveAgentSession]()
+            }
             await MainActor.run {
                 self.commitChanges {
                     self.toolStatus = tools
@@ -192,6 +198,7 @@ final class AppEnvironment: ObservableObject {
                     self.installedBrowsers = browsers
                     self.isDetecting = false
                 }
+                onLiveAgents?(sessions)
             }
         }
     }

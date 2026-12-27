@@ -169,7 +169,9 @@ Control happens over a private same-user Unix domain socket (`0600`) with Mobile
 
 ### Tmux Mode
 
-When tmux mode is enabled (Settings > Terminal), Dockyard wraps Coding Agent sessions in tmux using a dedicated socket (`dockyard`). This keeps sessions alive across app restarts without interfering with your personal tmux setup.
+Enable **Tmux Mode** in Settings before starting a Coding Agent. When an update is ready, click **Restart Now**. The agents keep running on Dockyard’s dedicated tmux server while the app restarts. Dockyard reconnects to live sessions across all projects, even if you left a project overview or a browser tab selected.
+
+Dockyard checks for work that could be interrupted and asks before restarting if it finds an unprotected agent or a busy terminal. Ordinary terminal tabs reopen without their running processes. Restarting the Mac ends tmux sessions. Removing or purging a workstream still stops its agent.
 
 The tmux config strips all UI chrome (status bar, prefix key, keybindings) since Dockyard manages the terminal directly. Sessions are still fully accessible from any external terminal:
 

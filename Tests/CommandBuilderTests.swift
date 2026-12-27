@@ -511,6 +511,7 @@ final class CommandBuilderTests: XCTestCase {
         )
         XCTAssertTrue(command.finalCommand.contains(sessionName))
         XCTAssertTrue(command.finalCommand.contains("-e \"DY_WORKSTREAM=opencode-contract\""))
+        XCTAssertTrue(command.finalCommand.contains("-e \"DY_CODING_CLI=opencode\""))
         XCTAssertTrue(command.finalCommand.contains("/opt/homebrew/bin/opencode"))
         XCTAssertTrue(command.finalCommand.contains("set-hook pane-died"))
     }

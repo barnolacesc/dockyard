@@ -188,6 +188,7 @@ struct ContentView: View {
     @State private var projectActiveTabs: [UUID: ProjectTab] = [:]
     @State private var openProjectTerminalIDs: Set<UUID> = []
     @AppStorage("dockyard.codingCLI") private var codingCLIRaw: String = ""
+    @AppStorage("dockyard.tmuxMode") private var tmuxMode = false
     @AppStorage(SidebarMode.storageKey) private var sidebarModeRaw = SidebarMode.expanded.rawValue
     @AppStorage(SidebarMode.lastVisibleStorageKey) private var lastVisibleSidebarModeRaw = SidebarMode.expanded.rawValue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -473,13 +474,19 @@ struct ContentView: View {
             .onChange(of: projectList.items) { _, newValue in
                 handleProjectsChanged(newValue)
             }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                saveWork?.cancel()
+                ProjectStore.save(projects)
+            }
     }
 
     @ViewBuilder
     private var updateNotices: some View {
         if appUpdater.shouldPromptUpdateReady {
             UpdateInstalledNotice(
-                onRestart: { appUpdater.restartToApplyUpdate() },
+                canReconnect: tmuxMode && appEnvironment.toolStatus.tmux.isInstalled,
+                isPreparingRestart: appUpdater.isPreparingRestart,
+                onRestart: { appUpdater.restartToApplyUpdate(environment: appEnvironment, cache: surfaceCache) },
                 onDismiss: { appUpdater.shouldPromptUpdateReady = false }
             )
             .padding(16)
@@ -703,7 +710,16 @@ struct ContentView: View {
             .onAppear {
                 syncColumnVisibilityWithSidebarMode()
                 surfaceCache.seedPersistedTabSnapshots(for: Set(projects.flatMap(\.workstreams).map(\.id)))
-                appEnvironment.refresh()
+                appEnvironment.refresh { sessions in
+                    guard tmuxMode, !sessions.isEmpty, let path = appEnvironment.toolStatus.tmux.path else { return }
+                    // Resolve against current projects after discovery. A workstream might have
+                    // been removed or switched to another provider while tools were loading.
+                    let plan = AgentReconnection.plan(
+                        projects: projects, sessions: sessions,
+                        tools: appEnvironment.toolStatus, globalCLI: codingCLIRaw
+                    )
+                    surfaceCache.reconnectAgents(plan, tmuxPath: path)
+                }
                 appEnvironment.refreshAllRepoInfo(projects: projects)
                 appEnvironment.refreshPathValidity(projects: projects)
                 appEnvironment.fetchOrigin(projects: projects)
@@ -1163,6 +1179,8 @@ struct ContentView: View {
 }
 
 private struct UpdateInstalledNotice: View {
+    let canReconnect: Bool
+    let isPreparingRestart: Bool
     let onRestart: () -> Void
     let onDismiss: () -> Void
 
@@ -1177,15 +1195,22 @@ private struct UpdateInstalledNotice: View {
                 Text("Update Installed")
                     .font(.system(size: 13, weight: .semibold))
 
-                Text("The latest changes are ready. Restart Dockyard to apply them and see what's new.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Group {
+                    if canReconnect {
+                        Text("Your tabs will reopen. Coding Agents in tmux keep working and reconnect automatically.")
+                    } else {
+                        Text("Your tabs will reopen. Coding Agents outside tmux stop when you restart.")
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
 
-                Button("Restart & View What's New", action: onRestart)
+                Button("Restart Now", action: onRestart)
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
                     .pressable()
+                    .disabled(isPreparingRestart)
             }
 
             Button(action: onDismiss) {

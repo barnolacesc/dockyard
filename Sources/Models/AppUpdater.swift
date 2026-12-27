@@ -239,6 +239,53 @@ enum SourceUpdateBuildMode {
     }
 }
 
+/// Confirm only when a running terminal job or an unverified agent could be interrupted.
+struct UpdateRestartImpact: Equatable {
+    var activeAgents: Set<UUID> = []
+    var tmuxAgents: Set<UUID> = []
+    var hasOtherTerminalJobs = false
+
+    func agentsAtRisk(verified: Set<UUID>) -> Set<UUID> {
+        activeAgents.subtracting(tmuxAgents.intersection(verified))
+    }
+
+    func needsConfirmation(verified: Set<UUID>) -> Bool {
+        hasOtherTerminalJobs || !agentsAtRisk(verified: verified).isEmpty
+    }
+
+    func confirmationMessage(verified: Set<UUID>, projects: [Project]) -> String {
+        let atRisk = agentsAtRisk(verified: verified)
+        let names = projects.flatMap { project in
+            project.workstreams.filter { atRisk.contains($0.id) }.map { "\(project.name) / \($0.name)" }
+        }
+        var lines: [String] = []
+        if !atRisk.isEmpty {
+            lines.append(NSLocalizedString("These Coding Agents may stop when Dockyard restarts.", comment: "Update warning followed by workstream names"))
+            lines.append(contentsOf: names)
+        }
+        if hasOtherTerminalJobs {
+            lines.append(NSLocalizedString("Running terminal commands may stop.", comment: "Update warning"))
+        }
+        lines.append(NSLocalizedString("Save your work before restarting.", comment: "Update warning"))
+        return lines.joined(separator: "\n")
+    }
+}
+
+/// Scope the update intent to the synchronous AppKit termination request. If
+/// termination is cancelled, a later ordinary Quit must not relaunch the app.
+@MainActor
+final class UpdateRestart {
+    static let shared = UpdateRestart()
+    private(set) var requested = false
+
+    func request(impact: UpdateRestartImpact, verified: Set<UUID>, confirm: () -> Bool, terminate: () -> Void) {
+        guard !requested, !impact.needsConfirmation(verified: verified) || confirm() else { return }
+        requested = true
+        defer { requested = false }
+        terminate()
+    }
+}
+
 @MainActor
 final class AppUpdater: ObservableObject {
     nonisolated static let channelStorageKey = "dockyard.updateChannel"
@@ -260,6 +307,7 @@ final class AppUpdater: ObservableObject {
     @Published var isChecking: Bool = false
     @Published private(set) var isUpdating = false
     @Published private(set) var isUpdateReady = false
+    @Published private(set) var isPreparingRestart = false
     /// Set once per session when an update is first detected, so the UI can surface a
     /// one-time prompt instead of silently showing a small button.
     @Published var shouldPromptUpdate: Bool = false
@@ -456,9 +504,42 @@ final class AppUpdater: ObservableObject {
         }
     }
 
-    func restartToApplyUpdate() {
-        guard isUpdateReady else { return }
+    func restartToApplyUpdate(environment: AppEnvironment, cache: TerminalSurfaceCache) {
+        guard isUpdateReady, !isPreparingRestart else { return }
+        isPreparingRestart = true
+        Task {
+            defer { isPreparingRestart = false }
+            let defaults = UserDefaults.standard
+            let path = defaults.bool(forKey: "dockyard.tmuxMode") ? environment.toolStatus.tmux.path : nil
+            let sessions = await Task.detached(priority: .userInitiated) {
+                path.map { LiveAgentSession.discover(tmuxPath: $0) } ?? [:]
+            }.value
+            let projects = LiveDockyardRuntimeBridge.shared.currentProjects()
+            let plan = AgentReconnection.plan(
+                projects: projects,
+                sessions: defaults.bool(forKey: "dockyard.tmuxMode") ? sessions : [:],
+                tools: environment.toolStatus, globalCLI: defaults.string(forKey: "dockyard.codingCLI") ?? ""
+            )
+            let impact = cache.updateRestartImpact
+            let verified = Set(plan.map(\.session.workstreamID))
+            UpdateRestart.shared.request(
+                impact: impact, verified: verified,
+                confirm: {
+                    let alert = NSAlert()
+                    alert.messageText = NSLocalizedString("Restart with work in progress?", comment: "")
+                    alert.informativeText = impact.confirmationMessage(verified: verified, projects: projects)
+                    alert.alertStyle = .warning
+                    alert.addButton(withTitle: NSLocalizedString("Cancel", comment: ""))
+                    alert.addButton(withTitle: NSLocalizedString("Restart Anyway", comment: ""))
+                    return alert.runModal() == .alertSecondButtonReturn
+                },
+                terminate: { NSApp.terminate(nil) }
+            )
+        }
+    }
 
+    /// Only start the waiter once the update restart has been accepted.
+    static func scheduleRelaunch() -> Bool {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/nohup")
         process.arguments = [
@@ -476,7 +557,7 @@ final class AppUpdater: ObservableObject {
 
         do {
             try process.run()
-            NSApp.terminate(nil)
+            return true
         } catch {
             logger.error("Failed to relaunch after update: \(error.localizedDescription, privacy: .public)")
             let alert = NSAlert()
@@ -487,6 +568,7 @@ final class AppUpdater: ObservableObject {
             )
             alert.addButton(withTitle: NSLocalizedString("OK", comment: ""))
             alert.runModal()
+            return false
         }
     }
 }

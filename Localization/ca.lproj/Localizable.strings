@@ -87,7 +87,7 @@
 "Quickly locate settings across all sections with instant, case-insensitive keyword filtering." = "Troba ràpidament qualsevol paràmetre entre totes les seccions amb cerca instantània per paraules clau.";
 "Session" = "Sessió";
 "Tmux Mode" = "Mode Tmux";
-"Coding Agent sessions persist across app restarts. The Terminal tab is not affected. Sessions are lost on system restart." = "Les sessions de l'agent de codi es mantenen entre reinicis de l'aplicació. La pestanya Terminal no es veu afectada. Es perden en reiniciar el sistema.";
+"Keep Coding Agents running when you quit Dockyard and reconnect them automatically when it opens. Terminal tabs and Mac restarts are excluded." = "Mantén els agents de codi en marxa quan surtis de Dockyard i reconnecta’ls automàticament quan el tornis a obrir. No s’aplica a les pestanyes de terminal ni als reinicis del Mac.";
 "Language" = "Idioma";
 "System Default" = "Per defecte del sistema";
 "Restart the app for the language change to take effect." = "Reinicia l'aplicació perquè el canvi d'idioma tingui efecte.";
@@ -173,7 +173,7 @@
 
 /* Quit confirmation */
 "Quit Dockyard?" = "Sortir de Dockyard?";
-"Active workstreams will be stopped." = "Els fluxos de treball actius s'aturaran.";
+"Coding Agents running in tmux will keep working. Other terminal processes may stop." = "Els agents de codi que fan servir tmux continuaran treballant. La resta de processos del terminal es podrien aturar.";
 "Quit" = "Sortir";
 "Confirm before quitting" = "Confirma abans de sortir";
 "Show shortcut hints while holding ⌘" = "Mostra les dreceres mentre mantens premuda ⌘";
@@ -762,8 +762,16 @@
 "Update failed" = "L’actualització ha fallat";
 "The update could not be completed. See the log at %@ for details." = "No s’ha pogut completar l’actualització. Consulta el registre a %@ per obtenir més informació.";
 "Update Installed" = "Actualització instal·lada";
-"The latest changes are ready. Restart Dockyard to apply them and see what's new." = "Els últims canvis estan preparats. Reinicia Dockyard per aplicar-los i veure'n les novetats.";
-"Restart & View What's New" = "Reinicia i mostra les novetats";
+"Your tabs will reopen. Coding Agents in tmux keep working and reconnect automatically." = "Es tornaran a obrir les pestanyes. Els agents de codi que fan servir tmux continuaran treballant i es reconnectaran automàticament.";
+"Your tabs will reopen. Coding Agents outside tmux stop when you restart." = "Es tornaran a obrir les pestanyes. Els agents de codi que no fan servir tmux s’aturaran en reiniciar l’app.";
+"Restart with work in progress?" = "Vols reiniciar l’app amb feina en curs?";
+"These Coding Agents may stop when Dockyard restarts." = "Aquests agents de codi es podrien aturar en reiniciar Dockyard.";
+"Running terminal commands may stop." = "Les ordres que s’estan executant al terminal es podrien aturar.";
+"Save your work before restarting." = "Desa la feina abans de reiniciar l’app.";
+"Restart Anyway" = "Reinicia igualment";
+"Keep Coding Agents running during updates" = "Mantén els agents de codi en marxa durant les actualitzacions";
+"With Tmux Mode on, Dockyard reconnects to running Coding Agents across all projects when it reopens. You can leave each workstream on its current tab." = "Amb el mode Tmux activat, en tornar a obrir Dockyard es reconnecten els agents de codi en marxa de tots els projectes. Pots deixar cada flux de treball a la pestanya on eres.";
+"Restart Now" = "Reinicia ara";
 "Restart" = "Reinicia";
 "Restart Dockyard to apply the installed update" = "Reinicia Dockyard per aplicar l’actualització instal·lada";
 "Restart failed" = "El reinici ha fallat";

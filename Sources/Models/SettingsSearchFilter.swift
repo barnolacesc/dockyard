@@ -696,7 +696,7 @@ public enum SettingsSearchRegistry {
             id: .agentTmuxMode,
             section: .codingAgent,
             title: "Tmux Mode",
-            description: "Coding Agent sessions persist across app restarts. The Terminal tab is not affected. Sessions are lost on system restart. Requires tmux to be installed.",
+            description: "Keep Coding Agents running when you quit Dockyard and reconnect them automatically when it opens. Terminal tabs and Mac restarts are excluded. Requires tmux to be installed.",
             options: ["Persistent sessions", "tmux"],
             keywords: ["tmux mode", "mode tmux", "tmux", "persist", "restarts", "sessions", "background", "multiplexer"]
         ),

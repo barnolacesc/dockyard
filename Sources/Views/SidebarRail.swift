@@ -335,12 +335,12 @@ struct SidebarRail: View {
 
     @ViewBuilder
     private var updateButton: some View {
-        if appUpdater.isChecking || appUpdater.isUpdating {
+        if appUpdater.isChecking || appUpdater.isUpdating || appUpdater.isPreparingRestart {
             ProgressView()
                 .controlSize(.small)
                 .frame(minWidth: 40, minHeight: 40)
         } else if appUpdater.isUpdateReady {
-            Button(action: { appUpdater.restartToApplyUpdate() }) {
+            Button(action: { appUpdater.restartToApplyUpdate(environment: appEnv, cache: surfaceCache) }) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 17, weight: .medium))
                     .foregroundStyle(Color.accentColor)
