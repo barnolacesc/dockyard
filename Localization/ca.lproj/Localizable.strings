@@ -1116,3 +1116,31 @@
 "Control whether local `dy` commands can inspect only or also close idle sessions, pause, and message workstreams over the private Unix socket." = "Controla si les comandes locals de `dy` només poden consultar l'estat o també tancar sessions inactives, pausar i enviar missatges als workstreams mitjançant el socket Unix privat.";
 "Local Agent Coordination CLI (`dy`)" = "CLI local per coordinar agents (`dy`)";
 "Inspect projects, workstreams, resources, and orphan tmux sessions from the terminal, safely preview and close idle workstreams while keeping files intact, message agents, and coordinate cooperative pauses over a private local socket." = "Inspecciona projectes, workstreams, recursos i sessions residuals de tmux des del terminal, previsualitza i tanca de manera segura els workstreams inactius conservant els fitxers, envia missatges i coordina pauses cooperatives per un socket local privat.";
+
+/* Permisos del sistema */
+"System Permissions" = "Permisos del sistema";
+"Refresh permissions" = "Actualitza els permisos";
+"Signed build" = "Compilació signada";
+"Signed with %@." = "Signada amb %@.";
+"Ad-hoc signed build" = "Compilació amb signatura ad hoc";
+"Unsigned build" = "Compilació sense signatura";
+"Code signature unavailable" = "Signatura de codi no disponible";
+"macOS may ask for access again after a rebuild. For source builds, run ./scripts/dev.sh setup-signing in the repository to create a trusted local signing certificate, then reinstall." = "El macOS pot tornar a demanar accés després de recompilar. Si compiles des del codi font, executa ./scripts/dev.sh setup-signing al repositori per crear un certificat de signatura local de confiança i torna a instal·lar l’app.";
+"Could not inspect this build's code signature." = "No s'ha pogut inspeccionar la signatura de codi d'aquesta compilació.";
+"Copy Command" = "Copia la comanda";
+"Full Disk Access" = "Accés complet al disc";
+"Allows access to protected files, including data from other apps. The status shown here is an estimate. Confirm it in System Settings." = "Permet accedir a fitxers protegits, incloses dades d’altres apps. L’estat que es mostra és una estimació. Confirma’l a Configuració del Sistema.";
+"Accessibility" = "Accessibilitat";
+"Allows control of your Mac through the accessibility interface." = "Permet controlar el Mac mitjançant la interfície d’accessibilitat.";
+"Automation" = "Automatització";
+"Review which apps terminal scripts can control with AppleScript." = "Revisa quines apps poden controlar els scripts del terminal amb AppleScript.";
+"Developer Tools" = "Eines de desenvolupament";
+"Allows development software to run even when it does not meet the usual macOS security requirements." = "Permet executar programari de desenvolupament encara que no compleixi els requisits de seguretat habituals del macOS.";
+"Allowed" = "Permès";
+"Not allowed" = "No permès";
+"Unknown" = "Desconegut";
+"Reveal App" = "Mostra l'app al Finder";
+"Grant only the access you need. Use Reveal App to locate this copy in Finder if System Settings asks you to add it." = "Concedeix només els permisos que necessitis. Si Configuració del Sistema et demana que hi afegeixis l’app, fes clic a Mostra l’app al Finder per localitzar-la.";
+"You can manage Coding Agent approvals separately in Coding Agent settings." = "Pots gestionar les confirmacions de l’agent de codi per separat a la configuració de l’agent.";
+"macOS Permissions & Stable Local Signing" = "Permisos del macOS i signatura local estable";
+"Check your build’s signature and review macOS permissions in Settings. Source builds can reuse a local signing identity to reduce repeated prompts." = "Comprova la signatura de l’app i revisa els permisos del macOS a Configuració. Si compiles des del codi font, pots reutilitzar una identitat de signatura local per reduir les sol·licituds repetides.";

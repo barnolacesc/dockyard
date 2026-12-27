@@ -69,7 +69,9 @@ struct SettingsView: View {
     @AppStorage(CompanionServer.tokenStorageKey) private var companionToken: String = ""
     @ObservedObject private var companionServer = CompanionServer.shared
     @ObservedObject private var attentionNotifier = AgentAttentionNotifier.shared
+    @StateObject private var permissionsMonitor = SystemPermissionsMonitor()
     @State private var showingCompanionPairing: Bool = false
+    @State private var copiedSigningCommand: Bool = false
 
     @State private var launchAtLogin = LaunchAtLogin.isEnabled
 
@@ -123,9 +125,14 @@ struct SettingsView: View {
         .onAppear {
             isSearchFocused = true
             attentionNotifier.refreshAuthorizationState()
+            permissionsMonitor.refresh()
             if companionToken.isEmpty {
                 companionToken = companionServer.token
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            attentionNotifier.refreshAuthorizationState()
+            permissionsMonitor.refresh()
         }
         .alert("Clear project list?", isPresented: $showingClearConfirm) {
             Button("Cancel", role: .cancel) {}
@@ -567,6 +574,93 @@ struct SettingsView: View {
                 }
             }
 
+            // MARK: - System Permissions
+
+            if filter.matches(section: .permissions) {
+                Section {
+                    if filter.matches(item: .permissionsSigning) {
+                        codeSigningStatusRow
+                    }
+
+                    if filter.matches(item: .permissionsFullDiskAccess) {
+                        SystemPermissionRow(
+                            title: "Full Disk Access",
+                            description: "Allows access to protected files, including data from other apps. The status shown here is an estimate. Confirm it in System Settings.",
+                            status: permissionsMonitor.snapshot.fullDiskAccess,
+                            actionTitle: "Open System Settings"
+                        ) {
+                            permissionsMonitor.openSystemSettings(for: .fullDiskAccess)
+                        }
+                    }
+
+                    if filter.matches(item: .permissionsAccessibility) {
+                        SystemPermissionRow(
+                            title: "Accessibility",
+                            description: "Allows control of your Mac through the accessibility interface.",
+                            status: permissionsMonitor.snapshot.accessibility,
+                            actionTitle: permissionsMonitor.snapshot.accessibility == .granted ? "Open System Settings" : "Allow…"
+                        ) {
+                            permissionsMonitor.openSystemSettings(for: .accessibility)
+                        }
+                    }
+
+                    if filter.matches(item: .permissionsAutomation) {
+                        SystemPermissionRow(
+                            title: "Automation",
+                            description: "Review which apps terminal scripts can control with AppleScript.",
+                            status: permissionsMonitor.snapshot.automation,
+                            actionTitle: "Open System Settings"
+                        ) {
+                            permissionsMonitor.openSystemSettings(for: .automation)
+                        }
+                    }
+
+                    if filter.matches(item: .permissionsDeveloperTools) {
+                        SystemPermissionRow(
+                            title: "Developer Tools",
+                            description: "Allows development software to run even when it does not meet the usual macOS security requirements.",
+                            status: permissionsMonitor.snapshot.developerTools,
+                            actionTitle: "Open System Settings"
+                        ) {
+                            permissionsMonitor.openSystemSettings(for: .developerTools)
+                        }
+                    }
+
+                    HStack(alignment: .top, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Grant only the access you need. Use Reveal App to locate this copy in Finder if System Settings asks you to add it.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text("You can manage Coding Agent approvals separately in Coding Agent settings.")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                        }
+                        Spacer(minLength: 8)
+                        Button("Reveal App") {
+                            permissionsMonitor.revealAppInFinder()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                    .padding(.vertical, 2)
+                } header: {
+                    HStack {
+                        Text("System Permissions")
+                        Spacer()
+                        Button(action: { permissionsMonitor.refresh() }) {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.caption)
+                                .rotationEffect(.degrees(permissionsMonitor.isRefreshing ? 360 : 0))
+                                .frame(width: 28, height: 28)
+                                .animation(permissionsMonitor.isRefreshing && !reduceMotion ? .linear(duration: 0.8).repeatForever(autoreverses: false) : nil, value: permissionsMonitor.isRefreshing)
+                        }
+                        .pressable()
+                        .disabled(permissionsMonitor.isRefreshing)
+                        .accessibilityLabel(Text("Refresh permissions"))
+                    }
+                }
+            }
+
             // MARK: - Power
 
             if filter.matches(section: .power) {
@@ -966,6 +1060,91 @@ struct SettingsView: View {
         DesktopNotificationDelivery(rawValue: desktopNotificationDelivery) ?? .automatic
     }
 
+    private var codeSigningStatusRow: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: codeSigningSymbol)
+                .foregroundStyle(codeSigningTint)
+                .font(.system(size: 14, weight: .semibold))
+                .padding(.top, 2)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(codeSigningTitle)
+                    .font(.body)
+                Text(codeSigningSubtitle)
+                    .font(.caption)
+                    .foregroundStyle(permissionsMonitor.snapshot.signingStatus.isStable ? Color.secondary : DesignColor.statusWarning)
+            }
+
+            Spacer(minLength: 12)
+
+            if !permissionsMonitor.snapshot.signingStatus.isStable,
+               permissionsMonitor.snapshot.signingStatus != .unknown
+            {
+                Button(copiedSigningCommand ? "Copied" : "Copy Command") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(SystemPermissionsProbe.localSigningCommand, forType: .string)
+                    copiedSigningCommand = true
+                    Task {
+                        try? await Task.sleep(for: .seconds(2))
+                        copiedSigningCommand = false
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private var codeSigningSymbol: String {
+        switch permissionsMonitor.snapshot.signingStatus {
+        case .signed:
+            return "checkmark.seal.fill"
+        case .adHoc, .unsigned:
+            return "exclamationmark.triangle.fill"
+        case .unknown:
+            return "questionmark.circle"
+        }
+    }
+
+    private var codeSigningTint: Color {
+        switch permissionsMonitor.snapshot.signingStatus {
+        case .signed:
+            return DesignColor.statusSuccess
+        case .adHoc, .unsigned:
+            return DesignColor.statusWarning
+        case .unknown:
+            return .secondary
+        }
+    }
+
+    private var codeSigningTitle: String {
+        switch permissionsMonitor.snapshot.signingStatus {
+        case .signed:
+            return NSLocalizedString("Signed build", comment: "Code signing status: stable certificate")
+        case .adHoc:
+            return NSLocalizedString("Ad-hoc signed build", comment: "Code signing status: ad-hoc")
+        case .unsigned:
+            return NSLocalizedString("Unsigned build", comment: "Code signing status: unsigned")
+        case .unknown:
+            return NSLocalizedString("Code signature unavailable", comment: "Code signing status: unavailable")
+        }
+    }
+
+    private var codeSigningSubtitle: String {
+        switch permissionsMonitor.snapshot.signingStatus {
+        case let .signed(identity):
+            return String(
+                format: NSLocalizedString("Signed with %@.", comment: "Code signing subtitle: signed"),
+                identity
+            )
+        case .adHoc, .unsigned:
+            return NSLocalizedString("macOS may ask for access again after a rebuild. For source builds, run ./scripts/dev.sh setup-signing in the repository to create a trusted local signing certificate, then reinstall.", comment: "Code signing subtitle: ad-hoc or unsigned")
+        case .unknown:
+            return NSLocalizedString("Could not inspect this build's code signature.", comment: "Code signing subtitle: unknown")
+        }
+    }
+
     private var notificationStatusTint: Color {
         switch attentionNotifier.authorizationState {
         case .authorized, .provisional:
@@ -1147,6 +1326,75 @@ struct SettingsView: View {
         } else {
             UserDefaults.standard.set([code], forKey: "AppleLanguages")
         }
+    }
+}
+
+// MARK: - System Permission Row
+
+private struct SystemPermissionRow: View {
+    let title: LocalizedStringKey
+    let description: LocalizedStringKey
+    let status: SystemPermissionStatus
+    let actionTitle: LocalizedStringKey
+    let action: () -> Void
+
+    private var statusTint: Color {
+        switch status {
+        case .granted:
+            return DesignColor.statusSuccess
+        case .notGranted:
+            return DesignColor.statusWarning
+        case .manageInSystemSettings, .unknown:
+            return .secondary
+        }
+    }
+
+    private var statusBadgeText: LocalizedStringKey? {
+        switch status {
+        case .granted:
+            return "Allowed"
+        case .notGranted:
+            return "Not allowed"
+        case .manageInSystemSettings:
+            return nil
+        case .unknown:
+            return "Unknown"
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 10) {
+            Circle()
+                .fill(statusTint)
+                .frame(width: 8, height: 8)
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(title)
+                    if let statusBadgeText {
+                        Text(statusBadgeText)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(statusTint)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(statusTint.opacity(0.14))
+                            )
+                    }
+                }
+                Text(description)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer(minLength: 12)
+
+            Button(actionTitle, action: action)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+        }
+        .padding(.vertical, 2)
     }
 }
 

@@ -1116,3 +1116,31 @@
 "Control whether local `dy` commands can inspect only or also close idle sessions, pause, and message workstreams over the private Unix socket." = "Control whether local `dy` commands can inspect only or also close idle sessions, pause, and message workstreams over the private Unix socket.";
 "Local Agent Coordination CLI (`dy`)" = "Local Agent Coordination CLI (`dy`)";
 "Inspect projects, workstreams, resources, and orphan tmux sessions from the terminal, safely preview and close idle workstreams while keeping files intact, message agents, and coordinate cooperative pauses over a private local socket." = "Inspect projects, workstreams, resources, and orphan tmux sessions from the terminal, safely preview and close idle workstreams while keeping files intact, message agents, and coordinate cooperative pauses over a private local socket.";
+
+/* System Permissions */
+"System Permissions" = "System Permissions";
+"Refresh permissions" = "Refresh permissions";
+"Signed build" = "Signed build";
+"Signed with %@." = "Signed with %@.";
+"Ad-hoc signed build" = "Ad-hoc signed build";
+"Unsigned build" = "Unsigned build";
+"Code signature unavailable" = "Code signature unavailable";
+"macOS may ask for access again after a rebuild. For source builds, run ./scripts/dev.sh setup-signing in the repository to create a trusted local signing certificate, then reinstall." = "macOS may ask for access again after a rebuild. For source builds, run ./scripts/dev.sh setup-signing in the repository to create a trusted local signing certificate, then reinstall.";
+"Could not inspect this build's code signature." = "Could not inspect this build's code signature.";
+"Copy Command" = "Copy Command";
+"Full Disk Access" = "Full Disk Access";
+"Allows access to protected files, including data from other apps. The status shown here is an estimate. Confirm it in System Settings." = "Allows access to protected files, including data from other apps. The status shown here is an estimate. Confirm it in System Settings.";
+"Accessibility" = "Accessibility";
+"Allows control of your Mac through the accessibility interface." = "Allows control of your Mac through the accessibility interface.";
+"Automation" = "Automation";
+"Review which apps terminal scripts can control with AppleScript." = "Review which apps terminal scripts can control with AppleScript.";
+"Developer Tools" = "Developer Tools";
+"Allows development software to run even when it does not meet the usual macOS security requirements." = "Allows development software to run even when it does not meet the usual macOS security requirements.";
+"Allowed" = "Allowed";
+"Not allowed" = "Not allowed";
+"Unknown" = "Unknown";
+"Reveal App" = "Reveal App";
+"Grant only the access you need. Use Reveal App to locate this copy in Finder if System Settings asks you to add it." = "Grant only the access you need. Use Reveal App to locate this copy in Finder if System Settings asks you to add it.";
+"You can manage Coding Agent approvals separately in Coding Agent settings." = "You can manage Coding Agent approvals separately in Coding Agent settings.";
+"macOS Permissions & Stable Local Signing" = "macOS Permissions & Stable Local Signing";
+"Check your build’s signature and review macOS permissions in Settings. Source builds can reuse a local signing identity to reduce repeated prompts." = "Check your build’s signature and review macOS permissions in Settings. Source builds can reuse a local signing identity to reduce repeated prompts.";

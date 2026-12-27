@@ -20,6 +20,7 @@ settings:
     CODE_SIGN_IDENTITY: "-"
     CODE_SIGN_STYLE: Manual
     CODE_SIGNING_REQUIRED: "NO"
+    DY_HELPER_TIMESTAMP: "--timestamp"
 
 
 packages:
@@ -154,7 +155,7 @@ targets:
           mkdir -p "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers"
           cp -f "${BUILT_PRODUCTS_DIR}/dy-run" "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/dy-run"
           chmod +x "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/dy-run"
-          codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY}" --timestamp --options=runtime --generate-entitlement-der "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/dy-run"
+          codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY}" "${DY_HELPER_TIMESTAMP}" --options=runtime --generate-entitlement-der "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/dy-run"
         name: Bundle dy-run
         inputFiles:
           - $(BUILT_PRODUCTS_DIR)/dy-run
@@ -165,7 +166,7 @@ targets:
           mkdir -p "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers"
           cp -f "${BUILT_PRODUCTS_DIR}/dy-agent-state" "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/dy-agent-state"
           chmod +x "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/dy-agent-state"
-          codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY}" --timestamp --options=runtime --generate-entitlement-der "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/dy-agent-state"
+          codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY}" "${DY_HELPER_TIMESTAMP}" --options=runtime --generate-entitlement-der "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/dy-agent-state"
         name: Bundle dy-agent-state
         inputFiles:
           - $(BUILT_PRODUCTS_DIR)/dy-agent-state
@@ -176,7 +177,7 @@ targets:
           mkdir -p "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers"
           cp -f "${BUILT_PRODUCTS_DIR}/dy-cli" "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/dy-cli"
           chmod +x "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/dy-cli"
-          codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY}" --timestamp --options=runtime --generate-entitlement-der "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/dy-cli"
+          codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY}" "${DY_HELPER_TIMESTAMP}" --options=runtime --generate-entitlement-der "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/dy-cli"
         name: Bundle dy-cli
         inputFiles:
           - $(BUILT_PRODUCTS_DIR)/dy-cli

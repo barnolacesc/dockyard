@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ABOUTME: Development convenience script for Dockyard.
-# ABOUTME: Usage: ./scripts/dev.sh [build|run|test|clean|release|install]
+# ABOUTME: Usage: ./scripts/dev.sh [build|run|test|clean|release|install|setup-signing]
 
 set -e
 
@@ -28,14 +28,47 @@ ensure_appcommit() {
   bash scripts/gen-appcommit.sh
 }
 
+resolve_local_sign_identity() {
+  if [ -n "${DY_LOCAL_SIGN_IDENTITY:-}" ]; then
+    echo "$DY_LOCAL_SIGN_IDENTITY"
+    return
+  fi
+  if security find-identity -v -p codesigning 2>/dev/null | grep -q '"Dockyard Local"'; then
+    echo "Dockyard Local"
+  else
+    echo "-"
+  fi
+}
+
+# Xcode passes a certificate hash to helper build phases. Decide whether to use
+# the timestamp service here, while the local identity name is still available.
+configure_local_signing() {
+  LOCAL_SIGN_IDENTITY=$(resolve_local_sign_identity)
+  LOCAL_CODESIGN_FLAGS="${1:-}"
+  DY_HELPER_TIMESTAMP="--timestamp"
+  case "$LOCAL_SIGN_IDENTITY" in
+    "-"|"Dockyard Local")
+      DY_HELPER_TIMESTAMP="--timestamp=none"
+      LOCAL_CODESIGN_FLAGS="${LOCAL_CODESIGN_FLAGS:+$LOCAL_CODESIGN_FLAGS }--timestamp=none"
+      ;;
+  esac
+}
+
 case "${1:-build}" in
+  setup-signing)
+    bash scripts/setup-local-signing.sh
+    ;;
   build)
     ensure_ghostty_resources
     ensure_appcommit
     [ -x "$(command -v xcodegen)" ] && xcodegen generate
+    configure_local_signing
     xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Debug \
       -derivedDataPath "$BUILD_DIR" -clonedSourcePackagesDirPath "$SPM_CACHE" \
       -skipPackagePluginValidation \
+      CODE_SIGN_IDENTITY="$LOCAL_SIGN_IDENTITY" \
+      DY_HELPER_TIMESTAMP="$DY_HELPER_TIMESTAMP" \
+      OTHER_CODE_SIGN_FLAGS="$LOCAL_CODESIGN_FLAGS" \
       CURRENT_PROJECT_VERSION="$(git rev-parse --short HEAD)" build
     ;;
   run)
@@ -67,9 +100,13 @@ case "${1:-build}" in
     ensure_ghostty_resources
     ensure_appcommit
     [ -x "$(command -v xcodegen)" ] && xcodegen generate
+    configure_local_signing
     xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Debug \
       -derivedDataPath "$BUILD_DIR" -clonedSourcePackagesDirPath "$SPM_CACHE" \
       -skipPackagePluginValidation \
+      CODE_SIGN_IDENTITY="$LOCAL_SIGN_IDENTITY" \
+      DY_HELPER_TIMESTAMP="$DY_HELPER_TIMESTAMP" \
+      OTHER_CODE_SIGN_FLAGS="$LOCAL_CODESIGN_FLAGS" \
       CURRENT_PROJECT_VERSION="$(git rev-parse --short HEAD)" build
     pkill -xf ".*/Contents/MacOS/$APP_NAME" 2>/dev/null || true
     sleep 0.5
@@ -107,14 +144,7 @@ case "${1:-build}" in
     ensure_ghostty_resources
     ensure_appcommit
     xcodegen generate
-    LOCAL_SIGN_IDENTITY="${DY_LOCAL_SIGN_IDENTITY:-}"
-    if [ -z "$LOCAL_SIGN_IDENTITY" ]; then
-      if security find-identity -v -p codesigning 2>/dev/null | grep -q '"Dockyard Local"'; then
-        LOCAL_SIGN_IDENTITY="Dockyard Local"
-      else
-        LOCAL_SIGN_IDENTITY="-"
-      fi
-    fi
+    configure_local_signing "--options=runtime"
     xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Release \
       -derivedDataPath "$RELEASE_DIR" -clonedSourcePackagesDirPath "$SPM_CACHE" \
       -skipPackagePluginValidation \
@@ -125,7 +155,8 @@ case "${1:-build}" in
       ENABLE_HARDENED_RUNTIME=YES \
       CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO \
       CODE_SIGN_ENTITLEMENTS=Resources/dy-local.entitlements \
-      OTHER_CODE_SIGN_FLAGS="--options=runtime" \
+      DY_HELPER_TIMESTAMP="$DY_HELPER_TIMESTAMP" \
+      OTHER_CODE_SIGN_FLAGS="$LOCAL_CODESIGN_FLAGS" \
       build
     APP_BUNDLE="$RELEASE_DIR/Build/Products/Release/Dockyard.app"
     echo "==> Release build at: $APP_BUNDLE (signed with: $LOCAL_SIGN_IDENTITY)"
@@ -196,6 +227,7 @@ case "${1:-build}" in
     echo "  release  Build Release matching CI (hardened runtime)"
     echo "  release --run  Build and run Release"
     echo "  install  Build local release, install to /Applications, and run"
+    echo "  setup-signing  Create a trusted 'Dockyard Local' code signing certificate in the login keychain"
     echo "  clean    Clean build artifacts"
     ;;
 esac
