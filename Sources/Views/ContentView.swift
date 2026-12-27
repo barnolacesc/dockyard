@@ -330,6 +330,7 @@ struct ContentView: View {
                     projectName: project.name,
                     workstreamName: workstream.name,
                     initialAgentPrompt: workstream.initialAgentPrompt,
+                    agentModel: workstream.agentModel,
                     bypassPermissions: bypassPermissionsBinding,
                     workstreamCodingCLI: codingCLIBinding,
                     isActive: true,
@@ -718,6 +719,11 @@ struct ContentView: View {
                 }
                 GlobalTerminalWindowController.shared.setup(state: globalTerminalState, surfaceCache: surfaceCache)
                 CompanionServer.shared.attachAppEnvironment(appEnvironment)
+                LiveDockyardRuntimeBridge.shared.attach(
+                    projectList: projectList,
+                    appEnvironment: appEnvironment,
+                    surfaceCache: surfaceCache
+                )
                 checkWhatsNewGate()
             }
             .onChange(of: sidebarModeRaw) { _, _ in

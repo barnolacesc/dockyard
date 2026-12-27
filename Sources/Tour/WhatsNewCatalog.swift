@@ -9,6 +9,11 @@ enum WhatsNewCatalog {
     static let releases: [WhatsNewRelease] = [
         WhatsNewRelease(version: "0.3.0", entries: [
             WhatsNewEntry(
+                symbol: "terminal.fill",
+                titleKey: "Local Agent Coordination CLI (`dy`)",
+                bodyKey: "Inspect projects, workstreams, resources, and orphan tmux sessions from the terminal, safely preview and close idle workstreams while keeping files intact, message agents, and coordinate cooperative pauses over a private local socket."
+            ),
+            WhatsNewEntry(
                 symbol: "bolt.horizontal.fill",
                 titleKey: "Mobile Companion Quick Prompts",
                 bodyKey: "Send frequent commands like Continue, TL;DR, Recap, or ELI5 in one tap from the Mobile Companion bar, long-press to draft, or customize your own synced presets."
@@ -95,6 +100,11 @@ enum WhatsNewCatalog {
                 symbol: "textformat.size",
                 titleKey: "More readable mobile terminals",
                 bodyKey: "Open a terminal directly from the inbox, adjust text size and line wrapping, and use the arrow keys above the iPhone keyboard."
+            ),
+            WhatsNewEntry(
+                symbol: "terminal",
+                titleKey: "Terminal and model choices on iPhone",
+                bodyKey: "Open a workstream in Terminal, check its latest commands or choose an agent and model when creating a workstream."
             ),
             WhatsNewEntry(
                 symbol: "rectangle.stack",

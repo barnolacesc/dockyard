@@ -6,50 +6,31 @@ import Foundation
 import SwiftUI
 
 enum CLIInstallationValidator {
-    static let maximumScriptBytes = 64 * 1024
+    static let maximumScriptBytes = CLILauncherTemplate.maximumScriptBytes
+
+    static func inspectLauncher(
+        atPath path: String,
+        urlScheme: String = AppConstants.urlScheme,
+        fileManager: FileManager = .default
+    ) -> CLILauncherInspection {
+        CLILauncherTemplate.inspect(atPath: path, urlScheme: urlScheme, fileManager: fileManager)
+    }
 
     static func isValidLauncher(
         atPath path: String,
         urlScheme: String = AppConstants.urlScheme,
         fileManager: FileManager = .default
     ) -> Bool {
-        guard fileManager.isExecutableFile(atPath: path) else { return false }
+        let status = CLILauncherTemplate.inspect(atPath: path, urlScheme: urlScheme, fileManager: fileManager).status
+        return status == .current || status == .legacyScript
+    }
 
-        let descriptor = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
-        guard descriptor >= 0 else { return false }
-        defer { close(descriptor) }
-
-        var metadata = stat()
-        guard fstat(descriptor, &metadata) == 0,
-              (metadata.st_mode & S_IFMT) == S_IFREG,
-              metadata.st_size >= 0,
-              metadata.st_size <= off_t(maximumScriptBytes)
-        else {
-            return false
-        }
-
-        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
-        var data = Data()
-        data.reserveCapacity(Int(metadata.st_size))
-
-        do {
-            while data.count <= maximumScriptBytes {
-                let remaining = maximumScriptBytes + 1 - data.count
-                let chunkSize = min(64 * 1024, remaining)
-                guard chunkSize > 0 else { break }
-                guard let chunk = try handle.read(upToCount: chunkSize), !chunk.isEmpty else { break }
-                data.append(chunk)
-            }
-        } catch {
-            return false
-        }
-
-        guard data.count <= maximumScriptBytes,
-              let contents = String(data: data, encoding: .utf8)
-        else {
-            return false
-        }
-        return contents.contains(urlScheme)
+    static func isCurrentLauncher(
+        atPath path: String,
+        urlScheme: String = AppConstants.urlScheme,
+        fileManager: FileManager = .default
+    ) -> Bool {
+        CLILauncherTemplate.inspect(atPath: path, urlScheme: urlScheme, fileManager: fileManager).status == .current
     }
 }
 
@@ -97,12 +78,15 @@ struct SettingsView: View {
     @EnvironmentObject private var shortcutHints: ShortcutHintController
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingClearConfirm = false
+    @AppStorage(CLIAccessPolicy.modeStorageKey) private var cliControlModeRaw: String = CLIControlMode.full.rawValue
+    @AppStorage(CLIAccessPolicy.respectWorktreeRestrictionKey) private var cliRespectWorktreeRestriction: Bool = false
     #if DEBUG
         private static let cliName = "ff-debug"
     #else
         private static let cliName = "dy"
     #endif
-    @State private var cliInstalled = Self.isCliCorrectlyInstalled()
+    @State private var cliInspection = Self.currentCLIInspection()
+    private var cliInstalled: Bool { cliInspection.status == .current }
 
     private var selectedCodingCLI: CodingCLI {
         appEnv.toolStatus.resolvedCodingCLI(storedValue: codingCLIRaw)
@@ -309,12 +293,34 @@ struct SettingsView: View {
 
                     if filter.matches(item: .envInstallCLI) {
                         LabeledContent(String(format: NSLocalizedString("Install '%@' command", comment: ""), Self.cliName)) {
-                            Button(cliInstalled ? "Installed" : "Install...", action: installCLI)
+                            Button(cliInstallButtonTitle, action: installCLI)
                                 .disabled(cliInstalled)
                         }
-                        Text(cliInstalled
-                            ? String(format: NSLocalizedString("The '%@' command is installed and ready to use.", comment: ""), Self.cliName)
-                            : String(format: NSLocalizedString("Install the '%@' command to open directories in %@ from any terminal.", comment: ""), Self.cliName, AppConstants.appName))
+                        Text(cliInstallDescription)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    if filter.matches(item: .envCLIControl) {
+                        LabeledContent("Local CLI control") {
+                            HStack(spacing: 8) {
+                                Picker("", selection: $cliControlModeRaw) {
+                                    Text("Full control").tag(CLIControlMode.full.rawValue)
+                                    Text("Read-only").tag(CLIControlMode.readOnly.rawValue)
+                                    Text("Disabled").tag(CLIControlMode.disabled.rawValue)
+                                }
+                                .labelsHidden()
+                                .frame(width: 150)
+
+                                if cliControlModeRaw == CLIControlMode.full.rawValue {
+                                    Button("Revoke Control") {
+                                        cliControlModeRaw = CLIControlMode.readOnly.rawValue
+                                    }
+                                    .controlSize(.small)
+                                }
+                            }
+                        }
+                        Text("Control whether local `dy` commands can inspect only or also close idle sessions, pause, and message workstreams over the private Unix socket.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -1060,17 +1066,34 @@ struct SettingsView: View {
         (UpdateChannel(rawValue: updateChannel) ?? .releases).description
     }
 
+    private var cliInstallButtonTitle: LocalizedStringKey {
+        switch cliInspection.status {
+        case .current: "Installed"
+        case .legacyScript, .legacySymlink: "Update..."
+        case .notInstalled, .invalid: "Install..."
+        }
+    }
+
+    private var cliInstallDescription: String {
+        switch cliInspection.status {
+        case .current:
+            return String(format: NSLocalizedString("The '%@' command is installed and ready to use.", comment: ""), Self.cliName)
+        case .legacyScript, .legacySymlink:
+            return String(format: NSLocalizedString("A legacy '%@' launcher was detected. Update to enable full local CLI commands.", comment: ""), Self.cliName)
+        case .notInstalled, .invalid:
+            return String(format: NSLocalizedString("Install the '%@' command to open directories and manage workstreams in %@ from any terminal.", comment: ""), Self.cliName, AppConstants.appName)
+        }
+    }
+
     private func installCLI() {
-        let script = """
-        #!/bin/bash
-        DIR="${1:-.}"
-        RESOLVED=$(cd "$DIR" 2>/dev/null && pwd)
-        [ -z "$RESOLVED" ] && echo "Error: directory '$DIR' not found" >&2 && exit 1
-        open "\(AppConstants.urlScheme)://$RESOLVED"
-        """
-        let tempPath = NSTemporaryDirectory() + Self.cliName
+        let script = CLILauncherTemplate.render(
+            urlScheme: AppConstants.urlScheme,
+            appName: AppConstants.appName
+        )
+        let tempPath = NSTemporaryDirectory() + Self.cliName + "-\(UUID().uuidString)"
         try? script.write(toFile: tempPath, atomically: true, encoding: .utf8)
         chmod(tempPath, 0o755)
+        defer { try? FileManager.default.removeItem(atPath: tempPath) }
         installWithPrivileges(source: tempPath)
     }
 
@@ -1078,12 +1101,13 @@ struct SettingsView: View {
         let destination = "/usr/local/bin/\(Self.cliName)"
         let quotedSource = source.replacingOccurrences(of: "'", with: "'\\''")
         let quotedDest = destination.replacingOccurrences(of: "'", with: "'\\''")
-        let script = "do shell script \"install -m 755 '\(quotedSource)' '\(quotedDest)'\" with administrator privileges"
+        // Remove any legacy symlink before installing the unified regular launcher file.
+        let script = "do shell script \"mkdir -p /usr/local/bin && rm -f '\(quotedDest)' && install -m 755 '\(quotedSource)' '\(quotedDest)'\" with administrator privileges"
         if let appleScript = NSAppleScript(source: script) {
             var error: NSDictionary?
             appleScript.executeAndReturnError(&error)
             if error == nil {
-                cliInstalled = true
+                cliInspection = Self.currentCLIInspection()
             }
         }
     }
@@ -1092,10 +1116,10 @@ struct SettingsView: View {
         Darwin.chmod(path, mode)
     }
 
-    /// Check if the CLI is installed and points to a valid script that opens this app.
-    private static func isCliCorrectlyInstalled() -> Bool {
+    /// Inspect whether the CLI is installed with the unified launcher.
+    private static func currentCLIInspection() -> CLILauncherInspection {
         let path = "/usr/local/bin/\(cliName)"
-        return CLIInstallationValidator.isValidLauncher(atPath: path)
+        return CLIInstallationValidator.inspectLauncher(atPath: path)
     }
 
     private func applyAppearance(_ mode: String) {

@@ -114,6 +114,157 @@ const mobileTest = (title, run) => test(title, {
   assert.deepEqual(fixture.errors, []);
 });
 
+mobileTest('a task opens its terminal first with recent commands and expandable details one tap away', async (page, fixture) => {
+  const commands = ['git log -1', 'printf "<script>literal text</script>"', 'npm test'];
+  const detailRequests = [];
+  await page.route('**/activity?*', route => {
+    const url = new URL(route.request().url());
+    detailRequests.push(url.searchParams.get('details'));
+    return route.fulfill({ json: {
+      tmuxActive: true, capturedAt: new Date().toISOString(), lines: ['Tests passed'],
+      recentCommands: url.pathname.includes(secondId) ? [] : commands
+    } });
+  });
+  await page.locator('.inbox-card').first().tap();
+  await page.waitForSelector('.term-line');
+  assert.equal(await page.getAttribute('#tab-terminal', 'aria-selected'), 'true');
+  assert.ok(await page.isHidden('#panel-overview'));
+  await page.getByRole('tab', { name: 'Commands' }).tap();
+  await page.waitForSelector('#command-list code');
+  assert.deepEqual(await page.locator('#command-list code').allTextContents(), commands);
+  assert.equal(await page.locator('#command-list script').count(), 0);
+  assert.ok(await page.isHidden('#command-output'));
+  assert.ok(await page.isHidden('#btn-open-terminal'));
+  assert.ok(detailRequests.length && detailRequests.every(flag => flag === '0'));
+  await Promise.all([
+    page.waitForResponse(r => r.url().includes('/activity?') && new URL(r.url()).searchParams.get('details') === '1'),
+    page.tap('#session-details summary')
+  ]);
+  await page.waitForSelector('#btn-open-terminal');
+  await page.tap('#btn-open-terminal');
+  await page.waitForSelector('#panel-terminal');
+  await page.tap('#back-inbox-btn');
+  await page.locator('.inbox-card').last().tap();
+  await page.waitForFunction(() => document.getElementById('terminal-mirror').textContent === 'Other task');
+  await page.tap('#tab-overview');
+  await page.waitForSelector('#command-output');
+  assert.equal(await page.textContent('#command-heading'), 'Latest output');
+  assert.equal(await page.textContent('#command-output'), 'Tests passed');
+  assert.equal(await page.locator('#command-list code').count(), 0);
+  assert.equal(await page.locator('#session-details').evaluate(el => el.open), false);
+  assert.deepEqual(fixture.inputs, []);
+});
+
+mobileTest('the same pending decision is accessible in both views and never carries over to another task', async (page, fixture) => {
+  Object.assign(fixture.status.projects[0].workstreams[0], {
+    agentState: 'waiting', capabilities: { supportsLivePermissionControl: true }
+  });
+  await page.reload();
+  await page.locator('.inbox-card').filter({ hasText: 'A mobile task' }).tap();
+  await page.waitForSelector('.term-line');
+  assert.ok(await page.isVisible('#btn-approve'));
+  assert.ok(await page.isVisible('#btn-deny'));
+  await page.tap('#tab-overview');
+  assert.ok(await page.isVisible('#btn-approve'));
+  assert.equal(await page.locator('#btn-approve').count(), 1);
+  await page.tap('#back-inbox-btn');
+  await page.locator('.inbox-card').filter({ hasText: 'Another task' }).tap();
+  await page.waitForSelector('.term-line');
+  assert.ok(await page.isHidden('#task-approval-bar'));
+  assert.deepEqual(fixture.inputs, []);
+});
+
+mobileTest('offline workstreams explain how to reconnect without requesting a missing terminal', async (page, fixture) => {
+  Object.assign(fixture.status.projects[0].workstreams[0], { tmuxActive: false, agentState: 'offline' });
+  await page.reload();
+  await page.locator('.inbox-card').filter({ hasText: 'A mobile task' }).tap();
+  await page.waitForSelector('#task-offline-notice');
+  assert.ok(await page.isHidden('#command-card'));
+  assert.ok(await page.isHidden('#panel-terminal'));
+  assert.deepEqual(fixture.joins, []);
+});
+
+const agents = {
+  defaultAgent: 'codex',
+  agents: [
+    { id: 'codex', name: 'Codex', models: [{ id: 'model-a', name: 'Model A' }] },
+    { id: 'claude', name: 'Claude Code', models: [{ id: 'sonnet', name: 'Claude Sonnet' }] },
+    { id: 'opencode', name: 'OpenCode', models: [] }
+  ]
+};
+
+mobileTest('model choices follow the agent and preserve Mac defaults until overridden', async page => {
+  const submissions = [];
+  await page.route('**/api/agents', route => route.fulfill({ json: agents }));
+  await page.route('**/projects/*/workstreams', route => {
+    submissions.push(route.request().postDataJSON());
+    return route.fulfill({ status: 409, json: { error: 'Already exists' } });
+  });
+  const submit = async () => {
+    await Promise.all([page.waitForResponse('**/projects/*/workstreams'), page.tap('#modal-submit-btn')]);
+    await page.waitForSelector('#new-ws-error');
+    return submissions.at(-1);
+  };
+  await page.tap('#home-new-ws-btn');
+  await page.waitForSelector('#ws-model-select');
+  await page.fill('#ws-name-input', 'mobile');
+  assert.equal(await page.textContent('#ws-agent-select option:checked'), 'Mac default (Codex)');
+  assert.deepEqual(await submit(), { name: 'mobile' });
+  await page.selectOption('#ws-model-select', 'model-a');
+  assert.deepEqual(await submit(), { name: 'mobile', codingCLI: 'codex', model: 'model-a' });
+  await page.selectOption('#ws-agent-select', 'claude');
+  assert.equal(await page.inputValue('#ws-model-select'), '');
+  assert.equal(await page.locator('#ws-model-select option[value="model-a"]').count(), 0);
+  assert.deepEqual(await submit(), { name: 'mobile', codingCLI: 'claude' });
+  await page.selectOption('#ws-model-select', 'sonnet');
+  assert.deepEqual(await submit(), { name: 'mobile', codingCLI: 'claude', model: 'sonnet' });
+  await page.selectOption('#ws-agent-select', 'opencode');
+  await page.selectOption('#ws-model-select', '__custom');
+  await page.fill('#ws-custom-model', '--help');
+  await page.tap('#modal-submit-btn');
+  assert.match(await page.textContent('#new-ws-error'), /model ID/);
+  assert.equal(submissions.length, 4);
+  await page.fill('#ws-custom-model', 'provider/fast:v1');
+  assert.deepEqual(await submit(), { name: 'mobile', codingCLI: 'opencode', model: 'provider/fast:v1' });
+  await page.setViewportSize({ width: 320, height: 568 });
+  const fields = await page.locator('#agent-options .modal-input').evaluateAll(nodes =>
+    nodes.map(el => [el.getBoundingClientRect().right <= innerWidth, el.offsetHeight >= 44]));
+  assert.deepEqual(fields, [[true, true], [true, true], [true, true]]);
+  await page.selectOption('#ws-agent-select', 'codex');
+  assert.ok(await page.isHidden('#ws-custom-model'));
+  assert.equal(await page.inputValue('#ws-custom-model'), '');
+  await page.tap('#modal-close-btn');
+  await page.tap('#home-new-ws-btn');
+  await page.waitForSelector('#ws-agent-select');
+  assert.equal(await page.inputValue('#ws-agent-select'), '');
+  assert.equal(await page.inputValue('#ws-model-select'), '');
+});
+
+mobileTest('a catalog retry keeps the workstream name and creating with a model opens the new terminal', async (page, fixture) => {
+  const created = '11111111-2222-4333-a444-000000000003';
+  let request;
+  await page.tap('#home-new-ws-btn');
+  await page.waitForSelector('#agent-retry');
+  await page.fill('#ws-name-input', 'new-mobile');
+  await page.route('**/api/agents', route => route.fulfill({ json: agents }));
+  await page.tap('#agent-retry');
+  await page.waitForSelector('#ws-model-select');
+  assert.equal(await page.inputValue('#ws-name-input'), 'new-mobile');
+  await page.selectOption('#ws-model-select', 'model-a');
+  await page.route('**/projects/*/workstreams', route => {
+    request = route.request().postDataJSON();
+    const workstream = { id: created, ...request, tmuxActive: true, agentState: 'working' };
+    fixture.status.projects[0].workstreams.push(workstream);
+    return route.fulfill({ json: { ok: true, workstream } });
+  });
+  await page.tap('#modal-submit-btn');
+  await page.waitForSelector('.term-line');
+  assert.deepEqual(request, { name: 'new-mobile', codingCLI: 'codex', model: 'model-a' });
+  assert.equal(await page.textContent('#current-ws-name'), 'new-mobile');
+  await page.tap('#tab-overview');
+  assert.match(await page.textContent('#task-meta-chips'), /model-a/);
+});
+
 mobileTest('phone layout keeps the status area, clear type, and tap targets across display modes', async (page, fixture) => {
   const card = page.locator('.inbox-card').first();
   await card.focus();

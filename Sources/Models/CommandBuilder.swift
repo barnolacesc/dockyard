@@ -23,6 +23,11 @@ struct CommandBuilder {
         parts.append(Self.shellQuote(value))
     }
 
+    mutating func selectModel(_ model: String?) {
+        guard let model, CodingCLI.isValidModelID(model) else { return }
+        option("--model", model)
+    }
+
     mutating func quotedArg(_ value: String) {
         parts.append(Self.shellQuote(value))
     }
@@ -118,6 +123,12 @@ enum CodingCLI: String, CaseIterable, Identifiable {
 
     var id: String {
         rawValue
+    }
+
+    /// Allow provider/model IDs and reasoning suffixes, never a flag or an extra argument.
+    static func isValidModelID(_ value: String) -> Bool {
+        (1 ... 160).contains(value.utf8.count)
+            && value.range(of: #"^[a-zA-Z0-9][a-zA-Z0-9._+/@:-]*\z"#, options: .regularExpression) != nil
     }
 
     var commandName: String {
@@ -297,7 +308,8 @@ enum CodingCLICommandBuilder {
         hookInvocation: AgentHookInvocation? = nil,
         terminalBrowserPath: String? = nil,
         browserURL: String? = nil,
-        initialPrompt: String? = nil
+        initialPrompt: String? = nil,
+        model: String? = nil
     ) -> AgentLaunchCommand {
         var command: AgentLaunchCommand
         switch cli.capabilities.commandStrategy {
@@ -315,7 +327,8 @@ enum CodingCLICommandBuilder {
                 settingsPath: hookInvocation?.generatedConfigURL,
                 terminalBrowserPath: terminalBrowserPath,
                 browserURL: browserURL,
-                initialPrompt: initialPrompt
+                initialPrompt: initialPrompt,
+                model: model
             )
         case .codex:
             command = buildCodexAgentCommand(
@@ -328,7 +341,8 @@ enum CodingCLICommandBuilder {
                 hookInvocation: hookInvocation,
                 terminalBrowserPath: terminalBrowserPath,
                 browserURL: browserURL,
-                initialPrompt: initialPrompt
+                initialPrompt: initialPrompt,
+                model: model
             )
         case .agy:
             command = buildAgyAgentCommand(
@@ -337,14 +351,16 @@ enum CodingCLICommandBuilder {
                 workstreamID: workstreamID,
                 bypassPermissions: bypassPermissions,
                 hookInvocation: hookInvocation,
-                initialPrompt: initialPrompt
+                initialPrompt: initialPrompt,
+                model: model
             )
         case .generic:
             command = buildGenericAgentCommand(
                 cli: cli,
                 cliPath: cliPath,
                 workingDirectory: workingDirectory,
-                initialPrompt: initialPrompt
+                initialPrompt: initialPrompt,
+                model: model
             )
         }
 
@@ -366,7 +382,8 @@ enum CodingCLICommandBuilder {
                 supportsSessionName: supportsSessionName,
                 hookInvocation: hookInvocation,
                 terminalBrowserPath: terminalBrowserPath,
-                browserURL: browserURL
+                browserURL: browserURL,
+                model: model
             )
             command = AgentLaunchCommand(
                 finalCommand: AgentInitialPrompt.wrap(
@@ -417,7 +434,8 @@ enum CodingCLICommandBuilder {
         settingsPath: URL?,
         terminalBrowserPath: String?,
         browserURL: String?,
-        initialPrompt: String? = nil
+        initialPrompt: String? = nil,
+        model: String? = nil
     ) -> AgentLaunchCommand {
         let sessionID = workstreamID.uuidString.lowercased()
 
@@ -438,6 +456,7 @@ enum CodingCLICommandBuilder {
 
         var resume = CommandBuilder(cliPath)
         resume.option("--resume", sessionID)
+        resume.selectModel(model)
         if supportsSessionName {
             resume.option("--name", sessionName)
         }
@@ -454,6 +473,7 @@ enum CodingCLICommandBuilder {
         }
 
         var fresh = CommandBuilder(cliPath)
+        fresh.selectModel(model)
         fresh.option("--session-id", sessionID)
         if supportsSessionName {
             fresh.option("--name", sessionName)
@@ -497,12 +517,14 @@ enum CodingCLICommandBuilder {
         hookInvocation: AgentHookInvocation?,
         terminalBrowserPath: String?,
         browserURL: String?,
-        initialPrompt: String? = nil
+        initialPrompt: String? = nil,
+        model: String? = nil
     ) -> AgentLaunchCommand {
         var resume = CommandBuilder(cliPath)
         resume.arg("resume")
         resume.arg("\"$dockyard_codex_thread\"")
         resume.flag("--no-daemon")
+        resume.selectModel(model)
         applyCodexInteractiveOptions(
             to: &resume,
             workingDirectory: workingDirectory,
@@ -518,6 +540,7 @@ enum CodingCLICommandBuilder {
         applyCodexHookOptions(to: &resume, hookInvocation: hookInvocation)
 
         var fresh = CommandBuilder(cliPath)
+        fresh.selectModel(model)
         fresh.flag("--no-daemon")
         applyCodexInteractiveOptions(
             to: &fresh,
@@ -567,11 +590,13 @@ enum CodingCLICommandBuilder {
         bypassPermissions: Bool,
         hookInvocation: AgentHookInvocation? = nil,
         existingConversationID: String?? = nil,
-        initialPrompt: String? = nil
+        initialPrompt: String? = nil,
+        model: String? = nil
     ) -> AgentLaunchCommand {
         let normalizedPrompt = initialPrompt?.trimmingCharacters(in: .whitespacesAndNewlines)
 
         var fresh = CommandBuilder(cliPath)
+        fresh.selectModel(model)
         applyAgyPermissionOptions(to: &fresh, bypassPermissions: bypassPermissions)
         if let normalizedPrompt, !normalizedPrompt.isEmpty {
             fresh.option("--prompt-interactive", normalizedPrompt)
@@ -581,6 +606,7 @@ enum CodingCLICommandBuilder {
             var resume = CommandBuilder(cliPath)
             resume.flag("--resume")
             resume.arg("\"$dockyard_agy_conversation\"")
+            resume.selectModel(model)
             applyAgyPermissionOptions(to: &resume, bypassPermissions: bypassPermissions)
             if let normalizedPrompt, !normalizedPrompt.isEmpty {
                 resume.option("--prompt-interactive", normalizedPrompt)
@@ -609,6 +635,7 @@ enum CodingCLICommandBuilder {
         if let conversationID = resolvedConversationID, AgySession.isValidConversationID(conversationID) {
             var resume = CommandBuilder(cliPath)
             resume.option("--resume", conversationID)
+            resume.selectModel(model)
             applyAgyPermissionOptions(to: &resume, bypassPermissions: bypassPermissions)
             if let normalizedPrompt, !normalizedPrompt.isEmpty {
                 resume.option("--prompt-interactive", normalizedPrompt)
@@ -644,9 +671,11 @@ enum CodingCLICommandBuilder {
         cli: CodingCLI,
         cliPath: String,
         workingDirectory _: String,
-        initialPrompt: String? = nil
+        initialPrompt: String? = nil,
+        model: String? = nil
     ) -> AgentLaunchCommand {
         var fresh = CommandBuilder(cliPath)
+        fresh.selectModel(model)
         let normalizedPrompt = initialPrompt?.trimmingCharacters(in: .whitespacesAndNewlines)
         if cli == .opencode, let normalizedPrompt, !normalizedPrompt.isEmpty {
             fresh.option("--prompt", normalizedPrompt)

@@ -2,6 +2,10 @@
 "More readable mobile terminals" = "Terminals més llegibles al mòbil";
 "Open a terminal directly from the inbox, adjust text size and line wrapping, and use the arrow keys above the iPhone keyboard." = "Obre el terminal des de la llista de tasques, ajusta la mida del text i els salts de línia i fes servir les fletxes que hi ha sobre el teclat de l’iPhone.";
 
+"Terminal and model choices on iPhone" = "Terminal i tria de model a l’iPhone";
+"Open a workstream in Terminal, check its latest commands or choose an agent and model when creating a workstream." = "Obre un flux de treball al terminal, consulta’n les últimes ordres o tria l’agent i el model quan en creïs un de nou.";
+"Choose a valid Coding Agent and model." = "Tria un agent de codi i un model vàlids.";
+
 /* Menu */
 "New" = "Nou";
 "New Project" = "Nou projecte";
@@ -1095,3 +1099,16 @@
 "%d more tabs" = "%d pestanyes més";
 "Open Tabs in Sidebar" = "Pestanyes obertes a la barra lateral";
 "See open terminals, editors, browsers, and agent browsers directly under each workstream in the sidebar, and click any tab to jump straight to it." = "Consulta els terminals, editors, navegadors i navegadors d'agent oberts directament sota cada workstream a la barra lateral, i fes clic a qualsevol pestanya per saltar-hi directament.";
+
+/* CLI local (`dy`) */
+"Update..." = "Actualitza...";
+"A legacy '%@' launcher was detected. Update to enable full local CLI commands." = "S'ha detectat un llançador '%@' antic. Actualitza'l per activar totes les comandes de la CLI local.";
+"Install the '%@' command to open directories and manage workstreams in %@ from any terminal." = "Instal·la la comanda '%@' per obrir directoris i gestionar workstreams a %@ des de qualsevol terminal.";
+"Local CLI control" = "Control de la CLI local";
+"Full control" = "Control complet";
+"Read-only" = "Només lectura";
+"Disabled" = "Desactivat";
+"Revoke Control" = "Revoca el control";
+"Control whether local `dy` commands can inspect only or also close idle sessions, pause, and message workstreams over the private Unix socket." = "Controla si les comandes locals de `dy` només poden consultar l'estat o també tancar sessions inactives, pausar i enviar missatges als workstreams mitjançant el socket Unix privat.";
+"Local Agent Coordination CLI (`dy`)" = "CLI local per coordinar agents (`dy`)";
+"Inspect projects, workstreams, resources, and orphan tmux sessions from the terminal, safely preview and close idle workstreams while keeping files intact, message agents, and coordinate cooperative pauses over a private local socket." = "Inspecciona projectes, workstreams, recursos i sessions residuals de tmux des del terminal, previsualitza i tanca de manera segura els workstreams inactius conservant els fitxers, envia missatges i coordina pauses cooperatives per un socket local privat.";

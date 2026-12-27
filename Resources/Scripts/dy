@@ -1,57 +1,138 @@
 #!/bin/bash
-# ABOUTME: CLI launcher for Dockyard.
-# ABOUTME: Opens a directory in the app via the dockyard:// URL scheme.
+# ABOUTME: Unified CLI launcher for Dockyard (dockyard-cli-launcher-v2).
+# ABOUTME: Delegates to the bundled dy-cli helper across app updates and moves.
 
 set -e
 
-usage() {
-  echo "Usage: dy [directory]"
-  echo ""
-  echo "Open a directory in Dockyard."
-  echo "If no directory is specified, opens the current directory."
-  echo ""
-  echo "Options:"
-  echo "  --install    Install this script to /usr/local/bin/dy"
-  echo "  --help       Show this help message"
-}
+DY_LAUNCHER_MARKER="dockyard-cli-launcher-v2"
+DY_URL_SCHEME='dockyard'
+DY_BUNDLE_ID='com.barnolacesc.dockyard'
+DY_APP_NAME='Dockyard'
 
-install() {
-  local SCRIPT_PATH
-  SCRIPT_PATH="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
-  local TARGET="/usr/local/bin/dy"
-
-  if [ -L "$TARGET" ] || [ -f "$TARGET" ]; then
-    echo "Updating $TARGET..."
-  else
-    echo "Installing dy to $TARGET..."
+resolve_dy_cli() {
+  if [ -n "${DY_CLI_BIN:-}" ] && [ -x "$DY_CLI_BIN" ]; then
+    printf '%s\n' "$DY_CLI_BIN"
+    return 0
   fi
 
-  if [ -w "$(dirname "$TARGET")" ]; then
-    ln -sf "$SCRIPT_PATH" "$TARGET"
-  else
-    sudo ln -sf "$SCRIPT_PATH" "$TARGET"
+  if [ -n "${DY_APP_BUNDLE:-}" ] && [ -x "$DY_APP_BUNDLE/Contents/Helpers/dy-cli" ]; then
+    printf '%s\n' "$DY_APP_BUNDLE/Contents/Helpers/dy-cli"
+    return 0
   fi
 
-  echo "Done. You can now use 'dy' from any terminal."
+  local script_dir
+  script_dir="$(cd "$(dirname "$0")" 2>/dev/null && pwd || true)"
+  if [ -n "$script_dir" ] && [ -x "$script_dir/../Helpers/dy-cli" ]; then
+    printf '%s\n' "$script_dir/../Helpers/dy-cli"
+    return 0
+  fi
+
+  local candidate
+  for candidate in \
+    "/Applications/${DY_APP_NAME}.app/Contents/Helpers/dy-cli" \
+    "$HOME/Applications/${DY_APP_NAME}.app/Contents/Helpers/dy-cli" \
+    "/Applications/Dockyard.app/Contents/Helpers/dy-cli" \
+    "$HOME/Applications/Dockyard.app/Contents/Helpers/dy-cli"
+  do
+    if [ -x "$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+
+  if command -v mdfind >/dev/null 2>&1; then
+    local app_path
+    app_path="$(mdfind "kMDItemCFBundleIdentifier == '${DY_BUNDLE_ID}'" 2>/dev/null | head -n 1 || true)"
+    if [ -n "$app_path" ] && [ -x "$app_path/Contents/Helpers/dy-cli" ]; then
+      printf '%s\n' "$app_path/Contents/Helpers/dy-cli"
+      return 0
+    fi
+  fi
+
+  return 1
 }
 
+install_launcher() {
+  local target="/usr/local/bin/dy"
+  shift || true
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --target)
+        shift
+        if [ -z "${1:-}" ]; then
+          echo "Error: --target requires a path" >&2
+          exit 2
+        fi
+        target="$1"
+        ;;
+      *)
+        echo "Error: unknown option '$1' for --install" >&2
+        exit 2
+        ;;
+    esac
+    shift || true
+  done
+
+  local source_path
+  source_path="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+  local tmp_file
+  tmp_file="$(mktemp "${TMPDIR:-/tmp}/dy-launcher.XXXXXX")"
+  trap 'rm -f "$tmp_file"' EXIT
+  cp -f "$source_path" "$tmp_file"
+  chmod 755 "$tmp_file"
+
+  local target_dir
+  target_dir="$(dirname "$target")"
+  if [ -w "$target_dir" ] || { [ ! -e "$target_dir" ] && [ -w "$(dirname "$target_dir")" ]; }; then
+    mkdir -p "$target_dir"
+    rm -f "$target"
+    install -m 755 "$tmp_file" "$target"
+  else
+    sudo mkdir -p "$target_dir"
+    sudo rm -f "$target"
+    sudo install -m 755 "$tmp_file" "$target"
+  fi
+  echo "Installed dy launcher to $target"
+}
+
+if [ "${1:-}" = "--install" ]; then
+  if CLI_BIN="$(resolve_dy_cli)"; then
+    exec "$CLI_BIN" "$@"
+  fi
+  install_launcher "$@"
+  exit 0
+fi
+
+if CLI_BIN="$(resolve_dy_cli)"; then
+  exec "$CLI_BIN" "$@"
+fi
+
+# Fallback when dy-cli is not installed alongside the launcher:
+# keep basic directory opening working via the URL scheme.
 case "${1:-}" in
   --help|-h)
-    usage
+    echo "Usage: dy [directory] | dy open <directory> | dy -- <directory>"
+    echo "Dockyard app helper (dy-cli) was not found. Open or reinstall ${DY_APP_NAME}.app."
     exit 0
     ;;
-  --install)
-    install
+  --version|-V)
+    echo "dy launcher (${DY_LAUNCHER_MARKER}, dy-cli not found)"
     exit 0
+    ;;
+  open|--)
+    shift
+    ;;
+  doctor|project|workstream|resources|sessions|watch|operation)
+    echo "Error: Dockyard CLI helper (dy-cli) not found. Install or move ${DY_APP_NAME}.app to /Applications." >&2
+    exit 9
     ;;
 esac
 
 DIR="${1:-.}"
-RESOLVED=$(cd "$DIR" 2>/dev/null && pwd)
-
+RESOLVED="$(cd "$DIR" 2>/dev/null && pwd)"
 if [ -z "$RESOLVED" ]; then
   echo "Error: directory '$DIR' not found" >&2
-  exit 1
+  exit 2
 fi
-
-open "dockyard://$RESOLVED"
+ENCODED="$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe="/"))' "$RESOLVED" 2>/dev/null || printf '%s' "$RESOLVED")"
+open "${DY_URL_SCHEME}://${ENCODED}"

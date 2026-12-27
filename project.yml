@@ -66,6 +66,7 @@ targets:
         excludes:
           - Launcher
           - AgentStateHelper
+          - CLI
       - path: Resources/Assets.xcassets
         buildPhase: resources
       - path: Localization/en.lproj/Localizable.strings
@@ -133,6 +134,7 @@ targets:
     dependencies:
       - target: FFRun
       - target: DyAgentState
+      - target: DyCLI
       - package: swift-cmark
         product: cmark-gfm
       - package: swift-cmark
@@ -169,6 +171,17 @@ targets:
           - $(BUILT_PRODUCTS_DIR)/dy-agent-state
         outputFiles:
           - $(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/dy-agent-state
+      - script: |
+          set -e
+          mkdir -p "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers"
+          cp -f "${BUILT_PRODUCTS_DIR}/dy-cli" "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/dy-cli"
+          chmod +x "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/dy-cli"
+          codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY}" --timestamp --options=runtime --generate-entitlement-der "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/dy-cli"
+        name: Bundle dy-cli
+        inputFiles:
+          - $(BUILT_PRODUCTS_DIR)/dy-cli
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/dy-cli
 
   FFRun:
     type: tool
@@ -213,6 +226,26 @@ targets:
     settings:
       base:
         PRODUCT_NAME: dy-agent-state
+
+  DyCLI:
+    type: tool
+    platform: macOS
+    preBuildScripts:
+      - script: |
+          set -e
+          "${PROJECT_DIR}/scripts/gen-appcommit.sh"
+        name: Generate AppCommit
+    sources:
+      - path: Sources/CLI
+      - path: Sources/Models/CLIShared
+      - path: Sources/Models/AppConstants.swift
+      - path: Sources/Models/AppCommit.swift
+    settings:
+      base:
+        PRODUCT_NAME: dy-cli
+      configs:
+        Debug:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
 
   DockyardTests:
     type: bundle.unit-test

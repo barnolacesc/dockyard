@@ -626,6 +626,7 @@ struct TerminalContainerView: View {
     let projectName: String
     let workstreamName: String
     let initialAgentPrompt: String?
+    let agentModel: String?
     @Binding var bypassPermissions: Bool
     @Binding var workstreamCodingCLI: String?
     let isActive: Bool
@@ -678,6 +679,7 @@ struct TerminalContainerView: View {
         projectName: String,
         workstreamName: String,
         initialAgentPrompt: String? = nil,
+        agentModel: String? = nil,
         bypassPermissions: Binding<Bool> = .constant(false),
         workstreamCodingCLI: Binding<String?> = .constant(nil),
         isActive: Bool,
@@ -690,6 +692,7 @@ struct TerminalContainerView: View {
         self.projectName = projectName
         self.workstreamName = workstreamName
         self.initialAgentPrompt = initialAgentPrompt
+        self.agentModel = agentModel
         _bypassPermissions = bypassPermissions
         _workstreamCodingCLI = workstreamCodingCLI
         self.isActive = isActive
@@ -888,7 +891,8 @@ struct TerminalContainerView: View {
             hookInvocation: hookInvocation,
             terminalBrowserPath: terminalBrowserPath,
             browserURL: terminalBrowserPath == nil ? nil : browserDefaultURL,
-            initialPrompt: initialPrompt
+            initialPrompt: initialPrompt,
+            model: agentModel
         )
     }
 
@@ -1240,6 +1244,7 @@ struct TerminalContainerView: View {
             .onChange(of: agentSessionName) { rebuildAgentCommand() }
             .onChange(of: portDetector.selectedPort) { rebuildAgentCommand() }
             .onChange(of: initialAgentPrompt) { rebuildAgentCommand() }
+            .onChange(of: agentModel) { rebuildAgentCommand() }
             .onChange(of: effectiveCodingCLIStoredValue) {
                 livePermissionHint = nil
                 CodexSession.terminateOwnedProcesses(for: workstreamID, beforeTermination: {

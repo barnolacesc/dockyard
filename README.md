@@ -76,6 +76,7 @@ that the CLI itself supports resume after that session exits.
 | Capability | Claude Code | Codex | OpenCode | Antigravity CLI | Pi |
 |---|---:|---:|---:|---:|---:|
 | Direct launch in a workstream | Yes | Yes | Yes | Yes | Yes |
+| Model override from Mobile Companion | Yes | Yes | Yes | Yes | Yes |
 | Dockyard tmux persistence | Yes | Yes | Yes | Yes | Yes |
 | CLI session resume after tmux exits | Yes | Yes | No | No | No |
 | Dockyard agent-status hooks | Yes | Yes | No | Yes | No |
@@ -83,6 +84,10 @@ that the CLI itself supports resume after that session exits.
 | Dangerous permission bypass | Yes | Yes | No | No | No |
 | Automatic branch rename | Yes | Yes | Yes | No | No |
 | Agent Teams | Yes | No | No | No | No |
+
+On your phone, tap an active workstream to open **Terminal**. **Commands** shows the latest commands Dockyard can identify in the terminal output, newest first. Expand **Changes and activity** for Git details and the full timeline.
+
+When creating a workstream, keep the Mac defaults or choose an installed Coding Agent and a model. Companion offers local Codex model suggestions and Claude aliases. For any agent, you can enter a model ID supported by that CLI. The choice applies only to that workstream, including future launches.
 
 OpenCode support uses its per-launch configuration to supply Dockyard's
 auto-rename instructions; it does not change the project's own OpenCode files.
@@ -133,6 +138,34 @@ Dockyard does not install, configure, upgrade, or shut down Terminal Browser.
 Install it explicitly with `brew install terminal-browser`. The agent is
 instructed to avoid unrelated browser instances and to clear Terminal Browser's
 visible automation indicator when it finishes.
+
+### Command-Line Interface (`dy`)
+
+Dockyard bundles a `dy` CLI (`Contents/Helpers/dy-cli` via a unified `/usr/local/bin/dy` launcher) for both humans and local coordinator agents. Install or migrate it from **Settings > Environment** or by running `dy --install`.
+
+- **Open directories** (backwards compatible): `dy`, `dy .`, `dy <directory>`, `dy open <directory>`, `dy -- <directory>`.
+- **Inspect workstreams, resources, and orphan tmux sessions**:
+  ```bash
+  dy doctor --json
+  dy project list --json
+  dy workstream list --project my-app --include-orphans --json
+  dy resources --project my-app --json
+  ```
+- **Safely preview and close idle targets** (preserves worktrees, local files, branches, and PRs; never purges):
+  ```bash
+  dy workstream close "$WS_ID" --if-idle --keep-worktree --dry-run --json
+  dy workstream close "$WS_ID" --if-idle --keep-worktree --expect-revision "$REV" --json
+  dy sessions close "$SESSION_ID" --if-idle --dry-run --json
+  ```
+- **Coordinate agents** (idempotent messaging, cooperative pause/resume, and JSONL watch):
+  ```bash
+  printf '%s\n' 'Finish the current turn and yield.' | dy workstream message "$WS_ID" --stdin --request-id "$REQ_ID" --json
+  dy workstream pause "$WS_ID" --after-current --reason "Memory pressure" --json
+  dy workstream resume "$WS_ID" --json
+  dy watch --project my-app --jsonl
+  ```
+
+Control happens over a private same-user Unix domain socket (`0600`) with Mobile Companion off and read/control permission separation configurable in **Settings > Environment**. See [docs/cli.md](docs/cli.md) for the full command reference, exit codes, permissions policy, and per-provider limitations.
 
 ### Tmux Mode
 
