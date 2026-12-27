@@ -144,6 +144,9 @@ public final class CLIUnixSocketClient: Sendable {
     }
 
     private func connectSocket(timeoutSeconds: TimeInterval) throws -> Int32 {
+        guard FileManager.default.fileExists(atPath: socketPath) else {
+            throw CLITransportError.appUnavailable("Dockyard control socket not available at \(socketPath)")
+        }
         let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else {
             throw CLITransportError.ioError(errno)

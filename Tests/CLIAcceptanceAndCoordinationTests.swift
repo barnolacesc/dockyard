@@ -16,8 +16,8 @@ final class CLIAcceptanceAndCoordinationTests: XCTestCase {
 
     override func setUpWithError() throws {
         try super.setUpWithError()
-        root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("dockyard-cli-e2e-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        root = URL(fileURLWithPath: "/tmp", isDirectory: true)
+            .appendingPathComponent("dy-e2e-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         testTmuxSocket = "dy-test-\(UUID().uuidString.prefix(8).lowercased())"
         tmuxPath = CommandLineTools.path(for: "tmux")

@@ -56,6 +56,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         CaffeinateController.shared.start()
         do {
             try CLIControlServer.shared.start()
+            NotificationCenter.default.addObserver(
+                forName: NSApplication.willTerminateNotification,
+                object: nil,
+                queue: .main
+            ) { _ in
+                CLIControlServer.shared.stop()
+            }
         } catch {
             logger.warning("Local CLI control server failed to start: \(error.localizedDescription, privacy: .public)")
         }
@@ -170,10 +177,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 DockyardWindowActivator.activateMainWindow()
             }
         }
-    }
-
-    func applicationWillTerminate(_: Notification) {
-        CLIControlServer.shared.stop()
     }
 
     func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {

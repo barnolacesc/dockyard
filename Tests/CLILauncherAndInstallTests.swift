@@ -169,7 +169,7 @@ final class CLILauncherAndInstallTests: XCTestCase {
             throw XCTSkip("dy-cli helper binary not found in build output")
         }
 
-        let missingSocket = root.appendingPathComponent("missing.sock").path
+        let missingSocket = "/tmp/dy-missing-\(UUID().uuidString.prefix(8)).sock"
 
         // --help works with app closed
         let help = try runExecutable(dyCLI, args: ["--help"], environment: ["DY_CONTROL_SOCKET": missingSocket])
