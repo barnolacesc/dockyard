@@ -93,6 +93,21 @@ final class GlobalTerminalState: ObservableObject {
     }
 
     private let userDefaults: UserDefaults
+    private static let tabsKey = "dockyard.globalTerminal.tabs"
+
+    private struct TabSnapshot: Codable {
+        let tabs: [UUID]
+        let active: UUID
+    }
+
+    private func saveTabs() {
+        guard let activeTabID, !tabs.isEmpty else {
+            userDefaults.removeObject(forKey: Self.tabsKey)
+            return
+        }
+        let snapshot = TabSnapshot(tabs: tabs, active: activeTabID)
+        userDefaults.set(try? JSONEncoder().encode(snapshot), forKey: Self.tabsKey)
+    }
 
     /// Initializes state with optional custom UserDefaults and initial directory.
     ///
@@ -143,9 +158,13 @@ final class GlobalTerminalState: ObservableObject {
         }
 
         if savedOpen {
-            let initialID = UUID()
-            tabs = [initialID]
-            activeTabID = initialID
+            let snapshot = SidebarPersistence.decode(TabSnapshot.self, forKey: Self.tabsKey, defaults: userDefaults)
+            var seen = Set<UUID>()
+            let restored = snapshot?.tabs.filter { seen.insert($0).inserted } ?? []
+            tabs = restored.isEmpty ? [UUID()] : restored
+            activeTabID = snapshot.flatMap { seen.contains($0.active) ? $0.active : nil } ?? tabs.first
+            // Older versions saved only whether the panel was open.
+            saveTabs()
         } else {
             tabs = []
             activeTabID = nil
@@ -169,6 +188,7 @@ final class GlobalTerminalState: ObservableObject {
         isMinimized = false
         userDefaults.set(true, forKey: "dockyard.globalTerminal.isOpen")
         userDefaults.set(false, forKey: "dockyard.globalTerminal.isMinimized")
+        saveTabs()
         if let activeTabID {
             surfaceCache?.setSurfaceAlwaysVisible(activeTabID, isAlwaysVisible: true)
         }
@@ -190,20 +210,7 @@ final class GlobalTerminalState: ObservableObject {
     ///
     /// - Parameter surfaceCache: Optional cache instance to mark the surface as visible.
     func restore(surfaceCache: TerminalSurfaceCache? = nil) {
-        if tabs.isEmpty {
-            let newID = UUID()
-            tabs.append(newID)
-            activeTabID = newID
-        } else if activeTabID == nil {
-            activeTabID = tabs.first
-        }
-        isOpen = true
-        isMinimized = false
-        userDefaults.set(true, forKey: "dockyard.globalTerminal.isOpen")
-        userDefaults.set(false, forKey: "dockyard.globalTerminal.isMinimized")
-        if let activeTabID {
-            surfaceCache?.setSurfaceAlwaysVisible(activeTabID, isAlwaysVisible: true)
-        }
+        open(surfaceCache: surfaceCache)
     }
 
     /// Toggles the global terminal state between open, minimized, and restored.
@@ -239,6 +246,7 @@ final class GlobalTerminalState: ObservableObject {
             userDefaults.set(true, forKey: "dockyard.globalTerminal.isOpen")
             userDefaults.set(false, forKey: "dockyard.globalTerminal.isMinimized")
         }
+        saveTabs()
         surfaceCache?.setSurfaceAlwaysVisible(newID, isAlwaysVisible: true)
         return newID
     }
@@ -249,8 +257,6 @@ final class GlobalTerminalState: ObservableObject {
     ///   - id: The surface ID of the tab to close.
     ///   - surfaceCache: Optional cache instance to evict the surface.
     func closeTab(_ id: UUID, surfaceCache: TerminalSurfaceCache? = nil) {
-        surfaceCache?.setSurfaceAlwaysVisible(id, isAlwaysVisible: false)
-        surfaceCache?.removeSurface(for: id)
         guard let idx = tabs.firstIndex(of: id) else { return }
         tabs.remove(at: idx)
 
@@ -260,9 +266,11 @@ final class GlobalTerminalState: ObservableObject {
             let newIdx = min(idx, tabs.count - 1)
             activeTabID = tabs[newIdx]
             if let activeTabID {
-                surfaceCache?.setSurfaceAlwaysVisible(activeTabID, isAlwaysVisible: true)
+                surfaceCache?.setSurfaceAlwaysVisible(activeTabID, isAlwaysVisible: !isMinimized)
             }
         }
+        saveTabs()
+        surfaceCache?.closeTerminal(for: id)
     }
 
     /// Closes the currently active terminal tab.
@@ -287,6 +295,7 @@ final class GlobalTerminalState: ObservableObject {
             surfaceCache?.setSurfaceAlwaysVisible(current, isAlwaysVisible: false)
         }
         activeTabID = id
+        saveTabs()
         surfaceCache?.setSurfaceAlwaysVisible(id, isAlwaysVisible: true)
     }
 
@@ -322,16 +331,17 @@ final class GlobalTerminalState: ObservableObject {
     ///
     /// - Parameter surfaceCache: Optional cache instance from which to remove the surfaces.
     func close(surfaceCache: TerminalSurfaceCache? = nil) {
-        for id in tabs {
-            surfaceCache?.setSurfaceAlwaysVisible(id, isAlwaysVisible: false)
-            surfaceCache?.removeSurface(for: id)
-        }
+        let closedIDs = tabs
         tabs.removeAll()
         activeTabID = nil
+        saveTabs()
         isOpen = false
         isMinimized = false
         userDefaults.set(false, forKey: "dockyard.globalTerminal.isOpen")
         userDefaults.set(false, forKey: "dockyard.globalTerminal.isMinimized")
+        for id in closedIDs {
+            surfaceCache?.closeTerminal(for: id)
+        }
     }
 
     /// Handles cleanup when a terminal shell process terminates (e.g. exit command).
@@ -341,10 +351,8 @@ final class GlobalTerminalState: ObservableObject {
     ///   - surfaceCache: Optional cache instance to update occlusion tracking and evict the dead surface.
     func handleProcessTerminated(surfaceID: UUID? = nil, surfaceCache: TerminalSurfaceCache? = nil) {
         let targetID = surfaceID ?? activeTabID
-        if let targetID, tabs.contains(targetID) {
+        if let targetID {
             closeTab(targetID, surfaceCache: surfaceCache)
-        } else {
-            close(surfaceCache: surfaceCache)
         }
     }
 
@@ -352,6 +360,7 @@ final class GlobalTerminalState: ObservableObject {
     ///
     /// - Parameter newPosition: The new top-left coordinates of the floating panel.
     func savePosition(_ newPosition: CGPoint) {
+        guard position != newPosition else { return }
         position = newPosition
         userDefaults.set(Double(newPosition.x), forKey: "dockyard.globalTerminal.positionX")
         userDefaults.set(Double(newPosition.y), forKey: "dockyard.globalTerminal.positionY")
@@ -361,6 +370,7 @@ final class GlobalTerminalState: ObservableObject {
     ///
     /// - Parameter newSize: The new dimensions of the floating panel.
     func saveSize(_ newSize: CGSize) {
+        guard size != newSize else { return }
         size = newSize
         userDefaults.set(Double(newSize.width), forKey: "dockyard.globalTerminal.width")
         userDefaults.set(Double(newSize.height), forKey: "dockyard.globalTerminal.height")

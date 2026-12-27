@@ -193,7 +193,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let alert = NSAlert()
         alert.messageText = NSLocalizedString("Quit Dockyard?", comment: "")
         alert.informativeText = NSLocalizedString(
-            "Coding Agents running in tmux will keep working. Other terminal processes may stop.",
+            "Agents and terminals running in tmux will keep working. Other processes may stop.",
             comment: "Quit confirmation"
         )
         alert.alertStyle = .warning

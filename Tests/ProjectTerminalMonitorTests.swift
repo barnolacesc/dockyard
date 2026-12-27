@@ -77,6 +77,11 @@ final class ProjectTerminalMonitorTests: XCTestCase {
         while Date() < deadline {
             if TerminalAgentDetector.detectAgentsBySurfaceID(targetSurfaceIDs: [id])[id] == .codex {
                 XCTAssertTrue(TerminalAgentDetector.detectAgentsBySurfaceID(targetSurfaceIDs: [UUID()]).isEmpty)
+                // Simulate a pane owned by the tmux server rather than a child of Dockyard.
+                XCTAssertTrue(TerminalAgentDetector.detectAgentsBySurfaceID(targetSurfaceIDs: [id], rootPID: -1).isEmpty)
+                XCTAssertEqual(TerminalAgentDetector.detectAgentsBySurfaceID(
+                    targetSurfaceIDs: [id], rootPID: -1, terminalPIDs: [child.processIdentifier]
+                )[id], .codex)
                 return
             }
             Thread.sleep(forTimeInterval: 0.05)

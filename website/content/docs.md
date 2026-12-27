@@ -91,7 +91,7 @@ The coding agent tab runs [Claude Code](https://docs.anthropic.com/en/docs/claud
 #### Agent settings
 
 - **Bypass permission prompts** — skips confirmation dialogs. Useful if you trust your agent (and live dangerously).
-- **Tmux mode** — keeps Coding Agents running during app updates. When Dockyard reopens, it reconnects to live sessions across all projects automatically. Requires tmux. Restarting your Mac ends these sessions.
+- **Tmux mode** — keeps Coding Agents, project terminals and floating tabs running during app updates. Enable it before opening them. Dockyard reconnects automatically, even if the floating terminal was minimized. Extra terminal tabs inside workstreams are excluded. Requires tmux. Restarting your Mac ends these sessions.
 - **Auto-rename branch** — lets Claude Code rename the branch to match the task.
 - **Coding CLI** — selects the coding CLI used in the Agent tab.
 - **Agent Teams** — experimental multi-agent coordination, currently available with Claude Code.

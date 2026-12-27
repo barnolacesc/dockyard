@@ -511,16 +511,19 @@ final class AppUpdater: ObservableObject {
             defer { isPreparingRestart = false }
             let defaults = UserDefaults.standard
             let path = defaults.bool(forKey: "dockyard.tmuxMode") ? environment.toolStatus.tmux.path : nil
-            let sessions = await Task.detached(priority: .userInitiated) {
-                path.map { LiveAgentSession.discover(tmuxPath: $0) } ?? [:]
+            let (sessions, terminals) = await Task.detached(priority: .userInitiated) {
+                let agents = path.map { LiveAgentSession.discover(tmuxPath: $0) } ?? [:]
+                let shells = path.map { TerminalSession.discover(tmuxPath: $0) } ?? [:]
+                return (agents, Set(shells.keys))
             }.value
+            let reconnect = defaults.bool(forKey: "dockyard.tmuxMode") && path == environment.toolStatus.tmux.path
             let projects = LiveDockyardRuntimeBridge.shared.currentProjects()
             let plan = AgentReconnection.plan(
                 projects: projects,
-                sessions: defaults.bool(forKey: "dockyard.tmuxMode") ? sessions : [:],
+                sessions: reconnect ? sessions : [:],
                 tools: environment.toolStatus, globalCLI: defaults.string(forKey: "dockyard.codingCLI") ?? ""
             )
-            let impact = cache.updateRestartImpact
+            let impact = cache.updateRestartImpact(verifiedTerminals: reconnect ? terminals : [])
             let verified = Set(plan.map(\.session.workstreamID))
             UpdateRestart.shared.request(
                 impact: impact, verified: verified,

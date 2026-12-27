@@ -39,7 +39,7 @@ struct LiveAgentSession: Equatable, Sendable {
         for line in output.split(whereSeparator: \.isNewline) {
             let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
             guard fields.count == 9, fields[2] == "0",
-                  isNumericID(fields[1], prefix: "$"), isNumericID(fields[4], prefix: "%"),
+                  TmuxSession.isNumericID(fields[1], prefix: "$"), TmuxSession.isNumericID(fields[4], prefix: "%"),
                   let pid = Int32(fields[3]), pid > 0 else { continue }
             let name = fields[0], sessionID = fields[1]
             guard name.hasPrefix(socket + "/") else { continue }
@@ -74,9 +74,5 @@ struct LiveAgentSession: Equatable, Sendable {
         }
         let candidates = sessions.values.filter { !conflicts.contains($0.sessionID) }
         return Dictionary(grouping: candidates, by: \.workstreamID).compactMapValues { $0.count == 1 ? $0.first : nil }
-    }
-
-    private static func isNumericID(_ value: String, prefix: Character) -> Bool {
-        value.first == prefix && value.count > 1 && value.dropFirst().allSatisfy { $0.isASCII && $0.isNumber }
     }
 }

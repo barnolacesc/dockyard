@@ -185,8 +185,7 @@ struct ContentView: View {
     @State private var whatsNewReleases: [WhatsNewRelease] = []
     @State private var showWhatsNew = false
     @State private var showingCompanionSheet = false
-    @State private var projectActiveTabs: [UUID: ProjectTab] = [:]
-    @State private var openProjectTerminalIDs: Set<UUID> = []
+    @StateObject private var projectTerminals = ProjectTerminalTabs()
     @AppStorage("dockyard.codingCLI") private var codingCLIRaw: String = ""
     @AppStorage("dockyard.tmuxMode") private var tmuxMode = false
     @AppStorage(SidebarMode.storageKey) private var sidebarModeRaw = SidebarMode.expanded.rawValue
@@ -357,20 +356,7 @@ struct ContentView: View {
         {
             ProjectContainerView(
                 project: $projectList.items[projectIndex],
-                activeTab: Binding(
-                    get: { projectActiveTabs[project.id] ?? .overview },
-                    set: { projectActiveTabs[project.id] = $0 }
-                ),
-                isTerminalOpen: Binding(
-                    get: { openProjectTerminalIDs.contains(project.id) },
-                    set: {
-                        if $0 {
-                            openProjectTerminalIDs.insert(project.id)
-                        } else {
-                            openProjectTerminalIDs.remove(project.id)
-                        }
-                    }
-                ),
+                projectTerminals: projectTerminals,
                 onSelectWorkstream: { wsID in selection = .workstream(wsID) },
                 onRemoveWorkstream: { wsID in workstreamToRemove = wsID },
                 onPurgeWorkstream: { wsID in confirmPurge(wsID) },
@@ -548,8 +534,7 @@ struct ContentView: View {
             }
             surfaceCache.removeProjectRootSurface(for: project.id)
         }
-        openProjectTerminalIDs.removeAll()
-        projectActiveTabs.removeAll()
+        projectTerminals.retainProjects([])
         projects.removeAll()
         selectionBeforeSettings = nil
         selection = .settings
@@ -565,8 +550,7 @@ struct ContentView: View {
         for project in projects {
             let rootTerminalID = ProjectTerminal.surfaceID(for: project.id)
             if rootTerminalID == exitedSurfaceID {
-                openProjectTerminalIDs.remove(project.id)
-                projectActiveTabs[project.id] = .overview
+                projectTerminals.close(project.id)
                 break
             }
         }
@@ -574,8 +558,10 @@ struct ContentView: View {
 
     private func handleProjectsChanged(_ newValue: [Project]) {
         let projectIDs = Set(newValue.map(\.id))
-        openProjectTerminalIDs = openProjectTerminalIDs.intersection(projectIDs)
-        projectActiveTabs = projectActiveTabs.filter { projectIDs.contains($0.key) }
+        for id in projectTerminals.openIDs.subtracting(projectIDs) {
+            surfaceCache.removeProjectRootSurface(for: id)
+        }
+        projectTerminals.retainProjects(projectIDs)
         saveWork?.cancel()
         let work = DispatchWorkItem { ProjectStore.save(newValue) }
         saveWork = work
@@ -645,8 +631,7 @@ struct ContentView: View {
                         }
                     }
                     surfaceCache.removeProjectRootSurface(for: id)
-                    openProjectTerminalIDs.remove(id)
-                    projectActiveTabs.removeValue(forKey: id)
+                    projectTerminals.close(id)
                 }
                 projects.removeAll { missing.contains($0.id) }
                 if let sel = selection, case let .project(pid) = sel, missing.contains(pid) {
@@ -709,8 +694,14 @@ struct ContentView: View {
         navigationViewEnvironment
             .onAppear {
                 syncColumnVisibilityWithSidebarMode()
+                projectTerminals.retainProjects(Set(projects.map(\.id)))
                 surfaceCache.seedPersistedTabSnapshots(for: Set(projects.flatMap(\.workstreams).map(\.id)))
-                appEnvironment.refresh { sessions in
+                appEnvironment.refresh { sessions, terminals in
+                    surfaceCache.restoreTerminals(
+                        tmux: appEnvironment.toolStatus.tmux, sessions: tmuxMode ? terminals : [:],
+                        projects: projects, openProjects: projectTerminals.openIDs,
+                        floatingTabs: globalTerminalState.tabs, floatingDirectory: globalTerminalState.workingDirectory
+                    )
                     guard tmuxMode, !sessions.isEmpty, let path = appEnvironment.toolStatus.tmux.path else { return }
                     // Resolve against current projects after discovery. A workstream might have
                     // been removed or switched to another provider while tools were loading.
@@ -741,6 +732,12 @@ struct ContentView: View {
                     surfaceCache: surfaceCache
                 )
                 checkWhatsNewGate()
+            }
+            .onChange(of: appEnvironment.toolStatus.tmux.path) { _, path in
+                // Settings can rescan tools after installation. Keep existing clients untouched.
+                if let current = surfaceCache.terminalTmux, current.path != path {
+                    surfaceCache.terminalTmux = appEnvironment.toolStatus.tmux
+                }
             }
             .onChange(of: sidebarModeRaw) { _, _ in
                 syncColumnVisibilityWithSidebarMode()
@@ -935,12 +932,11 @@ struct ContentView: View {
             onProjectsChanged: { ProjectStore.save(projects) },
             appUpdater: appUpdater,
             onOpenProjectTerminal: { projectID in
-                openProjectTerminalIDs.insert(projectID)
-                projectActiveTabs[projectID] = .terminal
+                projectTerminals.select(.terminal, for: projectID)
                 selection = .project(projectID)
             },
-            openProjectTerminalIDs: openProjectTerminalIDs,
-            projectActiveTabs: projectActiveTabs,
+            openProjectTerminalIDs: projectTerminals.openIDs,
+            projectActiveTabs: projectTerminals.tabs,
             selectedUsageProvider: selectedUsageProvider,
             availableUsageProviders: availableUsageProviders,
             onPreviousUsageProvider: { cycleUsageProvider(direction: -1) },
@@ -1197,9 +1193,9 @@ private struct UpdateInstalledNotice: View {
 
                 Group {
                     if canReconnect {
-                        Text("Your tabs will reopen. Coding Agents in tmux keep working and reconnect automatically.")
+                        Text("Your tabs will reopen. Agents and terminals in tmux will keep running and reconnect automatically.")
                     } else {
-                        Text("Your tabs will reopen. Coding Agents outside tmux stop when you restart.")
+                        Text("Your tabs will reopen. Agents and terminal commands outside tmux may stop.")
                     }
                 }
                 .font(.caption)

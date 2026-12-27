@@ -247,6 +247,14 @@ final class TerminalApp {
             return
         }
         ghostty_config_load_default_files(config)
+        // A restart while the display sleeps can leave Core Video with no active
+        // display link. Ghostty then rejects even the hidden clients used to reconnect.
+        var displayCount: UInt32 = 0
+        if CGGetActiveDisplayList(0, nil, &displayCount) == .success, displayCount == 0,
+           let path = Bundle.main.path(forResource: "ghostty-no-display", ofType: "conf")
+        {
+            ghostty_config_load_file(config, path)
+        }
         ghostty_config_finalize(config)
 
         // Create runtime config with callbacks

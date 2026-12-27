@@ -3,21 +3,68 @@
 
 import SwiftUI
 
-enum ProjectTab: Hashable, CaseIterable {
+enum ProjectTab: String, Codable, CaseIterable {
     case overview
     case terminal
 }
 
+/// A project is present while its terminal tab is open, including when Overview is selected.
+@MainActor
+final class ProjectTerminalTabs: ObservableObject {
+    private static let key = "dockyard.projectTerminal.tabs"
+    private let defaults: UserDefaults
+    @Published private(set) var tabs: [UUID: ProjectTab] {
+        didSet {
+            if tabs.isEmpty {
+                defaults.removeObject(forKey: Self.key)
+            } else {
+                defaults.set(try? JSONEncoder().encode(tabs), forKey: Self.key)
+            }
+        }
+    }
+
+    var openIDs: Set<UUID> {
+        Set(tabs.keys)
+    }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        tabs = SidebarPersistence.decode([UUID: ProjectTab].self, forKey: Self.key, defaults: defaults) ?? [:]
+    }
+
+    func close(_ id: UUID) {
+        if tabs[id] != nil { tabs.removeValue(forKey: id) }
+    }
+
+    func select(_ tab: ProjectTab, for id: UUID) {
+        guard tab != (tabs[id] ?? .overview) else { return }
+        tabs[id] = tab
+    }
+
+    func retainProjects(_ ids: Set<UUID>) {
+        guard !openIDs.isSubset(of: ids) else { return }
+        tabs = tabs.filter { ids.contains($0.key) }
+    }
+}
+
 struct ProjectContainerView: View {
     @Binding var project: Project
-    @Binding var activeTab: ProjectTab
-    @Binding var isTerminalOpen: Bool
+    @ObservedObject var projectTerminals: ProjectTerminalTabs
     let onSelectWorkstream: (UUID) -> Void
     let onRemoveWorkstream: (UUID) -> Void
     let onPurgeWorkstream: (UUID) -> Void
     let onProjectChanged: () -> Void
 
     @EnvironmentObject private var surfaceCache: TerminalSurfaceCache
+
+    private var activeTab: ProjectTab {
+        get { projectTerminals.tabs[project.id] ?? .overview }
+        nonmutating set { projectTerminals.select(newValue, for: project.id) }
+    }
+
+    private var isTerminalOpen: Bool {
+        projectTerminals.tabs[project.id] != nil
+    }
 
     private var surfaceID: UUID {
         ProjectTerminal.surfaceID(for: project.id)
@@ -39,11 +86,11 @@ struct ProjectContainerView: View {
                     onProjectChanged: onProjectChanged
                 )
             case .terminal:
-                SingleTerminalView(
+                PersistentTerminalView(
                     surfaceID: surfaceID,
                     workstreamID: project.id,
                     workingDirectory: project.directory,
-                    environmentVars: [ProjectTerminal.surfaceIDEnvVar: surfaceID.uuidString]
+                    isSelected: { [projectTerminals, id = project.id] in projectTerminals.tabs[id] == .terminal }
                 )
             }
         }
@@ -56,39 +103,32 @@ struct ProjectContainerView: View {
         .onChange(of: activeTab) { _, _ in
             updateOcclusion()
         }
-        .onChange(of: isTerminalOpen) { _, open in
-            if !open && activeTab == .terminal {
-                activeTab = .overview
-            }
-            updateOcclusion()
-        }
         .onReceive(NotificationCenter.default.publisher(for: .switchByNumber)) { notification in
+            guard !GlobalTerminalWindowController.shared.isPanelKeyWindow else { return }
             guard let digit = notification.object as? Int else { return }
             if digit == 1 {
                 activeTab = .overview
             } else if digit == 2 {
-                isTerminalOpen = true
                 activeTab = .terminal
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .toggleTerminal)) { _ in
-            isTerminalOpen = true
+            guard !GlobalTerminalWindowController.shared.isPanelKeyWindow else { return }
             activeTab = .terminal
         }
         .onReceive(NotificationCenter.default.publisher(for: .closeTerminal)) { _ in
+            guard !GlobalTerminalWindowController.shared.isPanelKeyWindow else { return }
             if activeTab == .terminal {
                 closeTerminal()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .prevTab)) { _ in
+            guard !GlobalTerminalWindowController.shared.isPanelKeyWindow else { return }
             cycleTab()
         }
         .onReceive(NotificationCenter.default.publisher(for: .nextTab)) { _ in
+            guard !GlobalTerminalWindowController.shared.isPanelKeyWindow else { return }
             cycleTab()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .terminalTabExited)) { notification in
-            guard notification.object as? UUID == surfaceID else { return }
-            closeTerminal()
         }
     }
 
@@ -129,7 +169,6 @@ struct ProjectContainerView: View {
                 shortcut: "⌘T",
                 tooltip: "New Terminal (⌘T)"
             ) {
-                isTerminalOpen = true
                 activeTab = .terminal
             }
             .shortcutHint(ShortcutHint(command: "T"))
@@ -140,8 +179,7 @@ struct ProjectContainerView: View {
     }
 
     private func closeTerminal() {
-        isTerminalOpen = false
-        activeTab = .overview
+        projectTerminals.close(project.id)
         surfaceCache.removeProjectRootSurface(for: project.id)
     }
 

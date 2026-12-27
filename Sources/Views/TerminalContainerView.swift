@@ -2955,6 +2955,31 @@ private struct AddTabButton: View {
     }
 }
 
+/// Project and floating tabs must wait for the startup inventory before creating a new shell.
+struct PersistentTerminalView: View {
+    let surfaceID: UUID
+    let workstreamID: UUID
+    let workingDirectory: String
+    let isSelected: () -> Bool
+    @EnvironmentObject private var surfaceCache: TerminalSurfaceCache
+    @AppStorage("dockyard.tmuxMode") private var tmuxMode = false
+
+    var body: some View {
+        if (tmuxMode && surfaceCache.terminalTmux == nil) || surfaceCache.closingTerminals.contains(surfaceID) {
+            ProgressView()
+                .controlSize(.small)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            SingleTerminalView(
+                surfaceID: surfaceID, workstreamID: workstreamID, workingDirectory: workingDirectory,
+                environmentVars: [ProjectTerminal.surfaceIDEnvVar: surfaceID.uuidString],
+                terminalTmuxPath: tmuxMode ? surfaceCache.terminalTmux?.path : nil,
+                canMount: { isSelected() && !surfaceCache.closingTerminals.contains(surfaceID) }
+            )
+        }
+    }
+}
+
 // MARK: - SingleTerminalView
 
 struct SingleTerminalView: View {
@@ -2967,6 +2992,8 @@ struct SingleTerminalView: View {
     var isTmuxAgent: Bool = false
     var isFocused: Bool = true
     var environmentVars: [String: String] = [:]
+    var terminalTmuxPath: String?
+    var canMount: () -> Bool = { true }
 
     @EnvironmentObject var surfaceCache: TerminalSurfaceCache
 
@@ -2978,7 +3005,8 @@ struct SingleTerminalView: View {
         } else {
             GeometryReader { geo in
                 TerminalSurfaceHost(size: geo.size, focus: isFocused ? .always : .never) {
-                    guard let app = TerminalApp.shared.app else { return nil }
+                    // A departing SwiftUI view can still update after its cache entry was removed.
+                    guard canMount(), let app = TerminalApp.shared.app else { return nil }
                     return surfaceCache.surface(
                         for: surfaceID,
                         workstreamID: workstreamID,
@@ -2988,7 +3016,8 @@ struct SingleTerminalView: View {
                         initialInput: initialInput,
                         consumesInitialPrompt: consumesInitialPrompt,
                         isTmuxAgent: isTmuxAgent,
-                        environmentVars: environmentVars
+                        environmentVars: environmentVars,
+                        terminalTmuxPath: terminalTmuxPath
                     )
                 }
             }
@@ -3171,6 +3200,9 @@ final class TerminalSurfaceCache: ObservableObject {
     /// Desired tab when the user clicks a sidebar sub-row for an unvisited or background workstream.
     private var pendingActiveTabs: [UUID: WorkspaceTab] = [:]
     private var trackedProjectTerminals: [UUID: UUID] = [:]
+    @Published var terminalTmux: BinaryStatus?
+    @Published private(set) var closingTerminals = Set<UUID>()
+    private var closedDuringDiscovery = Set<UUID>()
     private var projectTerminalMonitorTask: Task<Void, Never>?
     private var projectTerminalRefreshDebounceTask: Task<Void, Never>?
     private var projectTerminalRefreshID = 0
@@ -3201,6 +3233,7 @@ final class TerminalSurfaceCache: ObservableObject {
         let environmentVars: [String: String]
         let waitAfterCommand: Bool
         let isTmuxAgent: Bool
+        var terminalTmuxPath: String?
     }
 
     private nonisolated(unsafe) var notificationObservers: [NSObjectProtocol] = []
@@ -3216,6 +3249,19 @@ final class TerminalSurfaceCache: ObservableObject {
                 guard let self, let closedView = notification.object as? TerminalView else { return }
                 Task { @MainActor in
                     self.handleSurfaceClosed(closedView)
+                }
+            }
+        )
+        notificationObservers.append(
+            NotificationCenter.default.addObserver(
+                forName: .terminalChildExited, object: nil, queue: .main
+            ) { [weak self] notification in
+                // Ghostty may report a short-lived command here without sending a close event.
+                guard let view = notification.userInfo?["surfaceView"] as? TerminalView,
+                      let code = notification.userInfo?["exitCode"] as? Int32 else { return }
+                Task { @MainActor in
+                    guard let self, let id = view.surfaceID, self.surfaceParams[id]?.terminalTmuxPath != nil else { return }
+                    self.handleSurfaceClosed(view, exitCode: code)
                 }
             }
         )
@@ -3314,6 +3360,36 @@ final class TerminalSurfaceCache: ObservableObject {
         if changed { objectWillChange.send() }
     }
 
+    /// Reattach only live saved tabs, including minimized panels and background projects.
+    func restoreTerminals(
+        tmux: BinaryStatus, sessions: [UUID: TerminalSession], projects: [Project],
+        openProjects: Set<UUID>, floatingTabs: [UUID], floatingDirectory: String
+    ) {
+        terminalTmux = tmux
+        let closed = closedDuringDiscovery
+        closedDuringDiscovery.removeAll()
+        guard let path = tmux.path, !sessions.isEmpty else { return }
+        for id in closed where sessions[id] != nil {
+            endTerminalSession(id, tmuxPath: path)
+        }
+        guard let app = TerminalApp.shared.app else { return }
+        func restore(_ id: UUID, owner: UUID, directory: String) {
+            guard let session = sessions[id], !isSurfaceCached(for: id), !closingTerminals.contains(id) else { return }
+            let view = surface(
+                for: id, workstreamID: owner, app: app, workingDirectory: directory,
+                command: session.attachCommand(tmuxPath: path),
+                environmentVars: [ProjectTerminal.surfaceIDEnvVar: id.uuidString], terminalTmuxPath: path
+            )
+            view.setVisible(false)
+        }
+        for id in floatingTabs {
+            restore(id, owner: GlobalTerminalState.globalWorkstreamID, directory: floatingDirectory)
+        }
+        for project in projects where openProjects.contains(project.id) {
+            restore(ProjectTerminal.surfaceID(for: project.id), owner: project.id, directory: project.directory)
+        }
+    }
+
     /// Dropping an attach-only client must not terminate the provider or discard tab state.
     private func discardAttachment(for id: UUID) {
         backgroundAttachments.remove(id)
@@ -3324,7 +3400,12 @@ final class TerminalSurfaceCache: ObservableObject {
         objectWillChange.send()
     }
 
-    func surface(for id: UUID, workstreamID: UUID, app: ghostty_app_t, workingDirectory: String, command: String? = nil, initialInput: String? = nil, consumesInitialPrompt: Bool = false, isTmuxAgent: Bool = false, environmentVars: [String: String] = [:], waitAfterCommand: Bool = true) -> TerminalView {
+    func surface(
+        for id: UUID, workstreamID: UUID, app: ghostty_app_t, workingDirectory: String,
+        command: String? = nil, initialInput: String? = nil, consumesInitialPrompt: Bool = false,
+        isTmuxAgent: Bool = false, environmentVars: [String: String] = [:], waitAfterCommand: Bool = true,
+        terminalTmuxPath: String? = nil
+    ) -> TerminalView {
         if environmentVars[ProjectTerminal.surfaceIDEnvVar] != nil, id == ProjectTerminal.surfaceID(for: workstreamID) {
             registerProjectTerminal(projectID: workstreamID, surfaceID: id)
         }
@@ -3334,6 +3415,10 @@ final class TerminalSurfaceCache: ObservableObject {
         if let existing = surfaces[id] {
             existing.surfaceID = id
             existing.workstreamID = workstreamID
+            if surfaceParams[id]?.terminalTmuxPath != nil {
+                existing.setVisible(workstreamID != GlobalTerminalState.globalWorkstreamID || alwaysVisibleSurfaceIDs.contains(id))
+                return existing
+            }
             // From the first explicit visit, use the normal launch parameters for
             // future retries. Leave the live tmux process and its input untouched.
             if let command, backgroundAttachments.remove(id) != nil {
@@ -3352,11 +3437,25 @@ final class TerminalSurfaceCache: ObservableObject {
             }
             return existing
         }
+        var command = command
+        var environmentVars = environmentVars
+        let waitAfterCommand = terminalTmuxPath == nil && waitAfterCommand
+        if let terminalTmuxPath {
+            command = command ?? TerminalSession.startCommand(for: id, directory: workingDirectory, tmuxPath: terminalTmuxPath)
+            // Only the pane gets the marker via new-session -e. Keep the shared server environment clean.
+            environmentVars.removeValue(forKey: ProjectTerminal.surfaceIDEnvVar)
+            environmentVars["TMUX"] = ""
+            environmentVars["TMUX_PANE"] = ""
+        }
         let view = TerminalView(app: app, workingDirectory: workingDirectory, command: command, initialInput: initialInput, environmentVars: environmentVars, waitAfterCommand: waitAfterCommand)
         view.surfaceID = id
         view.workstreamID = workstreamID
         surfaces[id] = view
-        surfaceParams[id] = SurfaceParams(workstreamID: workstreamID, workingDirectory: workingDirectory, command: command, initialInput: initialInput, environmentVars: environmentVars, waitAfterCommand: waitAfterCommand, isTmuxAgent: isTmuxAgent)
+        surfaceParams[id] = SurfaceParams(
+            workstreamID: workstreamID, workingDirectory: workingDirectory, command: command,
+            initialInput: initialInput, environmentVars: environmentVars, waitAfterCommand: waitAfterCommand,
+            isTmuxAgent: isTmuxAgent, terminalTmuxPath: terminalTmuxPath
+        )
         if view.surface == nil {
             logger.error("Surface creation failed for \(id, privacy: .public) command=\(command ?? "<shell>", privacy: .public)")
             failedSurfaces[id] = command ?? "(default shell)"
@@ -3510,7 +3609,25 @@ final class TerminalSurfaceCache: ObservableObject {
     }
 
     func removeProjectRootSurface(for projectID: UUID) {
-        removeSurface(for: ProjectTerminal.surfaceID(for: projectID))
+        closeTerminal(for: ProjectTerminal.surfaceID(for: projectID))
+    }
+
+    /// UI close is destructive. Dropping a client during app shutdown or a shell exit is not.
+    func closeTerminal(for id: UUID) {
+        let path = surfaceParams[id]?.terminalTmuxPath
+        if terminalTmux == nil, surfaceParams[id] == nil { closedDuringDiscovery.insert(id) }
+        removeSurface(for: id)
+        if let path { endTerminalSession(id, tmuxPath: path) }
+    }
+
+    private func endTerminalSession(_ id: UUID, tmuxPath: String) {
+        guard closingTerminals.insert(id).inserted else { return }
+        Task {
+            await Task.detached {
+                TerminalSession.close(id, tmuxPath: tmuxPath)
+            }.value
+            closingTerminals.remove(id)
+        }
     }
 
     // MARK: - Project terminal monitoring
@@ -3611,8 +3728,12 @@ final class TerminalSurfaceCache: ObservableObject {
         // Periodic and activity-triggered scans can finish out of order.
         projectTerminalRefreshID &+= 1
         let refreshID = projectTerminalRefreshID
+        let tmuxPath = targetIDs.compactMap { surfaceParams[$0]?.terminalTmuxPath }.first
         let detectedBySurface = await Task.detached(priority: .utility) {
-            TerminalAgentDetector.detectAgentsBySurfaceID(targetSurfaceIDs: targetIDs)
+            let sessions = tmuxPath.map { TerminalSession.discover(tmuxPath: $0) } ?? [:]
+            return TerminalAgentDetector.detectAgentsBySurfaceID(
+                targetSurfaceIDs: targetIDs, terminalPIDs: Set(targetIDs.compactMap { sessions[$0]?.panePID })
+            )
         }.value
         guard !Task.isCancelled, refreshID == projectTerminalRefreshID else { return }
 
@@ -3629,8 +3750,9 @@ final class TerminalSurfaceCache: ObservableObject {
         }
     }
 
-    private func handleSurfaceClosed(_ closedView: TerminalView) {
+    private func handleSurfaceClosed(_ closedView: TerminalView, exitCode: Int32? = nil) {
         guard let (id, _) = surfaces.first(where: { $0.value === closedView }) else { return }
+        guard failedSurfaces[id] == nil else { return }
         if backgroundAttachments.contains(id) {
             discardAttachment(for: id)
             return
@@ -3640,7 +3762,9 @@ final class TerminalSurfaceCache: ObservableObject {
         let diedImmediately: Bool
         if let created = creationTimes[id] {
             let age = Date().timeIntervalSince(created)
-            diedImmediately = age < Self.healthCheckWindow
+            // The age of a reattached tmux client says nothing about the age of its shell.
+            let normalShellExit = surfaceParams[id]?.terminalTmuxPath != nil && (exitCode ?? 0) == 0
+            diedImmediately = !normalShellExit && age < Self.healthCheckWindow
             if diedImmediately {
                 logger.error("Surface \(id, privacy: .public) died after \(String(format: "%.1f", age), privacy: .public)s, treating as launch failure")
             }
@@ -3701,11 +3825,13 @@ final class TerminalSurfaceCache: ObservableObject {
         surfaces[id]?.surface != nil
     }
 
-    var updateRestartImpact: UpdateRestartImpact {
+    func updateRestartImpact(verifiedTerminals: Set<UUID>) -> UpdateRestartImpact {
         var impact = UpdateRestartImpact()
         for (id, view) in surfaces {
             guard let surface = view.surface, !ghostty_surface_process_exited(surface) else { continue }
-            if let params = surfaceParams[id], params.workstreamID == id, params.command != nil {
+            if surfaceParams[id]?.terminalTmuxPath != nil {
+                if !verifiedTerminals.contains(id) { impact.hasOtherTerminalJobs = true }
+            } else if let params = surfaceParams[id], params.workstreamID == id, params.command != nil {
                 impact.activeAgents.insert(id)
                 if params.isTmuxAgent { impact.tmuxAgents.insert(id) }
             } else if ghostty_surface_needs_confirm_quit(surface) {

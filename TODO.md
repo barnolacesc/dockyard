@@ -56,6 +56,7 @@
 - [x] Git worktrees for workstreams (branch off default branch)
 - [x] .env/.env.local symlinks in worktrees (guarded by setting)
 - [x] Tmux mode for Coding Agent session persistence
+- [x] Restore floating tabs and project terminals after Dockyard restarts, including running tmux shells in minimized panels and background projects.
 - [x] Claude session resume via --session-id/--resume
 - [x] Auto-respawn agent on process exit (tmux pane-died hook)
 - [x] Auto-rename branch via --append-system-prompt

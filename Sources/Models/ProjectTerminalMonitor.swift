@@ -138,7 +138,9 @@ enum TerminalAgentDetector {
 
     /// Scans descendant processes under `rootPID` and maps matching `DOCKYARD_SURFACE_ID`
     /// values to the deepest detected Coding Agent running in each terminal surface.
-    static func detectAgentsBySurfaceID(targetSurfaceIDs: Set<UUID>, rootPID: Int32 = getpid()) -> [UUID: CodingCLI] {
+    static func detectAgentsBySurfaceID(
+        targetSurfaceIDs: Set<UUID>, rootPID: Int32 = getpid(), terminalPIDs: Set<Int32> = []
+    ) -> [UUID: CodingCLI] {
         guard !targetSurfaceIDs.isEmpty else { return [:] }
 
         let processes = listAllProcesses()
@@ -154,7 +156,9 @@ enum TerminalAgentDetector {
 
         // BFS from rootPID crosses root-owned `/usr/bin/login` wrappers spawned by Ghostty
         // and visits descendants in increasing depth so deeper agent processes override wrappers.
-        var queue: [Int32] = childrenByPPID[rootPID] ?? []
+        // A tmux pane is a child of the server, which outlives the original app process.
+        // Only include verified project shells and still require their surface ID marker.
+        var queue = (childrenByPPID[rootPID] ?? []) + terminalPIDs
         var visited: Set<Int32> = [rootPID]
         var cursor = 0
         var result: [UUID: CodingCLI] = [:]
