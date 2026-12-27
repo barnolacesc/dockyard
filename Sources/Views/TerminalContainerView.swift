@@ -3162,6 +3162,7 @@ final class TerminalSurfaceCache: ObservableObject {
     private var trackedProjectTerminals: [UUID: UUID] = [:]
     private var projectTerminalMonitorTask: Task<Void, Never>?
     private var projectTerminalRefreshDebounceTask: Task<Void, Never>?
+    private var projectTerminalRefreshID = 0
     private var webViews: [UUID: WKWebView] = [:]
     private var quickActionRunners: [UUID: QuickActionRunner] = [:]
     private var pendingPromptReceipts: [UUID: URL] = [:]
@@ -3211,13 +3212,12 @@ final class TerminalSurfaceCache: ObservableObject {
                 queue: .main
             ) { [weak self] notification in
                 guard let self else { return }
-                let objectID = notification.object as? UUID
-                let surfaceID = (notification.userInfo?["surfaceID"] as? UUID) ?? objectID
+                let surfaceID = (notification.userInfo?["surfaceID"] as? UUID) ?? (notification.object as? UUID)
                 guard let surfaceID else { return }
                 let title = notification.userInfo?["title"] as? String
                 Task { @MainActor in
                     self.updateBackgroundTerminalTitle(title, for: surfaceID)
-                    self.handleProjectTerminalTitleChanged(title, for: surfaceID, objectID: objectID)
+                    self.handleProjectTerminalTitleChanged(title, for: surfaceID)
                 }
             }
         )
@@ -3279,7 +3279,7 @@ final class TerminalSurfaceCache: ObservableObject {
     }
 
     func surface(for id: UUID, workstreamID: UUID, app: ghostty_app_t, workingDirectory: String, command: String? = nil, initialInput: String? = nil, consumesInitialPrompt: Bool = false, environmentVars: [String: String] = [:], waitAfterCommand: Bool = true) -> TerminalView {
-        if id == ProjectTerminal.surfaceID(for: workstreamID) {
+        if environmentVars[ProjectTerminal.surfaceIDEnvVar] != nil, id == ProjectTerminal.surfaceID(for: workstreamID) {
             registerProjectTerminal(projectID: workstreamID, surfaceID: id)
         }
         if consumesInitialPrompt {
@@ -3453,9 +3453,7 @@ final class TerminalSurfaceCache: ObservableObject {
     }
 
     func removeProjectRootSurface(for projectID: UUID) {
-        let rootTerminalID = ProjectTerminal.surfaceID(for: projectID)
-        clearProjectTerminalTracking(for: projectID)
-        removeSurface(for: rootTerminalID)
+        removeSurface(for: ProjectTerminal.surfaceID(for: projectID))
     }
 
     // MARK: - Project terminal monitoring
@@ -3476,16 +3474,13 @@ final class TerminalSurfaceCache: ObservableObject {
         guard !isRunningXCTest(), projectTerminalMonitorTask == nil else { return }
         projectTerminalMonitorTask = Task { [weak self] in
             while !Task.isCancelled {
-                guard let self, !self.trackedProjectTerminals.isEmpty else { break }
-                await self.refreshProjectTerminalAgents()
+                guard self?.trackedProjectTerminals.isEmpty == false else { break }
+                await self?.refreshProjectTerminalAgents()
                 do {
                     try await Task.sleep(for: .seconds(2))
                 } catch {
                     break
                 }
-            }
-            if let self {
-                self.projectTerminalMonitorTask = nil
             }
         }
     }
@@ -3506,6 +3501,7 @@ final class TerminalSurfaceCache: ObservableObject {
 
     private func clearProjectTerminalTracking(for projectID: UUID) {
         trackedProjectTerminals.removeValue(forKey: projectID)
+        projectTerminalRefreshID &+= 1
         projectTerminalTitles.removeValue(forKey: projectID)
         projectTerminalAgents.removeValue(forKey: projectID)
         if trackedProjectTerminals.isEmpty {
@@ -3516,16 +3512,9 @@ final class TerminalSurfaceCache: ObservableObject {
         }
     }
 
-    private func handleProjectTerminalTitleChanged(_ title: String?, for surfaceID: UUID, objectID: UUID?) {
-        let matchedProjectID: UUID?
-        if let tracked = trackedProjectTerminals.first(where: { $0.value == surfaceID })?.key {
-            matchedProjectID = tracked
-        } else if let objectID, ProjectTerminal.surfaceID(for: objectID) == surfaceID {
-            matchedProjectID = objectID
-        } else {
-            matchedProjectID = nil
-        }
-        guard let projectID = matchedProjectID else { return }
+    private func handleProjectTerminalTitleChanged(_ title: String?, for surfaceID: UUID) {
+        // Title notifications queued before close must not repopulate a closed terminal.
+        guard let projectID = trackedProjectTerminals.first(where: { $0.value == surfaceID })?.key else { return }
 
         let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let trimmed, !trimmed.isEmpty {
@@ -3562,9 +3551,13 @@ final class TerminalSurfaceCache: ObservableObject {
         let targetIDs = Set(projectIDBySurfaceID.keys)
         guard !targetIDs.isEmpty else { return }
 
+        // Periodic and activity-triggered scans can finish out of order.
+        projectTerminalRefreshID &+= 1
+        let refreshID = projectTerminalRefreshID
         let detectedBySurface = await Task.detached(priority: .utility) {
             TerminalAgentDetector.detectAgentsBySurfaceID(targetSurfaceIDs: targetIDs)
         }.value
+        guard !Task.isCancelled, refreshID == projectTerminalRefreshID else { return }
 
         var next: [UUID: CodingCLI] = [:]
         for (surfaceID, cli) in detectedBySurface {

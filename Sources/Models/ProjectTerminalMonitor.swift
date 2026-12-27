@@ -44,7 +44,7 @@ struct SidebarProjectTerminal: Equatable, Sendable {
 struct ProcessCommandInfo: Equatable, Sendable {
     let execPath: String
     let arguments: [String]
-    let environment: [String: String]
+    let surfaceID: UUID?
 }
 
 enum TerminalAgentDetector {
@@ -59,7 +59,7 @@ enum TerminalAgentDetector {
         "-r", "--require", "--import", "--loader", "-m", "-p", "--package",
     ]
 
-    /// Parses a Darwin `KERN_PROCARGS2` buffer into executable path, argv, and environment.
+    /// Parses a Darwin `KERN_PROCARGS2` buffer, keeping only the terminal marker from the environment.
     static func parseProcArgs2(_ data: Data) -> ProcessCommandInfo? {
         let bytes = [UInt8](data)
         guard bytes.count >= MemoryLayout<Int32>.size else { return nil }
@@ -89,26 +89,20 @@ enum TerminalAgentDetector {
             arguments.append(arg)
         }
 
-        var environment: [String: String] = [:]
-        while cursor < bytes.count {
-            if bytes[cursor] == 0 {
+        let marker = (ProjectTerminal.surfaceIDEnvVar + "=").utf8
+        var surfaceID: UUID?
+        while cursor < bytes.count, bytes[cursor] != 0,
+              let end = bytes[cursor...].firstIndex(of: 0)
+        {
+            let entry = bytes[cursor ..< end]
+            if entry.starts(with: marker) {
+                surfaceID = UUID(uuidString: String(decoding: entry.dropFirst(marker.count), as: UTF8.self))
                 break
             }
-            guard let entry = readCString(in: bytes, cursor: &cursor), !entry.isEmpty else {
-                break
-            }
-            if let eqIndex = entry.firstIndex(of: "=") {
-                let key = String(entry[..<eqIndex])
-                let value = String(entry[entry.index(after: eqIndex)...])
-                environment[key] = value
-            }
+            cursor = end + 1
         }
 
-        return ProcessCommandInfo(
-            execPath: execPath,
-            arguments: arguments,
-            environment: environment
-        )
+        return ProcessCommandInfo(execPath: execPath, arguments: arguments, surfaceID: surfaceID)
     }
 
     /// Identifies a supported Coding Agent CLI from a process's executable path and arguments.
@@ -176,8 +170,7 @@ enum TerminalAgentDetector {
 
             guard let rawArgs = readProcArgs2(pid: pid),
                   let info = parseProcArgs2(rawArgs),
-                  let rawSurfaceID = info.environment[ProjectTerminal.surfaceIDEnvVar],
-                  let surfaceID = UUID(uuidString: rawSurfaceID),
+                  let surfaceID = info.surfaceID,
                   targetSurfaceIDs.contains(surfaceID)
             else {
                 continue
@@ -318,7 +311,7 @@ enum TerminalAgentDetector {
     }
 
     private static func readProcArgs2(pid: Int32) -> Data? {
-        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROCARGS2, pid]
+        var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
         var byteSize = 0
         guard sysctl(&mib, UInt32(mib.count), nil, &byteSize, nil, 0) == 0, byteSize > 0 else {
             return nil

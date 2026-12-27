@@ -40,9 +40,48 @@ final class ProjectTerminalMonitorTests: XCTestCase {
         let info = TerminalAgentDetector.parseProcArgs2(raw)
         XCTAssertEqual(info?.execPath, "/opt/homebrew/bin/node")
         XCTAssertEqual(info?.arguments, ["node", "/Users/dev/.npm-global/bin/codex", "--full-auto"])
-        XCTAssertEqual(info?.environment["PATH"], "/usr/bin:/bin")
-        XCTAssertEqual(info?.environment[ProjectTerminal.surfaceIDEnvVar], surfaceID.uuidString)
-        XCTAssertEqual(info?.environment["FOO"], "a=b=c")
+        XCTAssertEqual(info?.surfaceID, surfaceID)
+    }
+
+    func testOnlyExactSurfaceMarkerInEnvironmentIsUsed() {
+        let marker = "\(ProjectTerminal.surfaceIDEnvVar)=\(UUID().uuidString)"
+        let data = makeProcArgs2(
+            execPath: "/bin/zsh", arguments: ["zsh", marker],
+            environment: ["OTHER_" + marker, "VALUE=" + marker, "DOCKYARD_SURFACE_ID=invalid"]
+        )
+        XCTAssertNil(TerminalAgentDetector.parseProcArgs2(data)?.surfaceID)
+    }
+
+    func testDetectsOnlyTaggedChildForTheRequestedTerminal() throws {
+        let id = UUID()
+        // A system binary such as /bin/sleep can have its environment hidden by macOS.
+        // Run an inert script under a user-installed runtime, just like a packaged CLI.
+        guard let runtime = CommandLineTools.path(for: "node") ?? CommandLineTools.path(for: "bun") else {
+            throw XCTSkip("Node or Bun is required to exercise a live user process")
+        }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(id.uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let script = directory.appendingPathComponent("codex.js")
+        try "setTimeout(() => {}, 15000)".write(to: script, atomically: true, encoding: .utf8)
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: runtime)
+        child.arguments = [script.path]
+        child.environment = [ProjectTerminal.surfaceIDEnvVar: id.uuidString]
+        try child.run()
+        defer {
+            if child.isRunning { child.terminate() }
+            child.waitUntilExit()
+        }
+        let deadline = Date().addingTimeInterval(2)
+        while Date() < deadline {
+            if TerminalAgentDetector.detectAgentsBySurfaceID(targetSurfaceIDs: [id])[id] == .codex {
+                XCTAssertTrue(TerminalAgentDetector.detectAgentsBySurfaceID(targetSurfaceIDs: [UUID()]).isEmpty)
+                return
+            }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        XCTFail("Did not detect the tagged process under the app")
     }
 
     func testParseProcArgs2RejectsMalformedAndTruncatedBuffers() {
@@ -266,5 +305,13 @@ final class ProjectTerminalMonitorTests: XCTestCase {
         let cleared = cache.projectTerminalInfo(for: projectID, isOpen: true, isActive: false)
         XCTAssertNil(cleared?.terminalTitle)
         XCTAssertNil(cleared?.detectedCLI)
+
+        NotificationCenter.default.post(
+            name: .terminalTitleChanged, object: projectID,
+            userInfo: ["title": "stale", "surfaceID": surfaceID]
+        )
+        await Task.yield()
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertNil(cache.projectTerminalInfo(for: projectID, isOpen: true)?.terminalTitle)
     }
 }
