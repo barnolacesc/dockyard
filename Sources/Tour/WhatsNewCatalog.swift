@@ -107,6 +107,11 @@ enum WhatsNewCatalog {
                 bodyKey: "Open a workstream in Terminal, check its latest commands or choose an agent and model when creating a workstream."
             ),
             WhatsNewEntry(
+                symbol: "terminal",
+                titleKey: "Project Terminal in Sidebar",
+                bodyKey: "See open project terminals directly under each project in the sidebar, with automatic provider icons when running Claude Code, Codex, Antigravity, OpenCode, or Pi."
+            ),
+            WhatsNewEntry(
                 symbol: "rectangle.stack",
                 titleKey: "Open Tabs in Sidebar",
                 bodyKey: "See open terminals, editors, browsers, and agent browsers directly under each workstream in the sidebar, and click any tab to jump straight to it."

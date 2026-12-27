@@ -95,11 +95,15 @@ private func handleTerminalAction(
         let title = String(cString: cstr)
         guard let view = TerminalView.view(for: target.target.surface),
               let wsID = view.workstreamID else { return false }
+        var userInfo: [AnyHashable: Any] = ["title": title]
+        if let surfaceID = view.surfaceID {
+            userInfo["surfaceID"] = surfaceID
+        }
         DispatchQueue.main.async {
             NotificationCenter.default.post(
                 name: .terminalTitleChanged,
                 object: wsID,
-                userInfo: ["title": title]
+                userInfo: userInfo
             )
         }
         return true

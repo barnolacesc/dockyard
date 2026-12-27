@@ -200,6 +200,8 @@ struct ProjectSidebar: View {
     let onProjectsChanged: () -> Void
     @ObservedObject var appUpdater: AppUpdater
     var onOpenProjectTerminal: (UUID) -> Void = { _ in }
+    var openProjectTerminalIDs: Set<UUID> = []
+    var projectActiveTabs: [UUID: ProjectTab] = [:]
     var selectedUsageProvider: UsageMeterProvider = .claude
     var availableUsageProviders: [UsageMeterProvider] = [.claude]
     var onPreviousUsageProvider: () -> Void = {}
@@ -361,13 +363,21 @@ struct ProjectSidebar: View {
             let project = projectBind.wrappedValue
             let hasChildren = !project.workstreams.isEmpty
             let isExpanded = expandedProjects.contains(project.id)
+            let isProjectRowSelected = selection == .project(project.id)
+            let openTerminal = surfaceCache.projectTerminalInfo(
+                for: project.id,
+                isOpen: openProjectTerminalIDs.contains(project.id),
+                isActive: isProjectRowSelected && projectActiveTabs[project.id] == .terminal
+            )
 
             SidebarProjectRow(
                 project: project,
                 pathSubtitle: subtitles[project.id],
                 collapsedState: isExpanded ? nil : sidebarProjectAgentState(for: project, states: agentStateStore.states),
-                isSelected: selection == .project(project.id)
+                isSelected: isProjectRowSelected
                     || selection?.workstreamID.map { projectIDByWorkstreamID[$0] == project.id } == true,
+                isProjectRowSelected: isProjectRowSelected,
+                openTerminal: openTerminal,
                 isExpanded: isExpanded,
                 onToggle: hasChildren ? { toggleProjectExpansion(project.id) } : nil,
                 isGitRepo: appEnv.isGitRepo(project.directory),
@@ -867,6 +877,9 @@ struct ProjectSidebar: View {
                 onDeleteProject: { id in
                     projectToDelete = id
                 },
+                openProjectTerminalIDs: openProjectTerminalIDs,
+                projectActiveTabs: projectActiveTabs,
+                onOpenProjectTerminal: onOpenProjectTerminal,
                 selectedUsageProvider: selectedUsageProvider,
                 availableUsageProviders: availableUsageProviders
             )
@@ -1378,6 +1391,8 @@ struct SidebarProjectRow: View {
     var pathSubtitle: String?
     var collapsedState: AgentState?
     let isSelected: Bool
+    var isProjectRowSelected: Bool = false
+    var openTerminal: SidebarProjectTerminal? = nil
     let isExpanded: Bool
     let onToggle: (() -> Void)?
     let isGitRepo: Bool
@@ -1395,6 +1410,27 @@ struct SidebarProjectRow: View {
     @State private var isChevronHovering = false
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            headerRow
+            if let openTerminal {
+                SidebarProjectTerminalRow(
+                    terminal: openTerminal,
+                    isProjectRowSelected: isProjectRowSelected,
+                    onSelect: onOpenTerminal
+                )
+                .padding(.leading, 22)
+                .padding(.bottom, 2)
+            }
+        }
+    }
+
+    private var headerTooltip: String {
+        [project.name, project.directory.abbreviatedPath, collapsedState?.sidebarLabel, openTerminal?.displayTitle]
+            .compactMap { $0 }
+            .joined(separator: "\n")
+    }
+
+    private var headerRow: some View {
         HStack(spacing: 0) {
             if let onToggle {
                 Button(action: onToggle) {
@@ -1430,7 +1466,7 @@ struct SidebarProjectRow: View {
         }
         .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
         .contentShape(Rectangle())
-        .help([project.name, project.directory.abbreviatedPath, collapsedState?.sidebarLabel].compactMap { $0 }.joined(separator: "\n"))
+        .help(headerTooltip)
         .onHover { isHovering = $0 }
         .hoverHighlight(radius: DesignRadius.md)
         .shortcutHint(ShortcutHint(command: isSelected ? "↑ ↓" : nil))
@@ -1612,6 +1648,92 @@ struct SidebarProjectRow: View {
                 .accessibilityLabel("Remove Project")
                 .help("Remove Project")
         }
+    }
+}
+
+private struct SidebarProjectTerminalRow: View {
+    let terminal: SidebarProjectTerminal
+    let isProjectRowSelected: Bool
+    let onSelect: () -> Void
+
+    @State private var isHovering = false
+
+    private var iconColor: Color {
+        if isProjectRowSelected {
+            return Color(nsColor: .selectedControlTextColor).opacity(terminal.isActive ? 1 : 0.78)
+        }
+        return isHovering ? .primary : .secondary
+    }
+
+    private var titleColor: Color {
+        if isProjectRowSelected {
+            return Color(nsColor: .selectedControlTextColor).opacity(terminal.isActive ? 1 : 0.8)
+        }
+        return isHovering ? .primary : .secondary
+    }
+
+    private var hoverBackground: Color {
+        if isHovering {
+            return isProjectRowSelected
+                ? Color(nsColor: .selectedControlTextColor).opacity(0.14)
+                : Color.primary.opacity(0.06)
+        }
+        if terminal.isActive {
+            return isProjectRowSelected
+                ? Color(nsColor: .selectedControlTextColor).opacity(0.09)
+                : Color.primary.opacity(0.06)
+        }
+        return .clear
+    }
+
+    private var tooltipText: String {
+        if let detail = terminal.tooltipDetail, !detail.isEmpty {
+            return "\(terminal.displayTitle)\n\(detail)"
+        }
+        return terminal.displayTitle
+    }
+
+    var body: some View {
+        Button(action: onSelect) {
+            HStack(spacing: 5) {
+                Group {
+                    if let cli = terminal.detectedCLI {
+                        if isProjectRowSelected {
+                            Image(cli.iconAssetName)
+                                .renderingMode(.template)
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                                .frame(width: 11, height: 11)
+                                .foregroundStyle(Color(nsColor: .selectedControlTextColor).opacity(terminal.isActive ? 1 : 0.82))
+                        } else {
+                            CodingCLIIcon(cli: cli, size: 11, useBrandColor: true)
+                        }
+                    } else {
+                        Image(systemName: "terminal")
+                            .font(.system(size: 9, weight: .medium))
+                            .foregroundStyle(iconColor)
+                    }
+                }
+                .frame(width: 11)
+                Text(terminal.displayTitle)
+                    .font(.system(size: 10, weight: terminal.isActive ? .medium : .regular))
+                    .foregroundStyle(titleColor)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.vertical, 1.5)
+            .padding(.horizontal, 4)
+            .background(
+                RoundedRectangle(cornerRadius: DesignRadius.xs, style: .continuous)
+                    .fill(hoverBackground)
+            )
+            .contentShape(Rectangle())
+        }
+        .pressable(static: true)
+        .onHover { isHovering = $0 }
+        .help(tooltipText)
+        .accessibilityLabel(Text("\(NSLocalizedString("Project Terminal", comment: "Sidebar open project terminal accessibility label")): \(terminal.displayTitle)"))
     }
 }
 

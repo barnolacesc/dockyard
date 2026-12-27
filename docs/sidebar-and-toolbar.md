@@ -24,6 +24,7 @@ Project actions appear on hover when the complete name fits beside them. In narr
 | `hasActivePort` | `AppEnvironment.activePortCache: Set<UUID>` — reads `RunStateStore.loadValidated(for:).detectedPorts` (written by the `dy-run` helper) | `refreshPathValidity` (15s timer) |
 | `agentState`, `isChromeActive`, `activeSubagents` | `AgentStateStore` | Agent state file changes and periodic refresh |
 | `openTabs` | `TerminalSurfaceCache.openTabsByWorkstream` (seeded from `WorkspaceTabSnapshotStore`) | Tab open/close/reorder, title/URL updates, background terminal exit |
+| `openTerminal` (project row) | `openProjectTerminalIDs` + `TerminalSurfaceCache.projectTerminalTitles` / `projectTerminalAgents` | Project terminal open/close, title/activity updates, periodic process tree scan (`KERN_PROCARGS2`) |
 
 ### Headline
 
