@@ -10,9 +10,9 @@
   <meta name="theme-color" content="#11141c">
   <meta name="color-scheme" content="dark">
   <link rel="manifest" href="/manifest.json">
-  <link rel="icon" type="image/svg+xml" href="/icon.svg">
-  <link rel="apple-touch-icon" href="/icon-192.png">
-  <link rel="stylesheet" href="/app.css?v=9">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="/app.css?v=10">
 </head>
 <body>
   <div id="app" data-view="home">
@@ -71,11 +71,11 @@
       <!-- Mode Switcher -->
       <div class="task-mode-bar">
         <div class="segmented-control" role="tablist" aria-label="Task view mode">
-          <button id="tab-overview" class="segment-btn active" type="button" role="tab" aria-selected="true" aria-controls="panel-overview" data-tab="overview">
-            Overview
-          </button>
-          <button id="tab-terminal" class="segment-btn" type="button" role="tab" aria-selected="false" aria-controls="panel-terminal" data-tab="terminal">
+          <button id="tab-terminal" class="segment-btn active" type="button" role="tab" aria-selected="true" aria-controls="panel-terminal" data-tab="terminal">
             Terminal
+          </button>
+          <button id="tab-overview" class="segment-btn" type="button" role="tab" aria-selected="false" aria-controls="panel-overview" data-tab="overview">
+            Commands
           </button>
         </div>
         <button id="terminal-settings-btn" class="task-secondary-btn" type="button" aria-label="Terminal display" aria-expanded="false" aria-controls="terminal-settings" hidden>Aa</button>
@@ -137,12 +137,22 @@
       </div>
     </main>
 
-    <!-- TASK VIEW: Calm Overview + Terminal 1 tap deeper -->
+    <!-- Live terminal first, with recent commands and session details on demand. -->
     <section id="view-task" class="task-view" hidden aria-label="Task workspace">
-      <!-- OVERVIEW PANEL -->
-      <div id="panel-overview" class="task-overview" role="tabpanel" aria-labelledby="tab-overview">
+      <!-- COMMANDS PANEL -->
+      <div id="panel-overview" class="task-overview" role="tabpanel" aria-labelledby="tab-overview" hidden>
         <div class="overview-inner">
-          <!-- Status & Next Action Hero Card -->
+          <article id="command-card" class="surface-card" aria-labelledby="command-heading">
+            <div class="card-section-header">
+              <h2 class="card-section-title" id="command-heading">Recent commands</h2>
+              <span id="command-time" class="card-section-meta"></span>
+            </div>
+            <p class="command-caption" id="command-caption">From the terminal, newest first</p>
+            <ol class="command-list" id="command-list"></ol>
+            <pre id="command-output" class="activity-excerpt" dir="ltr" hidden></pre>
+          </article>
+
+          <!-- Keep pending decisions ahead of the history. -->
           <article id="task-status-card" class="surface-card status-hero-card">
             <div class="status-hero-top">
               <div id="task-status-badge" class="status-pill idle">
@@ -162,12 +172,6 @@
               <!-- Provider, branch, ports -->
             </div>
 
-            <!-- Action Controls inside hero card -->
-            <div id="task-approval-bar" class="approval-bar" hidden>
-              <button id="btn-approve" class="btn-approve" type="button">Approve</button>
-              <button id="btn-deny" class="btn-deny" type="button">Deny</button>
-            </div>
-
             <button id="btn-focus-reply" class="btn-soft-primary" type="button" hidden>Write a reply</button>
 
             <div id="task-offline-notice" class="offline-notice" hidden>
@@ -180,83 +184,86 @@
             </div>
           </article>
 
-          <!-- Outcome & Evidence Summary Card (P0.3) -->
-          <article id="task-outcome-card" class="surface-card outcome-card" hidden>
-            <div class="card-section-header">
-              <h2 class="card-section-title">Changes &amp; outcome</h2>
-              <span id="task-outcome-badge" class="outcome-summary-meta"></span>
-            </div>
+          <details id="session-details" class="session-details">
+            <summary>Changes and activity</summary>
+            <!-- Outcome & Evidence Summary Card (P0.3) -->
+            <article id="task-outcome-card" class="surface-card outcome-card" hidden>
+              <div class="card-section-header">
+                <h2 class="card-section-title">Changes &amp; outcome</h2>
+                <span id="task-outcome-badge" class="outcome-summary-meta"></span>
+              </div>
 
-            <div id="task-outcome-stats" class="outcome-stats-row"></div>
-            <div id="task-outcome-links" class="outcome-links-row" hidden></div>
+              <div id="task-outcome-stats" class="outcome-stats-row"></div>
+              <div id="task-outcome-links" class="outcome-links-row" hidden></div>
 
-            <div id="task-outcome-disclosure-wrap" class="outcome-disclosure-wrap" hidden>
-              <button id="btn-toggle-outcome-details" class="disclosure-btn" type="button" aria-expanded="false" aria-controls="task-outcome-details">
-                <span id="outcome-disclosure-label">Commits &amp; changed files</span>
-                <svg class="disclosure-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <polyline points="6 9 12 15 18 9"></polyline>
-                </svg>
-              </button>
-              <div id="task-outcome-details" class="outcome-details" hidden></div>
-            </div>
-          </article>
+              <div id="task-outcome-disclosure-wrap" class="outcome-disclosure-wrap" hidden>
+                <button id="btn-toggle-outcome-details" class="disclosure-btn" type="button" aria-expanded="false" aria-controls="task-outcome-details">
+                  <span id="outcome-disclosure-label">Commits &amp; changed files</span>
+                  <svg class="disclosure-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="6 9 12 15 18 9"></polyline>
+                  </svg>
+                </button>
+                <div id="task-outcome-details" class="outcome-details" hidden></div>
+              </div>
+            </article>
 
-          <!-- Verified Helpers Card (only when provider exposes real subagent events) -->
-          <article id="task-helpers-card" class="surface-card" hidden>
-            <div class="card-section-header">
-              <h2 class="card-section-title">Active helpers</h2>
-              <span id="task-helpers-count" class="card-section-meta">0</span>
-            </div>
-            <ul id="task-helpers-list" class="helpers-list"></ul>
-          </article>
+            <!-- Verified Helpers Card (only when provider exposes real subagent events) -->
+            <article id="task-helpers-card" class="surface-card" hidden>
+              <div class="card-section-header">
+                <h2 class="card-section-title">Active helpers</h2>
+                <span id="task-helpers-count" class="card-section-meta">0</span>
+              </div>
+              <ul id="task-helpers-list" class="helpers-list"></ul>
+            </article>
 
-          <!-- Readable Activity Timeline Card (P0.3) -->
-          <article id="task-activity-card" class="surface-card">
-            <div class="card-section-header">
-              <h2 class="card-section-title">Activity</h2>
-              <div class="card-header-actions">
-                <div class="mini-segmented" role="tablist" aria-label="Activity detail mode">
-                  <button id="btn-activity-timeline" class="mini-seg-btn active" type="button" role="tab" aria-selected="true" data-mode="timeline">Timeline</button>
-                  <button id="btn-activity-raw" class="mini-seg-btn" type="button" role="tab" aria-selected="false" data-mode="raw">Raw</button>
+            <!-- Readable Activity Timeline Card (P0.3) -->
+            <article id="task-activity-card" class="surface-card">
+              <div class="card-section-header">
+                <h2 class="card-section-title">Activity</h2>
+                <div class="card-header-actions">
+                  <div class="mini-segmented" role="tablist" aria-label="Activity detail mode">
+                    <button id="btn-activity-timeline" class="mini-seg-btn active" type="button" role="tab" aria-selected="true" data-mode="timeline">Timeline</button>
+                    <button id="btn-activity-raw" class="mini-seg-btn" type="button" role="tab" aria-selected="false" data-mode="raw">Raw</button>
+                  </div>
+                  <button id="btn-refresh-activity" class="mini-icon-btn" type="button" aria-label="Refresh activity" title="Refresh">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polyline points="23 4 23 10 17 10"></polyline>
+                      <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+                    </svg>
+                  </button>
                 </div>
-                <button id="btn-refresh-activity" class="mini-icon-btn" type="button" aria-label="Refresh activity" title="Refresh">
+              </div>
+
+              <ol id="task-timeline-list" class="timeline-list"></ol>
+              <div id="task-activity-body" class="activity-excerpt" hidden>Loading latest activity…</div>
+              <div id="task-provider-truth-note" class="provider-truth-note" hidden></div>
+
+              <div class="card-footer-row between">
+                <span id="task-activity-time" class="card-section-meta"></span>
+                <span id="task-timeline-meta" class="sr-only"></span>
+                <button id="btn-open-terminal" class="text-link-btn" type="button">
+                  <span>Open full terminal</span>
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <polyline points="23 4 23 10 17 10"></polyline>
-                    <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+                    <polyline points="9 18 15 12 9 6"></polyline>
                   </svg>
                 </button>
               </div>
-            </div>
+            </article>
 
-            <ol id="task-timeline-list" class="timeline-list"></ol>
-            <div id="task-activity-body" class="activity-excerpt" hidden>Loading latest activity…</div>
-            <div id="task-provider-truth-note" class="provider-truth-note" hidden></div>
-
-            <div class="card-footer-row between">
-              <span id="task-activity-time" class="card-section-meta"></span>
-              <span id="task-timeline-meta" class="sr-only"></span>
-              <button id="btn-open-terminal" class="text-link-btn" type="button">
-                <span>Open full terminal</span>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <polyline points="9 18 15 12 9 6"></polyline>
-                </svg>
-              </button>
-            </div>
-          </article>
-
-          <!-- Mobile Reply Outbox Card -->
-          <article id="task-outbox-card" class="surface-card" hidden>
-            <div class="card-section-header">
-              <h2 class="card-section-title">Your recent replies</h2>
-              <span class="card-section-meta">This phone</span>
-            </div>
-            <ul id="task-outbox-list" class="outbox-list"></ul>
-          </article>
+            <!-- Mobile Reply Outbox Card -->
+            <article id="task-outbox-card" class="surface-card" hidden>
+              <div class="card-section-header">
+                <h2 class="card-section-title">Your recent replies</h2>
+                <span class="card-section-meta">This phone</span>
+              </div>
+              <ul id="task-outbox-list" class="outbox-list"></ul>
+            </article>
+          </details>
         </div>
       </div>
 
       <!-- The mirror has a single scroll surface. Display preferences stay off the key row. -->
-      <div id="panel-terminal" class="terminal-container" role="tabpanel" aria-labelledby="tab-terminal" hidden>
+      <div id="panel-terminal" class="terminal-container" role="tabpanel" aria-labelledby="tab-terminal">
         <div id="terminal-settings" class="terminal-settings" role="group" aria-label="Terminal display" hidden>
           <div class="terminal-size">
             <button id="btn-font-smaller" type="button" aria-label="Decrease text size">−</button>
@@ -277,6 +284,12 @@
 
       <!-- Unified Bottom Reply Composer -->
       <footer id="task-composer" class="action-bar">
+        <!-- Approval stays available in both task views. -->
+        <div id="task-approval-bar" class="approval-bar" hidden>
+          <button id="btn-approve" class="btn-approve" type="button">Approve</button>
+          <button id="btn-deny" class="btn-deny" type="button">Deny</button>
+        </div>
+
         <!-- Delivery feedback / retry banner -->
         <div id="composer-status-banner" class="composer-status-banner" role="status" aria-live="polite" hidden>
           <span id="composer-status-text" class="composer-status-text"></span>
@@ -395,11 +408,26 @@
               <button type="button" id="ws-dice-btn" class="input-action-btn" title="Generate random name" aria-label="Generate random name">🎲</button>
             </div>
           </div>
+          <div id="agent-options" class="agent-options" hidden>
+            <div class="form-group">
+              <label class="modal-label" for="ws-agent-select">Coding Agent</label>
+              <select id="ws-agent-select" class="modal-input"></select>
+            </div>
+            <div id="ws-model-wrap" class="form-group">
+              <label class="modal-label" for="ws-model-select">Model</label>
+              <select id="ws-model-select" class="modal-input"></select>
+            </div>
+            <div id="ws-custom-model-wrap" class="form-group" hidden>
+              <label class="modal-label" for="ws-custom-model">Model ID</label>
+              <input id="ws-custom-model" class="modal-input" type="text" maxlength="160" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+            </div>
+          </div>
           <div class="modal-defaults-info">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"></path>
             </svg>
             <span id="modal-defaults-text">Default agent • Default permissions</span>
+            <button type="button" class="text-link-btn" id="agent-retry" hidden>Retry</button>
           </div>
           <div id="new-ws-error" class="modal-error" role="alert" hidden></div>
           <div class="modal-actions">
@@ -579,6 +607,6 @@
     <div id="live-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
   </div>
 
-  <script src="/app.js?v=9"></script>
+  <script src="/app.js?v=10"></script>
 </body>
 </html>

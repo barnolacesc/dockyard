@@ -313,9 +313,9 @@ Des del sidebar, executa operacions d'un sol clic: **Create PR** (títol i descr
 Monitoritza i guia els teus agents de codi des del teu telèfon o tauleta mitjançant Wi-Fi local o Tailscale sense dependre de serveis al núvol de tercers.
 
 - **Vinculació instantània**: Obre **Dockyard > Mobile Companion...** per veure un codi QR. Escaneja'l amb el mòbil per obrir la PWA i toca **Afegeix a la pantalla d'inici** a Safari o Chrome per gaudir d'una aplicació mòbil a pantalla completa.
-- **Transmissió de terminal en viu**: Rep la sortida del terminal en temps real de Claude Code, Codex, Antigravity o OpenCode amb ajust de línia i mida de lletra configurables.
+- Toca un flux de treball actiu per obrir el **Terminal**. Pots ajustar els salts de línia i la mida del text. A **Ordres** veuràs primer les ordres més recents que s’han detectat al terminal. Si no se’n reconeix cap, hi veuràs les últimes línies de sortida. Desplega **Canvis i activitat** per consultar els canvis de Git i la cronologia.
 - **Pujada d'imatges i enganxat des del porta-retalls**: Toca la icona de la càmera o enganxa captures de pantalla directament al quadre d'indicacions. La PWA optimitza automàticament les imatges d'alta resolució, les puja al teu Mac i insereix la ruta local perquè el teu agent pugui inspeccionar dissenys o captures.
-- **Gestió de fluxos de treball**: Obre el menú lateral per canviar de flux de treball, crear-ne de nous amb noms automàtics o arxivar els completats des de qualsevol lloc.
+- Obre el menú lateral per canviar de flux de treball o arxivar-ne un. Quan en creïs un, pots mantenir la configuració del Mac o triar un **Agent de codi** instal·lat i un **Model**. Tria un dels models suggerits o escriu un identificador compatible amb l’agent. La tria es desa per a aquest flux de treball.
 - **Privat i local**: El servidor s'executa localment al teu Mac amb autenticació per testimoni i validacions d'origen estrictes.
 
 ### Actualitzacions {#updates}

@@ -5,6 +5,60 @@
 import FlyingFox
 import XCTest
 
+final class CompanionOptionsTests: XCTestCase {
+    func testRecentCommandsOnlyIncludesRecognizableTerminalEntries() {
+        let pane = """
+        $ \u{1B}[32mgit status\u{1B}[0m
+        git status should show your changes
+        ⏺ Bash(swift test)
+        Ran 10 tests in 0.02s
+        % npm test
+        • Ran git log -1
+          └ abc123 initial commit
+        • Ran git log -1
+        """
+        XCTAssertEqual(CompanionServer.recentCommands(in: pane), ["git log -1", "npm test", "swift test", "git status"])
+        XCTAssertEqual(CompanionServer.recentCommands(in: pane, limit: 2), ["git log -1", "npm test"])
+        XCTAssertTrue(CompanionServer.recentCommands(in: pane, limit: 0).isEmpty)
+        XCTAssertTrue(CompanionServer.recentCommands(in: "Build succeeded\n❯ What next?\n────").isEmpty)
+        let long = CompanionServer.recentCommands(in: "$ " + String(repeating: "a", count: 500))
+        XCTAssertEqual(long.first?.count, 360)
+        XCTAssertEqual(long.first?.last, "…")
+    }
+
+    func testAgentCatalogOnlyExposesInstalledToolsAndListedModelLabels() throws {
+        let cache = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: cache) }
+        let catalog = """
+        {"models":[
+          {"slug":"model-a","display_name":"Model A","visibility":"list","instructions":"private"},
+          {"slug":"model-a","visibility":"list"},
+          {"slug":"hidden","visibility":"hide"},
+          {"slug":"unlisted"},
+          {"slug":"--flag","visibility":"list"},
+          {"slug":"model-b","display_name":"  ","visibility":"list"}
+        ]}
+        """
+        try Data(catalog.utf8).write(to: cache)
+        var tools = ToolStatus()
+        tools.codex = .found("/private/bin/codex")
+        tools.claude = .found("/private/bin/claude")
+        tools.pi = .found("/private/bin/pi")
+        let options = CompanionAgentOptions(tools: tools, preferredAgent: "codex", codexCache: cache)
+        XCTAssertEqual(options.defaultAgent, "codex")
+        XCTAssertEqual(Set(options.agents.map(\.id)), ["codex", "claude", "pi"])
+        let codex = try XCTUnwrap(options.agents.first { $0.id == "codex" })
+        XCTAssertEqual(codex.models, [.init(id: "model-a", name: "Model A"), .init(id: "model-b", name: "model-b")])
+        XCTAssertEqual(options.agents.first { $0.id == "claude" }?.models.map(\.id), ["sonnet", "opus", "haiku"])
+        XCTAssertEqual(options.agents.first { $0.id == "pi" }?.models, [])
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(options), as: UTF8.self).contains("private"))
+        try Data("invalid".utf8).write(to: cache)
+        let fallback = CompanionAgentOptions(tools: tools, preferredAgent: "", codexCache: cache)
+        XCTAssertEqual(fallback.defaultAgent, "claude")
+        XCTAssertEqual(fallback.agents.first { $0.id == "codex" }?.models, [])
+    }
+}
+
 final class CompanionServerTests: XCTestCase {
     func testUnavailableTerminalExplainsTheNextStepWithoutAFixedWidthBox() {
         let missing = CompanionServer.terminalUnavailableMessage(tmuxInstalled: false, tmuxEnabled: false)
@@ -30,6 +84,8 @@ final class CompanionServerTests: XCTestCase {
         let labels = try JSONDecoder().decode([String: String].self, from: Data(json.utf8))
         XCTAssertEqual(labels["Open terminal"], "Obre el terminal")
         XCTAssertEqual(labels["Latest"], "Ves al final")
+        XCTAssertEqual(labels["Commands"], "Ordres")
+        XCTAssertEqual(labels["Custom model…"], "Un altre model…")
         XCTAssertNil(labels["New Project"], "Keep desktop-only translations out of the web page")
     }
 
@@ -567,6 +623,38 @@ final class CompanionServerTests: XCTestCase {
         }
     }
 
+    func testAgentCatalogRequiresPairingAndIsNotCached() async throws {
+        try await withTestServer { baseURL, token in
+            var request = URLRequest(url: baseURL.appendingPathComponent("api/agents"))
+            let (_, unauthorized) = try await URLSession.shared.data(for: request)
+            XCTAssertEqual((unauthorized as? HTTPURLResponse)?.statusCode, 401)
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            let (body, response) = try await URLSession.shared.data(for: request)
+            let http = try XCTUnwrap(response as? HTTPURLResponse)
+            XCTAssertEqual(http.statusCode, 200)
+            XCTAssertEqual(http.value(forHTTPHeaderField: "Cache-Control"), "no-store")
+            let catalog = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+            XCTAssertNotNil(catalog["agents"] as? [[String: Any]])
+            XCTAssertNotNil(catalog["defaultAgent"] as? String)
+        }
+    }
+
+    func testHomeScreenUsesTheMacAppIcon() async throws {
+        try await withTestServer { baseURL, _ in
+            let (data, _) = try await URLSession.shared.data(from: baseURL.appendingPathComponent("manifest.json"))
+            let manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let icons = try XCTUnwrap(manifest["icons"] as? [[String: String]])
+            XCTAssertEqual(icons.compactMap { $0["src"] }, ["/icon-192.png", "/icon-512.png"])
+            let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            let macIcon = try Data(contentsOf: source.appendingPathComponent("Resources/Assets.xcassets/AppIcon.appiconset/icon_512x512.png"))
+            for path in ["apple-touch-icon.png", "icon-512.png"] {
+                let (icon, response) = try await URLSession.shared.data(from: baseURL.appendingPathComponent(path))
+                XCTAssertEqual(response.mimeType, "image/png")
+                XCTAssertEqual(icon, macIcon)
+            }
+        }
+    }
+
     func testCreateWorkstreamEndpointValidationFailures() async throws {
         try await withTestServer { baseURL, token in
             // 1. Invalid UUID
@@ -596,6 +684,23 @@ final class CompanionServerTests: XCTestCase {
 
         try await withTestServer { baseURL, token in
             let endpoint = baseURL.appendingPathComponent("api/projects/\(project.id)/workstreams")
+
+            // Reject invalid overrides before creating a worktree or touching the project list.
+            for payload in [
+                #"{"model":"unbound"}"#,
+                #"{"codingCLI":"unknown","model":"small"}"#,
+                #"{"codingCLI":"codex","model":"--help"}"#,
+                #"{"codingCLI":"claude","model":"sonnet; echo surprise"}"#,
+                #"{"codingCLI":"pi","model":123}"#,
+            ] {
+                var invalid = URLRequest(url: endpoint)
+                invalid.httpMethod = "POST"
+                invalid.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+                invalid.httpBody = Data(payload.utf8)
+                let (_, response) = try await URLSession.shared.data(for: invalid)
+                XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 400)
+            }
+            XCTAssertEqual(ProjectStore.load().first?.workstreams.count, 0)
 
             // 1. Create with explicit name in payload
             var req = URLRequest(url: endpoint)
@@ -651,6 +756,7 @@ final class CompanionServerTests: XCTestCase {
             req3.httpBody = try JSONSerialization.data(withJSONObject: [
                 "name": "feature-yolo",
                 "codingCLI": "agy",
+                "model": "provider/model:v1",
                 "bypassPermissions": true,
             ])
 
@@ -663,6 +769,11 @@ final class CompanionServerTests: XCTestCase {
             XCTAssertEqual(savedProject3.workstreams.count, 3)
             let ws3 = try XCTUnwrap(savedProject3.workstreams.first(where: { $0.name == "feature-yolo" }))
             XCTAssertEqual(ws3.codingCLI, "agy")
+            XCTAssertEqual(ws3.agentModel, "provider/model:v1")
+            let created = try XCTUnwrap(JSONSerialization.jsonObject(with: data3) as? [String: Any])
+            let returned = try XCTUnwrap(created["workstream"] as? [String: Any])
+            XCTAssertEqual(returned["codingCLI"] as? String, "agy")
+            XCTAssertEqual(returned["model"] as? String, "provider/model:v1")
             XCTAssertTrue(ws3.bypassPermissions)
 
             // 4. Create inheriting default codingCLI and bypassPermissions from settings
@@ -690,6 +801,7 @@ final class CompanionServerTests: XCTestCase {
             XCTAssertEqual(savedProject4.workstreams.count, 4)
             let ws4 = try XCTUnwrap(savedProject4.workstreams.first(where: { $0.name == "feature-inherited" }))
             XCTAssertEqual(ws4.codingCLI, "codex")
+            XCTAssertNil(ws4.agentModel)
             XCTAssertTrue(ws4.bypassPermissions)
         }
     }
@@ -969,7 +1081,7 @@ final class CompanionServerTests: XCTestCase {
         )
 
         let claudeWS = Workstream(name: "oauth-fix", worktreePath: claudeDir.path, codingCLI: "claude")
-        let codexWS = Workstream(name: "codex-task", worktreePath: tempDir.path, codingCLI: "codex")
+        let codexWS = Workstream(name: "codex-task", worktreePath: tempDir.path, codingCLI: "codex", agentModel: "model-a")
         let opencodeWS = Workstream(name: "opencode-task", worktreePath: tempDir.path, codingCLI: "opencode")
         let offlineWS = Workstream(name: "offline-task", worktreePath: tempDir.path, codingCLI: "claude")
 
@@ -1067,6 +1179,8 @@ final class CompanionServerTests: XCTestCase {
         // 2. Codex working: subagents suppressed because provider capability is false
         let codexJSON = try XCTUnwrap(byID[codexWS.id.uuidString.lowercased()])
         XCTAssertEqual(codexJSON["agentState"] as? String, "working")
+        XCTAssertEqual(codexJSON["model"] as? String, "model-a")
+        XCTAssertNil(claudeJSON["model"])
         XCTAssertEqual(codexJSON["activeSubagents"] as? Int, 0)
         let codexSubs = try XCTUnwrap(codexJSON["subagents"] as? [[String: Any]])
         XCTAssertTrue(codexSubs.isEmpty)
@@ -1242,6 +1356,16 @@ final class CompanionServerTests: XCTestCase {
             XCTAssertNotNil(actJSON["milestones"] as? [[String: Any]])
             XCTAssertNotNil(actJSON["outcome"] as? [String: Any])
             XCTAssertNotNil(actJSON["providerDetail"] as? [String: Any])
+
+            var compact = actReq
+            compact.url = activityURL.appending(queryItems: [URLQueryItem(name: "details", value: "0")])
+            let (compactData, compactResponse) = try await URLSession.shared.data(for: compact)
+            XCTAssertEqual((compactResponse as? HTTPURLResponse)?.value(forHTTPHeaderField: "Cache-Control"), "no-store")
+            let preview = try XCTUnwrap(JSONSerialization.jsonObject(with: compactData) as? [String: Any])
+            XCTAssertEqual(preview["recentCommands"] as? [String], [])
+            XCTAssertEqual(preview["reason"] as? String, "session_offline")
+            XCTAssertNil(preview["outcome"])
+            XCTAssertNil(preview["providerDetail"])
 
             // 3. POST /input on offline workstream -> 409 session_offline
             let inputURL = baseURL.appendingPathComponent("api/workstreams/\(ws.id.uuidString.lowercased())/input")

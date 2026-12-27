@@ -972,7 +972,62 @@ select:focus-visible {
   gap: 10px;
 }
 
+.command-caption {
+  font-size: 13px;
+  color: var(--text-muted);
+  line-height: 1.4;
+  text-wrap: pretty;
+}
+
+.command-list {
+  list-style: none;
+  background: var(--bg-terminal);
+  border-radius: 12px;
+  color: var(--text-main);
+  overflow: hidden;
+}
+
+.command-list li {
+  display: flex;
+  gap: 10px;
+  padding: 11px 12px;
+  font: 14px/1.5 var(--mono);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.command-list li:first-child { box-shadow: none; }
+.command-list li::before {
+  content: '$';
+  color: var(--color-green);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.command-list code, #command-output {
+  font: inherit;
+  font-family: var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.session-details > summary {
+  min-height: 44px;
+  padding: 12px;
+  border-radius: 12px;
+  color: var(--text-muted);
+  background: var(--bg-card);
+  cursor: pointer;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.session-details > .surface-card { margin-top: 12px; }
+#command-time { font-variant-numeric: tabular-nums; }
+
 .status-hero-card.waiting {
+  order: -1;
   background: linear-gradient(180deg, rgba(227, 168, 43, 0.12) 0%, var(--bg-card) 70%);
   box-shadow: 0 4px 18px rgba(227, 168, 43, 0.1), 0 0 0 1px rgba(227, 168, 43, 0.34);
 }
@@ -2224,7 +2279,7 @@ select:focus-visible {
     padding-block: 5px calc(5px + var(--safe-bottom));
   }
 
-  .composer-status-banner, .attachment-strip {
+  .composer-status-banner, .attachment-strip, .approval-bar {
     grid-column: 1 / -1;
   }
 
@@ -2240,7 +2295,8 @@ select:focus-visible {
 /* With the tab bar and keyboard both open, iOS may leave only 54pt.
    Give that space to the draft and controls until the keyboard closes. */
 #app.compact-keyboard[data-view="task"] .app-header,
-.compact-keyboard .connection-banner {
+.compact-keyboard .connection-banner,
+.compact-keyboard .approval-bar {
   display: none;
 }
 
@@ -2901,6 +2957,17 @@ select.modal-input {
   background: rgba(255, 255, 255, 0.14);
   transform: scale(0.96);
 }
+
+.agent-options {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.agent-options .form-group { min-width: 0; }
+#agent-retry { min-height: 44px; margin-left: auto; }
+#new-ws-form > * { flex-shrink: 0; }
 
 .modal-defaults-info {
   display: flex;

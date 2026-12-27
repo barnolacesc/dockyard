@@ -325,9 +325,9 @@ From the sidebar, run one-click operations: **Create PR** (AI-generated title an
 Monitor and drive your coding agents from your phone or tablet over local Wi-Fi or Tailscale without relying on third-party cloud services.
 
 - **Instant Pairing**: Open **Dockyard > Mobile Companion...** to show a QR code. Scan it with your phone to open the PWA, then tap **Add to Home Screen** in Safari or Chrome for a fullscreen mobile app.
-- **Live Terminal Mirroring**: Stream raw terminal output from Claude Code, Codex, Antigravity, or OpenCode in real time with word wrap and font scaling toggles.
+- Tap a live workstream to open **Terminal**. Adjust line wrapping and text size in the terminal controls. **Commands** lists the latest commands detected in the output, newest first. When no commands are recognizable, it shows the latest output instead. Expand **Changes and activity** for Git details and the timeline.
 - **Image Upload & Clipboard Paste**: Tap the camera icon or paste images directly into the prompt box. The PWA automatically optimizes high-resolution photos and uploads them to your Mac, inserting the local file path into the prompt so your agent can inspect screenshots or mockups.
-- **Workstream Management**: Tap the drawer icon to switch workstreams, spin up new workstreams with automatic naming, or archive finished ones on the go.
+- Open the drawer to switch or archive workstreams. When creating one, keep the Mac defaults or choose an installed **Coding Agent** and **Model**. Select a suggested model or enter a model ID supported by the agent. The choice stays with that workstream.
 - **Private & Local**: The companion server runs locally on your Mac with token-based authentication and strict origin checks.
 
 ### Updates

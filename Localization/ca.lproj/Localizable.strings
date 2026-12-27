@@ -2,6 +2,10 @@
 "More readable mobile terminals" = "Terminals més llegibles al mòbil";
 "Open a terminal directly from the inbox, adjust text size and line wrapping, and use the arrow keys above the iPhone keyboard." = "Obre el terminal des de la llista de tasques, ajusta la mida del text i els salts de línia i fes servir les fletxes que hi ha sobre el teclat de l’iPhone.";
 
+"Terminal and model choices on iPhone" = "Terminal i tria de model a l’iPhone";
+"Open a workstream in Terminal, check its latest commands or choose an agent and model when creating a workstream." = "Obre un flux de treball al terminal, consulta’n les últimes ordres o tria l’agent i el model quan en creïs un de nou.";
+"Choose a valid Coding Agent and model." = "Tria un agent de codi i un model vàlids.";
+
 /* Menu */
 "New" = "Nou";
 "New Project" = "Nou projecte";
