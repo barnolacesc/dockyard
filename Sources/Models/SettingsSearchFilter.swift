@@ -527,7 +527,7 @@ public enum SettingsSearchRegistry {
             id: .permissionsSigning,
             section: .permissions,
             title: "Code signing stability",
-            description: "Shows whether this build has a stable signing identity so macOS, Keychain, and 1Password keep permissions across rebuilds.",
+            description: "Shows the signing identity used for this build and how to set up a local certificate.",
             options: ["Signed build", "Ad-hoc signed build", "Copy Command", "Dockyard Local", "setup-signing"],
             keywords: ["code signing", "ad-hoc", "adhoc", "certificate", "keychain", "1password", "gh", "github", "rebuilds", "firma", "certificat", "dockyard local"]
         ),
@@ -535,7 +535,7 @@ public enum SettingsSearchRegistry {
             id: .permissionsFullDiskAccess,
             section: .permissions,
             title: "Full Disk Access",
-            description: "Grants access to Desktop, Documents, Downloads, and other app data (such as 1Password) at once so macOS stops prompting for each directory.",
+            description: "Allows access to protected files, including data from other apps. The status shown here is an estimate. Confirm it in System Settings.",
             options: ["Allowed", "Not allowed", "Open System Settings", "Accés complet al disc", "Permès", "No permès"],
             keywords: ["full disk access", "accés complet al disc", "files", "folders", "desktop", "documents", "downloads", "1password", "fitxers", "carpetes", "tcc", "privacy", "permisos"]
         ),
@@ -543,7 +543,7 @@ public enum SettingsSearchRegistry {
             id: .permissionsAccessibility,
             section: .permissions,
             title: "Accessibility",
-            description: "Allows Dockyard and CLI tools running inside terminals to control UI elements and shortcuts.",
+            description: "Allows control of your Mac through the accessibility interface.",
             options: ["Allow…", "Open System Settings", "Allowed", "Not allowed", "Accessibilitat"],
             keywords: ["accessibility", "accessibilitat", "ax", "shortcuts", "ui", "control", "privacy", "tcc", "permisos"]
         ),
@@ -551,7 +551,7 @@ public enum SettingsSearchRegistry {
             id: .permissionsAutomation,
             section: .permissions,
             title: "Automation",
-            description: "Allows Dockyard and terminal scripts to control other apps via AppleScript (for example Terminal during self-updates).",
+            description: "Review which apps terminal scripts can control with AppleScript.",
             options: ["Open System Settings", "Automatització"],
             keywords: ["automation", "automatització", "applescript", "apple events", "terminal", "osascript", "privacy", "tcc"]
         ),
@@ -559,7 +559,7 @@ public enum SettingsSearchRegistry {
             id: .permissionsDeveloperTools,
             section: .permissions,
             title: "Developer Tools",
-            description: "Allows terminals and agents to run locally built binaries with less Gatekeeper verification friction.",
+            description: "Allows development software to run even when it does not meet the usual macOS security requirements.",
             options: ["Open System Settings", "Eines de desenvolupament"],
             keywords: ["developer tools", "eines de desenvolupament", "gatekeeper", "binaries", "cli", "build", "privacy", "tcc"]
         ),

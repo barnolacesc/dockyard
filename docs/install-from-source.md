@@ -29,23 +29,32 @@ cd ghostty && zig build && cd ..
 
 `dev.sh` handles `xcodegen generate` automatically.
 
-## Keeping macOS permissions across rebuilds
+## Optional code signing for local builds
 
-By default, local source builds use ad-hoc code signing (`-`), which changes
-the binary's hash on every rebuild and causes macOS TCC, Keychain (`gh`), and
-1Password to re-prompt for permissions after updates.
+An ad hoc build can prompt again for macOS permissions after you rebuild.
+Using the same signing identity and bundle identifier helps macOS recognize
+an update. See [Apple’s explanation of designated requirements](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements).
 
-Run this once to create a trusted local code-signing certificate (`"Dockyard Local"`)
-in your login keychain:
+If you want a local signing identity, review `scripts/setup-local-signing.sh`
+and run the following from the repository root. The first command creates
+a private key and a self-signed **Dockyard Local** certificate in your login
+keychain and asks macOS to trust it for code signing. The second command
+rebuilds and replaces the local app in `/Applications`.
 
 ```bash
 ./scripts/dev.sh setup-signing
 ./scripts/dev.sh install
 ```
 
-Once signed with `"Dockyard Local"`, grant permissions (such as Full Disk Access
-and Accessibility) from **Settings → System Permissions** and they will persist
-across rebuilds and self-updates.
+Debug and local release builds use **Dockyard Local** when available.
+Set `DY_LOCAL_SIGN_IDENTITY` to select an existing identity or `-` for ad hoc
+signing. The setup command never runs automatically.
+
+Use **Settings → System Permissions** to check signing, Accessibility and an
+estimate of Full Disk Access. The latter checks whether macOS permits opening
+the user’s privacy database and closes it without reading its contents.
+Review Automation and Developer Tools in [System Settings](https://support.apple.com/guide/mac-help/change-privacy-security-settings-on-mac-mchl211c911f/mac).
+Grant only the access you need. macOS and other apps may still request approval.
 
 ## Updates
 

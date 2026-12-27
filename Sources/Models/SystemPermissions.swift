@@ -84,16 +84,10 @@ enum SystemPermissionsProbe {
         case otherError
     }
 
-    /// Files protected by macOS Full Disk Access that fail silently with EPERM/EACCES
-    /// (without triggering a folder-level TCC prompt like Desktop/Documents/Downloads).
+    /// Full Disk Access has no public status API. Check a single protected path
+    /// without reading any content or opening the user's mail, messages or bookmarks.
     static func defaultFullDiskAccessProbePaths(homeDirectory: String = NSHomeDirectory()) -> [String] {
-        [
-            "\(homeDirectory)/Library/Application Support/com.apple.TCC/TCC.db",
-            "\(homeDirectory)/Library/Safari/CloudTabs.db",
-            "\(homeDirectory)/Library/Safari/Bookmarks.plist",
-            "\(homeDirectory)/Library/Preferences/com.apple.mail-shared.plist",
-            "\(homeDirectory)/Library/Messages/chat.db",
-        ]
+        ["\(homeDirectory)/Library/Application Support/com.apple.TCC/TCC.db"]
     }
 
     static func evaluateFullDiskAccess(
@@ -114,13 +108,13 @@ enum SystemPermissionsProbe {
     }
 
     static func probeFileReadability(atPath path: String) -> FileReadProbeResult {
-        let fd = Darwin.open(path, O_RDONLY | O_NONBLOCK)
+        let fd = Darwin.open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
         if fd >= 0 {
             Darwin.close(fd)
             return .readable
         }
         switch errno {
-        case EPERM, EACCES:
+        case EPERM:
             return .denied
         case ENOENT, ENOTDIR:
             return .missing

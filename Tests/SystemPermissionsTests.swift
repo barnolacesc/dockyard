@@ -90,14 +90,13 @@ final class SystemPermissionsTests: XCTestCase {
         XCTAssertEqual(status, .unknown)
     }
 
-    func testDefaultFullDiskAccessProbePathsAvoidPromptingUserFolders() {
+    func testFullDiskAccessProbeDoesNotOpenPersonalDataFiles() {
         let paths = SystemPermissionsProbe.defaultFullDiskAccessProbePaths(homeDirectory: "/Users/test")
-        XCTAssertFalse(paths.isEmpty)
-        for path in paths {
-            XCTAssertFalse(path.contains("/Desktop"), "Probe must not touch Desktop")
-            XCTAssertFalse(path.contains("/Documents"), "Probe must not touch Documents")
-            XCTAssertFalse(path.contains("/Downloads"), "Probe must not touch Downloads")
-        }
+        XCTAssertEqual(paths, ["/Users/test/Library/Application Support/com.apple.TCC/TCC.db"])
+    }
+
+    func testFullDiskAccessIsUnknownForUnrelatedFileErrors() {
+        XCTAssertEqual(SystemPermissionsProbe.evaluateFullDiskAccess(paths: ["/test"]) { _ in .otherError }, .unknown)
     }
 
     func testSystemSettingsURLsMatchExpectedPrivacyAnchors() {

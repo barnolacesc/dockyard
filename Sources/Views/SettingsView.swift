@@ -585,7 +585,7 @@ struct SettingsView: View {
                     if filter.matches(item: .permissionsFullDiskAccess) {
                         SystemPermissionRow(
                             title: "Full Disk Access",
-                            description: "Recommended. Grants access to Desktop, Documents, Downloads, and other app data (such as 1Password) at once so macOS stops prompting for each directory.",
+                            description: "Allows access to protected files, including data from other apps. The status shown here is an estimate. Confirm it in System Settings.",
                             status: permissionsMonitor.snapshot.fullDiskAccess,
                             actionTitle: "Open System Settings"
                         ) {
@@ -596,7 +596,7 @@ struct SettingsView: View {
                     if filter.matches(item: .permissionsAccessibility) {
                         SystemPermissionRow(
                             title: "Accessibility",
-                            description: "Allows Dockyard and CLI tools running inside terminals to control UI elements and shortcuts.",
+                            description: "Allows control of your Mac through the accessibility interface.",
                             status: permissionsMonitor.snapshot.accessibility,
                             actionTitle: permissionsMonitor.snapshot.accessibility == .granted ? "Open System Settings" : "Allow…"
                         ) {
@@ -607,7 +607,7 @@ struct SettingsView: View {
                     if filter.matches(item: .permissionsAutomation) {
                         SystemPermissionRow(
                             title: "Automation",
-                            description: "Allows Dockyard and terminal scripts to control other apps via AppleScript (for example Terminal during self-updates).",
+                            description: "Review which apps terminal scripts can control with AppleScript.",
                             status: permissionsMonitor.snapshot.automation,
                             actionTitle: "Open System Settings"
                         ) {
@@ -618,7 +618,7 @@ struct SettingsView: View {
                     if filter.matches(item: .permissionsDeveloperTools) {
                         SystemPermissionRow(
                             title: "Developer Tools",
-                            description: "Allows terminals and agents to run locally built binaries with less Gatekeeper verification friction.",
+                            description: "Allows development software to run even when it does not meet the usual macOS security requirements.",
                             status: permissionsMonitor.snapshot.developerTools,
                             actionTitle: "Open System Settings"
                         ) {
@@ -628,10 +628,10 @@ struct SettingsView: View {
 
                     HStack(alignment: .top, spacing: 12) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("macOS does not allow apps to enable privacy permissions automatically. Grant them once in System Settings—if Dockyard is not listed yet, click Reveal App and drag it into the list.")
+                            Text("Grant only the access you need. Use Reveal App to locate this copy in Finder if System Settings asks you to add it.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
-                            Text("Coding Agent approval prompts (Claude, Codex, Antigravity) are configured separately under Coding Agent → Dangerously skip permissions.")
+                            Text("You can manage Coding Agent approvals separately in Coding Agent settings.")
                                 .font(.caption)
                                 .foregroundStyle(.tertiary)
                         }
@@ -1126,7 +1126,7 @@ struct SettingsView: View {
         case .unsigned:
             return NSLocalizedString("Unsigned build", comment: "Code signing status: unsigned")
         case .unknown:
-            return NSLocalizedString("Checking code signature…", comment: "Code signing status: checking")
+            return NSLocalizedString("Code signature unavailable", comment: "Code signing status: unavailable")
         }
     }
 
@@ -1134,11 +1134,11 @@ struct SettingsView: View {
         switch permissionsMonitor.snapshot.signingStatus {
         case let .signed(identity):
             return String(
-                format: NSLocalizedString("Signed with %@. macOS permissions persist across rebuilds and updates.", comment: "Code signing subtitle: signed"),
+                format: NSLocalizedString("Signed with %@.", comment: "Code signing subtitle: signed"),
                 identity
             )
         case .adHoc, .unsigned:
-            return NSLocalizedString("macOS, Keychain, and 1Password reset permissions after every rebuild. Run ./scripts/dev.sh setup-signing once, then reinstall to keep permissions across updates.", comment: "Code signing subtitle: ad-hoc or unsigned")
+            return NSLocalizedString("macOS may ask for access again after a rebuild. For source builds, run ./scripts/dev.sh setup-signing in the repository to create a trusted local signing certificate, then reinstall.", comment: "Code signing subtitle: ad-hoc or unsigned")
         case .unknown:
             return NSLocalizedString("Could not inspect this build's code signature.", comment: "Code signing subtitle: unknown")
         }

@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 # ABOUTME: Creates a trusted self-signed local code-signing certificate ("Dockyard Local").
-# ABOUTME: Prevents macOS TCC, Keychain, and 1Password from resetting permissions on rebuilds.
+# ABOUTME: Provides an optional, consistent identity for local builds without changing app permissions.
 
 set -euo pipefail
+umask 077
 
-CERT_NAME="${DY_LOCAL_SIGN_IDENTITY:-Dockyard Local}"
+CERT_NAME="Dockyard Local"
+if [ -n "${DY_LOCAL_SIGN_IDENTITY:-}" ] && [ "$DY_LOCAL_SIGN_IDENTITY" != "$CERT_NAME" ]; then
+  echo "This command creates only the 'Dockyard Local' identity. Unset DY_LOCAL_SIGN_IDENTITY to continue." >&2
+  exit 1
+fi
 KEYCHAIN="$HOME/Library/Keychains/login.keychain-db"
 
 if [ ! -f "$KEYCHAIN" ]; then
@@ -67,8 +72,7 @@ echo "==> Importing '$CERT_NAME' into login keychain..."
 security import "$TMP_DIR/cert.p12" \
   -k "$KEYCHAIN" \
   -P "$P12_PASS" \
-  -T /usr/bin/codesign \
-  -T /usr/bin/security
+  -T /usr/bin/codesign
 
 echo "==> Trusting '$CERT_NAME' for code signing (macOS may prompt for your password or Touch ID)..."
 security add-trusted-cert -r trustRoot -p codeSign -k "$KEYCHAIN" "$TMP_DIR/cert.pem"
@@ -77,7 +81,7 @@ if security find-identity -v -p codesigning 2>/dev/null | grep -Fq "\"$CERT_NAME
   echo ""
   echo "==> Ready! '$CERT_NAME' is now available for local Dockyard builds."
   echo "    Next step: run './scripts/dev.sh install' (or './scripts/dev.sh br' for Debug)."
-  echo "    After granting macOS permissions once, they will persist across rebuilds and updates."
+  echo "    Reusing this identity can help macOS recognize subsequent local builds."
 else
   echo "Warning: '$CERT_NAME' was imported, but 'security find-identity -v -p codesigning' did not list it yet." >&2
   echo "         Open Keychain Access, find '$CERT_NAME', and set Trust -> Code Signing to 'Always Trust'." >&2
