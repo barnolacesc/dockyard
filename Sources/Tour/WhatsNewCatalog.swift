@@ -9,6 +9,11 @@ enum WhatsNewCatalog {
     static let releases: [WhatsNewRelease] = [
         WhatsNewRelease(version: "0.3.0", entries: [
             WhatsNewEntry(
+                symbol: "terminal.fill",
+                titleKey: "Local Agent Coordination CLI (`dy`)",
+                bodyKey: "Inspect projects, workstreams, resources, and orphan tmux sessions from the terminal, safely preview and close idle workstreams while keeping files intact, message agents, and coordinate cooperative pauses over a private local socket."
+            ),
+            WhatsNewEntry(
                 symbol: "iphone.radiowaves.left.and.right",
                 titleKey: "Mobile Push Notifications (iOS PWA)",
                 bodyKey: "Receive native lock-screen push notifications on iPhone or browsers directly from your Mac using self-hosted Web Push (VAPID) with zero cloud dependencies."

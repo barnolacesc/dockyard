@@ -718,6 +718,11 @@ struct ContentView: View {
                 }
                 GlobalTerminalWindowController.shared.setup(state: globalTerminalState, surfaceCache: surfaceCache)
                 CompanionServer.shared.attachAppEnvironment(appEnvironment)
+                LiveDockyardRuntimeBridge.shared.attach(
+                    projectList: projectList,
+                    appEnvironment: appEnvironment,
+                    surfaceCache: surfaceCache
+                )
                 checkWhatsNewGate()
             }
             .onChange(of: sidebarModeRaw) { _, _ in

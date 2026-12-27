@@ -53,7 +53,22 @@ enum AppConstants {
     }()
 
     static var version: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
+        if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, !v.isEmpty {
+            return v
+        }
+        // Helper executables live at Contents/Helpers/<tool>; read version from parent app Info.plist.
+        if let execURL = Bundle.main.executableURL {
+            let parentInfo = execURL
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+                .appendingPathComponent("Info.plist")
+            if let dict = NSDictionary(contentsOf: parentInfo),
+               let v = dict["CFBundleShortVersionString"] as? String, !v.isEmpty
+            {
+                return v
+            }
+        }
+        return "0.2.8" // x-release-please-version
     }
 
     static var displayVersion: String {

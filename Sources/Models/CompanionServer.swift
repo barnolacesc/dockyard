@@ -815,20 +815,13 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
                 guard let idStr = request.routeParameters["id"], let wsID = UUID(uuidString: idStr) else {
                     return HTTPResponse(statusCode: .badRequest, headers: [.contentType: "application/json"], body: Data("{\"error\":\"invalid workstream ID\"}".utf8))
                 }
-                var projects = ProjectStore.load()
-                guard let projectIndex = projects.firstIndex(where: { $0.workstreams.contains(where: { $0.id == wsID }) }) else {
+                let removed = await MainActor.run {
+                    let tmuxPath = CommandLineTools.path(for: "tmux") ?? defaultTmuxPath()
+                    return LiveDockyardRuntimeBridge.shared.removeWorkstream(wsID, tmuxPath: tmuxPath)
+                }
+                guard removed else {
                     return HTTPResponse(statusCode: .notFound, headers: [.contentType: "application/json"], body: Data("{\"error\":\"workstream not found\"}".utf8))
                 }
-
-                await MainActor.run {
-                    let tmuxPath = CommandLineTools.path(for: "tmux") ?? defaultTmuxPath()
-                    let surfaceCache = TerminalSurfaceCache.shared ?? TerminalSurfaceCache()
-                    WorkstreamArchiver.remove(wsID, in: &projects[projectIndex], surfaceCache: surfaceCache, tmuxPath: tmuxPath)
-                    ProjectStore.save(projects)
-                    NotificationCenter.default.post(name: .workstreamRemoved, object: wsID)
-                }
-
-                CompanionServer.shared.broadcastCurrentSnapshot()
 
                 return HTTPResponse(statusCode: .ok, headers: [.contentType: "application/json; charset=utf-8"], body: Data("{\"ok\":true}".utf8))
             }

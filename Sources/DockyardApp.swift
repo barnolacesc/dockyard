@@ -54,6 +54,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
         ShortcutHintController.shared.start()
         CaffeinateController.shared.start()
+        do {
+            try CLIControlServer.shared.start()
+            NotificationCenter.default.addObserver(
+                forName: NSApplication.willTerminateNotification,
+                object: nil,
+                queue: .main
+            ) { _ in
+                CLIControlServer.shared.stop()
+            }
+        } catch {
+            logger.warning("Local CLI control server failed to start: \(error.localizedDescription, privacy: .public)")
+        }
 
         // Debug settings should not persist across launches
         UserDefaults.standard.set(false, forKey: "dockyard.quickActionDebug")
