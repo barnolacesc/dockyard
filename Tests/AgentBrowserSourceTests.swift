@@ -1,6 +1,7 @@
 // ABOUTME: Exercises workstream and tab ownership using synthetic surfaces and a temporary registry.
 // ABOUTME: Never asks a running browser, Ghostty, the process table or the real user's database for data.
 
+import Darwin
 @testable import Dockyard
 import SQLite3
 import XCTest
@@ -76,7 +77,10 @@ final class AgentBrowserSourceTests: XCTestCase {
     }
 
     func testDistributionPathAndReadOnlyRegistryLookupByTTY() throws {
-        let directory = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        // Foundation can shorten /private/var to /var, which SQLite rejects with NOFOLLOW.
+        let temporaryPath = try XCTUnwrap(realpath(FileManager.default.temporaryDirectory.path, nil))
+        defer { free(temporaryPath) }
+        let directory = URL(fileURLWithPath: String(cString: temporaryPath), isDirectory: true)
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -100,6 +104,9 @@ final class AgentBrowserSourceTests: XCTestCase {
         XCTAssertEqual(sqlite3_exec(db, sql, nil, nil, nil), SQLITE_OK)
         let record = try TerminalBrowserRegistry.instance(for: client.tty, at: file)
         XCTAssertEqual(try source.select(record, client: client).browserKey, "789-2")
+        let alias = directory.appendingPathComponent("alias.db")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: file)
+        XCTAssertThrowsError(try TerminalBrowserRegistry.instance(for: client.tty, at: alias))
         XCTAssertThrowsError(try TerminalBrowserRegistry.instance(for: "/dev/ttys013", at: file))
         XCTAssertThrowsError(try TerminalBrowserRegistry.instance(for: "/dev/ttys008", at: file))
         XCTAssertEqual(sqlite3_exec(db, "UPDATE instances SET loading = 1", nil, nil, nil), SQLITE_OK)
