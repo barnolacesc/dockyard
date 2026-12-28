@@ -1844,18 +1844,25 @@
       const sectionEl = document.createElement('section');
       sectionEl.className = 'inbox-section';
 
-      const headerEl = document.createElement('div');
+      const headerEl = document.createElement('h2');
       headerEl.className = 'inbox-section-header';
       headerEl.hidden = state.homeFilter !== 'all';
 
-      const heading = document.createElement('h2');
+      const heading = document.createElement('span');
+      heading.id = 'inbox-heading-' + section.bucket;
       heading.className = `section-heading ${section.bucket}`;
       heading.textContent = SECTION_META[section.bucket]?.label || section.bucket;
 
       const countEl = document.createElement('span');
+      countEl.id = 'inbox-count-' + section.bucket;
       countEl.className = 'section-count';
       countEl.textContent = String(section.items.length);
 
+      // Expose one named heading in WebKit. A separate count makes a tiny,
+      // context-free stop when navigating the inbox with assistive technology.
+      headerEl.setAttribute('aria-labelledby', heading.id + ' ' + countEl.id);
+      heading.setAttribute('aria-hidden', 'true');
+      countEl.setAttribute('aria-hidden', 'true');
       headerEl.appendChild(heading);
       headerEl.appendChild(countEl);
       sectionEl.appendChild(headerEl);
