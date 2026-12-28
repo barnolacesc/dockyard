@@ -310,6 +310,18 @@ mobileTest('#296 a pairing interruption restores form, drawer action and opener 
   assert.ok(await page.isHidden('#token-modal'));
 });
 
+mobileTest('#296 accessible headings include the section count and the current project', async (page, fixture) => {
+  const heading = (level, name) => page.getByRole('heading', { level, name, exact: true });
+  assert.equal(await heading(2, 'Working 2').count(), 1);
+  fixture.status.projects[0].workstreams[1].agentState = 'idle';
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await heading(2, 'Working 1').waitFor();
+  await page.locator('.inbox-card').filter({ hasText: 'A mobile task' }).tap();
+  await heading(1, 'A mobile task Project').waitFor();
+  assert.equal(await page.getByRole('heading', { level: 1 }).count(), 1);
+  assert.equal(await page.getByRole('button', { name: /Back to inbox/ }).count(), 1);
+});
+
 mobileTest('#296 arrow keys select tabs and changed snapshots preserve the focused action', async (page, fixture) => {
   await page.locator('[data-filter=all]').focus();
   await page.keyboard.press('ArrowRight');

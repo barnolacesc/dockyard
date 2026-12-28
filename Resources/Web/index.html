@@ -46,10 +46,10 @@
             <h1 class="title-main">Dockyard</h1>
           </div>
 
-          <div id="task-title-wrap" class="header-title-wrap" hidden>
-            <h1 id="current-ws-name" class="title-main">Task</h1>
-            <div id="current-ws-project" class="title-sub">Loading…</div>
-          </div>
+          <h1 id="task-title-wrap" class="header-title-wrap" hidden aria-labelledby="current-ws-name current-ws-project">
+            <span id="current-ws-name" class="title-main" aria-hidden="true">Task</span>
+            <span id="current-ws-project" class="title-sub" aria-hidden="true">Loading…</span>
+          </h1>
         </div>
 
         <button id="connection-pill" class="connection-pill" type="button" aria-haspopup="dialog" aria-controls="connection-modal">
