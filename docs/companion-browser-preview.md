@@ -91,3 +91,28 @@ An unanswered request expires after 30 seconds. Leaving the view attempts
 immediate hand-back. Twelve seconds without contact, a credential change,
 sleep, server stop or a replaced surface invalidates the lease. A fresh request
 and Mac approval are required to resume.
+
+## Checking a handoff locally
+
+Use an isolated workstream with a trusted local preview. Give its start script
+a page with a disclosure and enough height to scroll. This example needs no
+JavaScript or external resources.
+
+```html
+<!doctype html>
+<meta name="viewport" content="width=device-width">
+<style>body { min-height: 180vh } summary { padding: 2rem }</style>
+<details><summary>Test task</summary><p>Opened</p></details>
+```
+
+1. Open that page in the workstream’s Agent Browser. On the phone, type a
+   draft in the same task and switch to **Browser**. Check the source and port.
+2. Request control. Confirm the Mac still has control and phone input is
+   unavailable until the matching request is approved on the Mac.
+3. After approval, refresh and tap the disclosure using **Choose a point**.
+   One action should be consumed. Refresh again and check that **Opened** is
+   visible in the original tab. This catches failures where Chromium accepts
+   a connection but exits during the gesture.
+4. Scroll down once and check that another action requires a fresh image.
+   Return control. Check the owner on both devices, the original tab on the Mac
+   and the unsent draft in the phone’s **Terminal** view.

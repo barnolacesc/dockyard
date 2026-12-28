@@ -47,16 +47,27 @@ enum AgentBrowserInput {
             return Data(text.utf8)
         }
 
-        func enqueue(_ message: String, completion: @escaping @Sendable (Bool) -> Void) {
-            socket.send(.string(message)) { [self] error in
-                guard error == nil else { return completion(false) }
-                socket.receive { [self] result in
-                    defer { session.invalidateAndCancel() }
-                    guard case let .success(.string(text)) = result, text.utf8.count <= 1024,
-                          let reply = try? JSONDecoder().decode(Reply<[String: String]>.self, from: Data(text.utf8)),
-                          reply.id == inputID, reply.result.isEmpty else { return completion(false) }
-                    completion(true)
+        func enqueue(_ messages: [String], completion: @escaping @Sendable (Bool) -> Void) {
+            // Enqueue the release with the press on the same socket. Waiting for the
+            // first reply could leave the button down if the acknowledgement is lost.
+            for message in messages {
+                socket.send(.string(message)) { [socket] error in
+                    if error != nil { socket.cancel() }
                 }
+            }
+            receive(Acknowledgements(count: messages.count), completion: completion)
+        }
+
+        private func receive(_ pending: Acknowledgements, completion: @escaping @Sendable (Bool) -> Void) {
+            socket.receive { [self] result in
+                var replies = pending
+                guard case let .success(.string(text)) = result, let complete = try? replies.record(text) else {
+                    session.invalidateAndCancel()
+                    return completion(false)
+                }
+                if !complete { return receive(replies, completion: completion) }
+                session.invalidateAndCancel()
+                completion(true)
             }
         }
     }
@@ -65,12 +76,12 @@ enum AgentBrowserInput {
         _ target: AgentBrowserTarget, _ proof: AgentBrowserCapture.Proof, _ operation: Operation
     ) async throws -> Prepared {
         let connection = try Connection(target)
-        let message = try await withTaskCancellationHandler {
+        let messages = try await withTaskCancellationHandler {
             try await validate(proof, port: target.client.previewPort, operation: operation, read: connection.read)
         } onCancel: {
             connection.socket.cancel()
         }
-        return { completion in connection.enqueue(message, completion: completion) }
+        return { completion in connection.enqueue(messages, completion: completion) }
     }
 
     private static let inputID = 12
@@ -78,6 +89,21 @@ enum AgentBrowserInput {
     private struct Reply<Result: Decodable>: Decodable {
         let id: Int
         let result: Result
+    }
+
+    struct Acknowledgements {
+        private var pending: Set<Int>
+
+        init(count: Int) {
+            pending = Set(inputID ..< inputID + count)
+        }
+
+        mutating func record(_ text: String) throws -> Bool {
+            guard text.utf8.count <= 1024,
+                  let reply = try? JSONDecoder().decode(Reply<[String: String]>.self, from: Data(text.utf8)),
+                  reply.result.isEmpty, pending.remove(reply.id) != nil else { throw Failure.failed }
+            return pending.isEmpty
+        }
     }
 
     private struct Tree: Decodable {
@@ -165,7 +191,7 @@ enum AgentBrowserInput {
     static func validate(
         _ proof: AgentBrowserCapture.Proof, port: Int, operation: Operation,
         read: (String) async throws -> Data
-    ) async throws -> String {
+    ) async throws -> [String] {
         func query<T: Decodable>(_ message: String, id: Int) async throws -> T {
             try Task.checkCancellation()
             let data = try await read(message)
@@ -200,27 +226,33 @@ enum AgentBrowserInput {
         let root = try tree.root(for: proof)
         let layout: Layout = try await query(#"{"id":3,"method":"Page.getLayoutMetrics"}"#, id: 3)
         let viewport = try layout.viewport(for: proof)
-        let message: String
+        let messages: [String]
         var tap: (x: Int, y: Int, node: Description.Node)?
         switch operation.kind {
         case .scrollUp, .scrollDown:
             guard operation.x == nil, operation.y == nil else { throw Failure.unsafe }
             let x = Int(viewport.clientWidth) / 2, y = Int(viewport.clientHeight) / 2
             let delta = min(y, 400) * (operation.kind == .scrollUp ? -1 : 1)
-            message = """
+            messages = ["""
             {"id":\(inputID),"method":"Input.dispatchMouseEvent","params":{"type":"mouseWheel",\
             "x":\(x),"y":\(y),"deltaX":0,"deltaY":\(delta)}}
-            """
+            """]
         case .tap:
             guard let x = operation.x, let y = operation.y, (0 ..< 1).contains(x), (0 ..< 1).contains(y)
             else { throw Failure.unsafe }
             let column = Int(x * viewport.clientWidth), row = Int(y * viewport.clientHeight)
             let node = try await button(at: column, row, in: root.id, id: 4)
             tap = (column, row, node)
-            message = """
-            {"id":\(inputID),"method":"Input.synthesizeTapGesture","params":{"x":\(column),"y":\(row),\
-            "tapCount":1,"gestureSourceType":"mouse"}}
-            """
+            // Terminal Browser 0.11.1 closes its offscreen renderer on synthesizeTapGesture.
+            // One receipt authorizes only this fixed left click at the verified coordinates.
+            messages = [true, false].map { pressed in
+                let type = pressed ? "mousePressed" : "mouseReleased"
+                return """
+                {"id":\(pressed ? inputID : inputID + 1),"method":"Input.dispatchMouseEvent",\
+                "params":{"type":"\(type)","x":\(column),"y":\(row),"button":"left",\
+                "buttons":\(pressed ? 1 : 0),"clickCount":1}}
+                """
+            }
         }
 
         let shot: Screenshot = try await query(AgentBrowserCapture.Query.screenshot.request(id: 6), id: 6)
@@ -235,6 +267,6 @@ enum AgentBrowserInput {
             // node identity and attributes again after the second capture.
             guard try await button(at: tap.x, tap.y, in: root.id, id: 10) == tap.node else { throw Failure.changed }
         }
-        return message
+        return messages
     }
 }

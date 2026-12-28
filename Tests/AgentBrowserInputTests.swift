@@ -14,7 +14,7 @@ final class AgentBrowserInputTests: XCTestCase {
 
     private func prepare(
         _ operation: AgentBrowserInput.Operation, scenario: Scenario = .matching
-    ) async throws -> [String: Any] {
+    ) async throws -> [[String: Any]] {
         let local = "http://localhost:44141/app"
         let bytes = Data([1, 2, 3])
         let proof = AgentBrowserCapture.Proof(
@@ -22,7 +22,7 @@ final class AgentBrowserInputTests: XCTestCase {
             digest: Data(SHA256.hash(data: bytes)), width: 1600, height: 1200
         )
         var queried: [Int] = []
-        let message = try await AgentBrowserInput.validate(proof, port: 44141, operation: operation) { text in
+        let messages = try await AgentBrowserInput.validate(proof, port: 44141, operation: operation) { text in
             let query = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
             let id = try XCTUnwrap(query["id"] as? Int)
             queried.append(id)
@@ -88,12 +88,17 @@ final class AgentBrowserInputTests: XCTestCase {
             ])
         }
         XCTAssertEqual(queried, operation.kind == .tap ? Array(1 ... 11) : [1, 2, 3, 6, 7, 8, 9])
-        return try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(message.utf8)) as? [String: Any])
+        return try messages.map {
+            try XCTUnwrap(try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])
+        }
     }
 
     func testBoundedScrollAndSingleTapUseCSSPixelsOnRetina() async throws {
         for kind in [AgentBrowserInput.Kind.scrollUp, .scrollDown] {
-            let scroll = try await prepare(.init(kind: kind, x: nil, y: nil))
+            let messages = try await prepare(.init(kind: kind, x: nil, y: nil))
+            XCTAssertEqual(messages.count, 1)
+            let scroll = try XCTUnwrap(messages.first)
+            XCTAssertEqual(scroll["id"] as? Int, 12)
             XCTAssertEqual(scroll["method"] as? String, "Input.dispatchMouseEvent")
             let params = try XCTUnwrap(scroll["params"] as? [String: Any])
             XCTAssertEqual(Set(params.keys), ["type", "x", "y", "deltaX", "deltaY"])
@@ -103,13 +108,38 @@ final class AgentBrowserInputTests: XCTestCase {
             XCTAssertEqual(params["deltaY"] as? Int, kind == .scrollUp ? -300 : 300)
         }
         for scenario in [Scenario.matching, .disclosure] {
-            let tap = try await prepare(.init(kind: .tap, x: 0.5, y: 0.25), scenario: scenario)
-            XCTAssertEqual(tap["method"] as? String, "Input.synthesizeTapGesture")
-            let params = try XCTUnwrap(tap["params"] as? [String: Any])
-            XCTAssertEqual(Set(params.keys), ["x", "y", "tapCount", "gestureSourceType"])
-            XCTAssertEqual(params["x"] as? Int, 400)
-            XCTAssertEqual(params["y"] as? Int, 150)
-            XCTAssertEqual(params["tapCount"] as? Int, 1)
+            let messages = try await prepare(.init(kind: .tap, x: 0.5, y: 0.25), scenario: scenario)
+            XCTAssertEqual(messages.count, 2)
+            for (index, message) in messages.enumerated() {
+                XCTAssertEqual(message["id"] as? Int, 12 + index)
+                XCTAssertEqual(message["method"] as? String, "Input.dispatchMouseEvent")
+                let params = try XCTUnwrap(message["params"] as? [String: Any])
+                XCTAssertEqual(Set(params.keys), ["type", "x", "y", "button", "buttons", "clickCount"])
+                XCTAssertEqual(params["type"] as? String, index == 0 ? "mousePressed" : "mouseReleased")
+                XCTAssertEqual(params["x"] as? Int, 400)
+                XCTAssertEqual(params["y"] as? Int, 150)
+                XCTAssertEqual(params["button"] as? String, "left")
+                XCTAssertEqual(params["buttons"] as? Int, index == 0 ? 1 : 0)
+                XCTAssertEqual(params["clickCount"] as? Int, 1)
+            }
+        }
+    }
+
+    func testOneAcknowledgementPerEventIsRequiredWithoutRetryingTheGesture() throws {
+        let first = #"{"id":12,"result":{}}"#, second = #"{"id":13,"result":{}}"#
+        var wheel = AgentBrowserInput.Acknowledgements(count: 1)
+        XCTAssertTrue(try wheel.record(first))
+        var click = AgentBrowserInput.Acknowledgements(count: 2)
+        XCTAssertFalse(try click.record(second))
+        XCTAssertTrue(try click.record(first))
+        let invalidReplies = [
+            first, #"{"id":14,"result":{}}"#, #"{"id":13,"error":{}}"#,
+            #"{"id":13,"result":{"unexpected":"value"}}"#, String(repeating: " ", count: 1024) + second,
+        ]
+        for invalid in invalidReplies {
+            var pending = AgentBrowserInput.Acknowledgements(count: 2)
+            XCTAssertFalse(try pending.record(first))
+            XCTAssertThrowsError(try pending.record(invalid))
         }
     }
 
