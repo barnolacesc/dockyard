@@ -695,6 +695,7 @@ select:focus-visible {
 
 .inbox-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   position: relative;
   padding-right: 10px;
@@ -789,6 +790,13 @@ select:focus-visible {
 .inbox-review.pending { color: #f8d878; }
 .inbox-review.passed { color: #70dc8b; }
 
+.inbox-flags {
+  color: var(--color-blue);
+  font-size: 13px;
+  text-wrap: pretty;
+}
+
+.inbox-options,
 .inbox-terminal {
   display: grid;
   place-items: center;
@@ -802,10 +810,45 @@ select:focus-visible {
   transition: background-color 150ms ease, color 150ms ease, transform 150ms ease;
 }
 
+.inbox-options[aria-expanded="true"],
+.inbox-options:active,
 .inbox-terminal:active {
   color: #fff;
   background: rgba(88, 166, 255, 0.2);
   transform: scale(0.96);
+}
+
+.inbox-controls {
+  display: flex;
+  gap: 8px;
+}
+
+.inbox-row .inbox-controls { flex-basis: 100%; padding: 0 6px 12px 16px; }
+
+.inbox-controls button {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  border: none;
+  border-radius: 10px;
+  padding: 6px 8px;
+  background: var(--bg-card-elevated);
+  color: #a6ceff;
+  font-size: 14px;
+  font-weight: 600;
+  text-wrap: balance;
+  cursor: pointer;
+  transition: background-color 150ms ease, transform 150ms ease;
+}
+
+.inbox-controls button:active {
+  background: rgba(88, 166, 255, 0.2);
+  transform: scale(0.96);
+}
+
+.inbox-controls[aria-busy="true"] button {
+  color: var(--text-muted);
+  cursor: progress;
 }
 
 /* Status Pills */
@@ -2170,6 +2213,12 @@ select:focus-visible {
   min-width: 0;
   line-height: 1.35;
   text-wrap: pretty;
+}
+
+.composer-status-banner.pending {
+  color: #a6ceff;
+  background: var(--bg-card-elevated);
+  box-shadow: none;
 }
 
 .composer-status-actions {

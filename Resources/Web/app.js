@@ -90,11 +90,6 @@
     return lastSocketSnapshotAt > 0 && now >= lastSocketSnapshotAt && now - lastSocketSnapshotAt < 5000;
   }
 
-  function isStatusSnapshot(data) {
-    return Array.isArray(data?.projects) && data.projects.every(project =>
-      Array.isArray(project?.workstreams) && project.workstreams.every(ws => UUID_REGEX.test(ws?.id)));
-  }
-
   function generateClientMessageId() {
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
       return crypto.randomUUID();
@@ -106,7 +101,7 @@
   function classifyWorkstream(ws) {
     if (!ws || typeof ws !== 'object') return 'offline';
     const state = ws.agentState || 'offline';
-    if (state === 'waiting') return 'needs_you';
+    if (state === 'waiting' || ws.inbox?.failed) return 'needs_you';
     if (state === 'working') return 'working';
     if (state === 'offline') return 'offline';
     if (ws.tmuxActive === false && ws.hasLiveAgent === false) return 'offline';
@@ -134,6 +129,7 @@
   }
 
   function isWorkstreamUnread(ws, seenMap) {
+    if (typeof ws?.inbox?.unread === 'boolean') return ws.inbox.unread;
     const sig = attentionSignature(ws);
     if (!sig) return false;
     return !seenMap || seenMap[ws.id] !== sig;
@@ -218,7 +214,7 @@
       if (!bucketItems || bucketItems.length === 0) continue;
 
       bucketItems.sort((a, b) => {
-        if (bucket === 'needs_you' && a.unread !== b.unread) {
+        if (a.unread !== b.unread) {
           return a.unread ? -1 : 1;
         }
         if (a.sortTime !== b.sortTime) {
@@ -266,6 +262,14 @@
     const caps = ws.capabilities || {};
     const subagents = Array.isArray(ws.subagents) ? ws.subagents : [];
     const subCount = caps.reportsSubagentState ? subagents.length : 0;
+
+    if (ws.inbox?.failed) {
+      return {
+        pillClass: 'waiting',
+        pillLabel: localize('Needs you'),
+        explanation: localize('The agent stopped with an error. Check the latest output before replying.')
+      };
+    }
 
     if (state === 'waiting') {
       return {
@@ -324,6 +328,9 @@
     const pendingByWorkstream = new Map();
 
     return {
+      restore(workstreamId, payloadSignature, clientMessageId) {
+        pendingByWorkstream.set(workstreamId, { payloadSignature, clientMessageId });
+      },
       getOrCreateId(workstreamId, payloadSignature) {
         const current = pendingByWorkstream.get(workstreamId);
         if (current && current.payloadSignature === payloadSignature) {
@@ -361,7 +368,7 @@
 
   function isSnapshotStale(lastConfirmedAtMs, nowMs = Date.now(), thresholdMs = 15000) {
     if (!lastConfirmedAtMs || lastConfirmedAtMs <= 0) return false;
-    return (nowMs - lastConfirmedAtMs) > thresholdMs;
+    return nowMs < lastConfirmedAtMs || nowMs - lastConfirmedAtMs > thresholdMs;
   }
 
   function escapeHtml(str) {
@@ -670,7 +677,6 @@
     pairingFailure,
     connectionMode,
     hasLiveSnapshots,
-    isStatusSnapshot,
     generateClientMessageId,
     classifyWorkstream,
     workstreamDisplayTitle,
@@ -731,6 +737,14 @@
   const SEEN_STORAGE_KEY = 'dockyard_seen_attention_v1';
   const OUTBOX_STORAGE_KEY = 'dockyard_reply_outbox_v1';
   const DRAFT_PREFIX = 'dockyard_draft_v1_';
+  // Some browsers expose the storage properties but throw on access.
+  function browserStorage(name) {
+    try { return window[name]; } catch { return null; }
+  }
+  const localStorage = browserStorage('localStorage');
+  const sessionStorage = browserStorage('sessionStorage');
+  const Continuity = globalScope.DockyardContinuity;
+  const continuity = Continuity.create(localStorage, window.location.hash, history.state);
 
   // The Mac injects its current token for an authorized page. An old QR
   // link must not override that token or undo a subsequent re-pair on reload.
@@ -781,7 +795,12 @@
     if (rawObj && typeof rawObj === 'object') {
       for (const [wsId, entries] of Object.entries(rawObj)) {
         if (UUID_REGEX.test(wsId) && Array.isArray(entries) && entries.length > 0) {
-          map.set(wsId, entries.slice(-8));
+          const recovered = Continuity.recoverOutbox(entries);
+          const last = recovered.at(-1);
+          if (last?.status === 'failed' && last.retryPayload?.type === 'input' && typeof last.retryPayload.text === 'string') {
+            replyIdTracker.restore(wsId, last.retryPayload.text, last.clientMessageId);
+          }
+          map.set(wsId, recovered);
         }
       }
     }
@@ -796,13 +815,17 @@
     taskTab: 'terminal', // 'overview' | 'terminal'
     activityMode: 'timeline', // 'timeline' | 'raw'
     outcomeDetailsExpanded: false,
-    homeFilter: 'all', // 'all' | 'needs_you' | 'working'
+    homeFilter: continuity.filter,
     connected: false,
+    hasSnapshot: false,
     wsState: 'connecting', // 'live' | 'connected' (polling) | 'connecting' | 'offline' | 'unauthorized'
-    lastConfirmedAt: 0,
+    lastConfirmedAt: continuity.lastConfirmedAt,
     serverGeneratedAt: null,
     projects: [],
     selectedWorkstreamId: null,
+    macWorkstreamId: null,
+    expandedInboxId: null,
+    pendingInbox: new Set(),
     host: null,
     modelUsage: [],
     quickPrompts: loadCachedQuickPrompts(),
@@ -826,10 +849,11 @@
     wrapMode: safeStorageGet(localStorage, 'dockyard_term_wrap') !== 'false',
     fontSize: terminalFontSize(safeStorageGet(localStorage, 'dockyard_term_fontsize')),
     speechRecognition: null,
-    isSendingReply: false,
-    isSendingAction: false,
+    get isSendingReply() { return hasPendingDelivery(this.selectedWorkstreamId, 'input'); },
+    get isSendingAction() { return hasPendingDelivery(this.selectedWorkstreamId, 'action'); },
     failedSendInfo: null, // { workstreamId, reason, message, canRetry }
-    pendingAttachment: null, // { file, name, previewUrl, status: 'uploading'|'ready'|'error', path, error }
+    attachments: new Map(), // Files and object URLs live only in this page, scoped to their task.
+    get pendingAttachment() { return this.attachments.get(this.selectedWorkstreamId) || null; },
     interruptArmedUntil: 0,
     activeNewWsProjectId: null,
     pendingArchiveTarget: null,
@@ -875,14 +899,6 @@
     }
   }
 
-  function safeStorageRemove(storage, key) {
-    try {
-      storage.removeItem(key);
-    } catch (_) {
-      // Ignore
-    }
-  }
-
   function loadJsonStorage(storage, key, fallback) {
     try {
       const raw = storage.getItem(key);
@@ -913,17 +929,23 @@
     safeStorageSet(sessionStorage, OUTBOX_STORAGE_KEY, JSON.stringify(serialized));
   }
 
+  const unsavedDrafts = new Map();
   function saveDraftForWorkstream(wsId, text) {
     if (!wsId) return;
-    if (text && text.length > 0) {
-      safeStorageSet(localStorage, DRAFT_PREFIX + wsId, text);
-    } else {
-      safeStorageRemove(localStorage, DRAFT_PREFIX + wsId);
+    try {
+      if (text) localStorage.setItem(DRAFT_PREFIX + wsId, text);
+      else localStorage.removeItem(DRAFT_PREFIX + wsId);
+      unsavedDrafts.delete(wsId);
+    } catch {
+      // Keep the draft in this page when private browsing or quota prevents
+      // persistence. An incoming link must still leave the old text intact.
+      unsavedDrafts.set(wsId, text);
     }
   }
 
   function loadDraftForWorkstream(wsId) {
     if (!wsId) return '';
+    if (unsavedDrafts.has(wsId)) return unsavedDrafts.get(wsId);
     return safeStorageGet(localStorage, DRAFT_PREFIX + wsId) || '';
   }
 
@@ -958,6 +980,7 @@
     homeNewWsBtn: document.getElementById('home-new-ws-btn'),
     inboxPanel: document.getElementById('inbox-panel'),
     inboxSections: document.getElementById('inbox-sections'),
+    taskInboxControls: document.getElementById('task-inbox-controls'),
     homeEmptyState: document.getElementById('home-empty-state'),
     emptyStateTitle: document.getElementById('empty-state-title'),
     emptyStateBody: document.getElementById('empty-state-body'),
@@ -1310,12 +1333,15 @@
     const needsCode = mode === 'unauthorized';
     const stale = mode === 'stale';
     const offline = mode === 'offline' || needsCode;
-    if (!state.connected) cancelQueuedKeys();
+    if (!hasFreshStatus()) {
+      cancelQueuedKeys();
+      els.btnApprove.disabled = els.btnDeny.disabled = els.btnInterruptSafe.disabled = true;
+    }
     if (state.view === 'task' && state.taskTab === 'terminal') {
       updateTerminalKeys(findWorkstream(state.selectedWorkstreamId)?.workstream);
     }
 
-    const noSnapshot = !state.lastConfirmedAt;
+    const noSnapshot = !state.hasSnapshot;
     els.homeControls.hidden = noSnapshot;
     els.homeStartup.hidden = !noSnapshot;
     if (noSnapshot) {
@@ -1339,7 +1365,8 @@
       let message;
       if (needsCode) message = localize('Pair this phone with your Mac.');
       else if (pending) message = localize('Reconnecting to your Mac…');
-      else if (noSnapshot) message = localize('Cannot reach your Mac.');
+      else if (noSnapshot) message = localize('Cannot reach your Mac.') + (state.lastConfirmedAt
+        ? ' ' + localize('Last confirmed {time}.', { time: formatRelativeTime(state.lastConfirmedAt, now) }) : '');
       else if (stale) message = localize('Status may be out of date — last confirmed {time}.', { time: formatRelativeTime(state.lastConfirmedAt, now) });
       else message = localize('Offline — showing last confirmed state.') + ' ' +
         localize('Last confirmed {time}.', { time: formatRelativeTime(state.lastConfirmedAt, now) });
@@ -1356,6 +1383,10 @@
     if (!els.connectionModal.hidden) renderConnectionDetails();
   }
 
+  function hasFreshStatus() {
+    return state.hasSnapshot && state.connected && !isSnapshotStale(state.lastConfirmedAt);
+  }
+
   // =========================================================================
   // Data Lookup & Navigation
   // =========================================================================
@@ -1370,14 +1401,51 @@
     return null;
   }
 
-  function parseTaskIdFromHash() {
-    const hash = window.location.hash || '';
-    // Notifications queued by earlier versions used #task-<uuid>.
-    const match = /^#task[/-]([0-9a-fA-F-]+)$/.exec(hash);
-    if (match && UUID_REGEX.test(match[1])) {
-      return match[1].toLowerCase();
+  function rememberTask() {
+    const id = state.selectedWorkstreamId;
+    if (state.view !== 'task' || !id) return;
+    continuity.remember('task', id, state.taskTab, state.homeFilter);
+    history.replaceState({
+      dockyardFromInbox: history.state?.dockyardFromInbox === true,
+      dockyardTask: id, tab: state.taskTab
+    }, '', '#task/' + id);
+  }
+
+  function restoreDestination() {
+    const target = continuity.resolve(state.macWorkstreamId);
+    if (!target) return false;
+    if (target.view === 'home') {
+      if (state.view === 'home' && !window.location.hash) {
+        continuity.remember('home', null, null, state.homeFilter);
+        return false;
+      }
+      navigateToHome();
+    } else if (findWorkstream(target.id)) {
+      openTask(target.id, { updateHash: false, tab: target.tab, markRead: target.explicit === true });
+    } else {
+      // Never guess a different task for a removed workstream or a stale link.
+      showToast(localize('That workstream was closed on your Mac.'));
+      navigateToHome();
     }
-    return null;
+    return true;
+  }
+
+  function followTaskLink(hash, entry) {
+    continuity.link(hash, entry);
+    const id = Continuity.taskFromHash(hash);
+    if (!id || (findWorkstream(id) && hasFreshStatus())) {
+      restoreDestination();
+      return;
+    }
+    // An old poll may predate the notification. Wait for a new snapshot
+    // without replacing the requested URL or exposing actions for the old task.
+    if (state.view === 'task') navigateToHome(false, false);
+    else {
+      dismissTaskControls();
+      closeSidebar();
+    }
+    cancelStatusRequest();
+    fetchStatusSilently();
   }
 
   // A browser swipe, notification, or removal on the Mac can navigate
@@ -1390,11 +1458,13 @@
     if (!els.pushModal.hidden) closePushModal();
   }
 
-  function navigateToHome(updateHash = true) {
+  function navigateToHome(updateHash = true, remember = true) {
     dismissTaskControls();
     cancelTerminalRequest();
     cancelQueuedKeys();
     state.view = 'home';
+    state.selectedWorkstreamId = null;
+    if (remember) continuity.remember('home', null, null, state.homeFilter);
     state.failedSendInfo = null;
     state.interruptArmedUntil = 0;
     els.app.dataset.view = 'home';
@@ -1417,7 +1487,7 @@
   }
 
   function openTask(workstreamId, options = {}) {
-    const { updateHash = true } = options;
+    const { updateHash = true, markRead = true, tab } = options;
     if (!workstreamId || !UUID_REGEX.test(workstreamId)) return;
     const found = findWorkstream(workstreamId);
     if (!found) {
@@ -1430,22 +1500,17 @@
     if (switchingTask || state.view !== 'task') dismissTaskControls();
     state.selectedWorkstreamId = found.workstream.id;
     state.view = 'task';
+    state.expandedInboxId = null;
     // A card, drawer item, new task and notification all enter the same live view.
     // Offline sessions have no pane to show, so lead with the reconnect actions.
-    state.taskTab = found.workstream.tmuxActive === false ? 'overview' : 'terminal';
+    state.taskTab = found.workstream.tmuxActive === false || tab === 'overview' ? 'overview' : 'terminal';
     state.interruptArmedUntil = 0;
-
-    // Mark attention seen when opening the task
-    if (isWorkstreamUnread(found.workstream, state.seenAttention)) {
-      state.seenAttention = markAttentionSeen(found.workstream, state.seenAttention);
-      saveSeenAttention();
-    }
 
     if (switchingTask) {
       state.failedSendInfo = null;
       state.outcomeDetailsExpanded = false;
       els.sessionDetails.open = false;
-      clearAttachment();
+      els.imageInput.value = '';
       els.promptInput.value = loadDraftForWorkstream(found.workstream.id);
       resetTerminal();
     }
@@ -1466,10 +1531,22 @@
         history.pushState({ dockyardFromInbox: fromInbox }, '', targetHash);
       }
     }
+    rememberTask();
 
     closeSidebar();
     updateTaskTabUI();
     renderAll();
+    // Only an intentional open can acknowledge an item. Reloads, background
+    // snapshots and reconnects must respect an explicit "Mark as unread".
+    if (markRead && document.visibilityState === 'visible' && hasFreshStatus() &&
+        isWorkstreamUnread(found.workstream, state.seenAttention)) {
+      if (Continuity.validInbox(found.workstream.inbox)) {
+        updateInbox(workstreamId, 'unread', false);
+      } else {
+        state.seenAttention = markAttentionSeen(found.workstream, state.seenAttention);
+        saveSeenAttention();
+      }
+    }
     if (state.taskTab === 'terminal') {
       fetchCurrentTerminal();
     } else {
@@ -1479,6 +1556,7 @@
 
   function setTaskTab(tab) {
     state.taskTab = tab === 'terminal' ? 'terminal' : 'overview';
+    rememberTask();
     updateTaskTabUI();
     renderTaskOverview();
     if (state.taskTab === 'terminal') {
@@ -1538,8 +1616,9 @@
     let otherWaiting = 0;
     for (const proj of state.projects) {
       for (const ws of (proj.workstreams || [])) {
-        if (classifyWorkstream(ws) === 'needs_you') needsYou++;
-        if (ws.agentState === 'waiting' && ws.id !== state.selectedWorkstreamId) {
+        if (classifyWorkstream(ws) !== 'needs_you') continue;
+        needsYou++;
+        if (ws.id !== state.selectedWorkstreamId) {
           otherWaiting += 1;
         }
       }
@@ -1574,9 +1653,90 @@
     }
   }
 
+  async function updateInbox(id, field, value) {
+    const item = findWorkstream(id)?.workstream.inbox;
+    if (!Continuity.validInbox(item) || state.pendingInbox.has(id)) return;
+    if (!hasFreshStatus()) {
+      showToast(localize('Reconnect to your Mac to change this setting.'));
+      return;
+    }
+    const change = field === 'muted' ? { muted: value } : { unread: value, turn: item.turn };
+    state.pendingInbox.add(id);
+    renderAll();
+    const request = new AbortController();
+    const timeout = setTimeout(() => request.abort(), 12000);
+    try {
+      const response = await apiFetch('/api/workstreams/' + validateWorkstreamId(id) + '/inbox', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(change), signal: request.signal
+      });
+      if (response.status === 409) {
+        showToast(localize('This task changed. Check its latest status.'));
+        return;
+      }
+      const result = await response.json();
+      if (!response.ok || !Continuity.validInbox(result) || result[field] !== value) {
+        throw new Error('Inbox change unconfirmed');
+      }
+      // Only patch the confirmed field. A different task or turn may already
+      // be visible, and the other setting could have changed on the Mac.
+      const current = findWorkstream(id)?.workstream.inbox;
+      if (current && (field === 'muted' || current.turn === result.turn)) current[field] = value;
+    } catch (error) {
+      if (error?.code !== 'unauthorized') showToast(localize('Your Mac did not confirm the change. Check the connection and try again.'));
+    } finally {
+      clearTimeout(timeout);
+      state.pendingInbox.delete(id);
+      cancelStatusRequest();
+      renderAll();
+      fetchStatusSilently();
+    }
+  }
+
+  function renderInboxControls(container, ws) {
+    const { id, inbox } = ws;
+    container.hidden = !Continuity.validInbox(inbox);
+    if (container.hidden) return;
+    if (container.dataset.workstreamId !== id) {
+      container.replaceChildren();
+      container.dataset.workstreamId = id;
+      for (const field of ['unread', 'muted']) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.inboxAction = field;
+        button.dataset.focusKey = field + '-' + id;
+        button.addEventListener('click', () => {
+          const current = findWorkstream(id)?.workstream.inbox;
+          if (current) updateInbox(id, field, !current[field]);
+        });
+        container.appendChild(button);
+      }
+    }
+    const pending = state.pendingInbox.has(id);
+    container.setAttribute('aria-busy', String(pending));
+    for (const button of container.children) {
+      const label = button.dataset.inboxAction === 'unread'
+        ? (inbox.unread ? localize('Mark as read') : localize('Mark as unread'))
+        : (inbox.muted ? localize('Unmute on Mac and phone') : localize('Mute on Mac and phone'));
+      if (button.textContent !== label) button.textContent = label;
+      button.setAttribute('aria-disabled', String(pending));
+    }
+  }
+
+  function inboxFlags(ws) {
+    const flags = [];
+    if (ws.id === state.macWorkstreamId) flags.push(localize('Selected on Mac'));
+    if (ws.inbox?.muted) flags.push(localize('Muted'));
+    if (state.pendingInbox.has(ws.id)) flags.push(localize('Saving…'));
+    const entries = state.outboxByWorkstream.get(ws.id) || [];
+    if (hasPendingDelivery(ws.id)) flags.push(localize('Sending to Mac…'));
+    else if (entries.some(item => item.unconfirmed && !item.dismissed)) flags.push(localize('Delivery unconfirmed'));
+    return flags.join(' · ');
+  }
+
   let lastInboxContent;
   function renderHomeInbox() {
-    if (!state.lastConfirmedAt) return;
+    if (!state.hasSnapshot) return;
     const { sections, counts, totalVisible } = buildInboxGroups(
       state.projects,
       state.seenAttention,
@@ -1601,9 +1761,10 @@
     els.homeNewWsBtn.hidden = counts.all === 0;
     // Keep button focus, in-progress taps and scroll position across polls.
     // Relative timestamps are the only labels that change on a quiet Mac.
-    const content = JSON.stringify([state.homeFilter, state.projects.length, counts.all, counts.working, sections.map(({bucket, items}) => [
+    const content = JSON.stringify([state.homeFilter, state.expandedInboxId, state.projects.length, counts.all, counts.working, sections.map(({bucket, items}) => [
       bucket, items.map(({project, workstream: ws, title, unread}) => [
         ws.id, title, unread, project.name, ws.codingCLI, ws.tmuxActive, ws.agentState,
+        Continuity.validInbox(ws.inbox), ws.inbox?.failed, inboxFlags(ws),
         Boolean(ws.agentStateUpdatedAt || ws.lastAccessedAt), ws.stage, ws.pr?.number,
         ws.pr?.state, ws.pr?.isDraft, ws.pr?.checksSummary, ws.pr?.checksPassed,
         ws.pr?.checksTotal, ws.pr?.checksPending, ws.pr?.checksFailed,
@@ -1697,6 +1858,7 @@
     const copy = resolveStatusCopy(ws);
     const row = document.createElement('div');
     row.className = 'inbox-row ' + bucket;
+    row.dataset.workstreamId = ws.id;
     const card = document.createElement('button');
     card.type = 'button';
     card.className = 'inbox-card ' + bucket;
@@ -1733,6 +1895,13 @@
       context.appendChild(timestamp);
     }
     card.appendChild(context);
+    const flags = inboxFlags(ws);
+    if (flags) {
+      const meta = document.createElement('span');
+      meta.className = 'inbox-flags';
+      meta.textContent = flags;
+      card.appendChild(meta);
+    }
 
     // The section already conveys ordinary status. Surface questions and
     // review results here, with branch and git details on the task itself.
@@ -1766,11 +1935,33 @@
       terminal.addEventListener('click', () => openTask(ws.id));
       row.appendChild(terminal);
     }
+    if (Continuity.validInbox(ws.inbox)) {
+      const expanded = state.expandedInboxId === ws.id;
+      const options = document.createElement('button');
+      options.type = 'button';
+      options.className = 'inbox-options';
+      options.dataset.inboxAction = 'options';
+      options.dataset.focusKey = 'options-' + ws.id;
+      options.textContent = '•••';
+      options.setAttribute('aria-label', localize('Inbox options for {title}', { title }));
+      options.setAttribute('aria-expanded', String(expanded));
+      options.addEventListener('click', () => {
+        state.expandedInboxId = expanded ? null : ws.id;
+        renderHomeInbox();
+      });
+      row.appendChild(options);
+      if (expanded) {
+        const controls = document.createElement('div');
+        controls.className = 'inbox-controls';
+        renderInboxControls(controls, ws);
+        row.appendChild(controls);
+      }
+    }
     return row;
   }
 
   function updateTerminalKeys(ws) {
-    const enabled = ws && ws.tmuxActive !== false && state.connected && !state.isSendingAction;
+    const enabled = ws && ws.tmuxActive !== false && hasFreshStatus() && !state.isSendingAction;
     if (!enabled) cancelQueuedKeys();
     for (const key of els.terminalKeys.children) key.disabled = !enabled;
     els.terminalKeys.querySelector('[data-key="ctrl-c"]').classList.toggle('armed', Date.now() < state.interruptArmedUntil);
@@ -1785,6 +1976,7 @@
   }
 
   function renderTaskOverview() {
+    if (state.view !== 'task') return;
     const found = findWorkstream(state.selectedWorkstreamId);
     if (!found) {
       navigateToHome(true);
@@ -1802,8 +1994,8 @@
     // The approval row is shared by the terminal and command history.
     const showApproval = canShowApprovalControls(ws, activity);
     els.taskApprovalBar.hidden = !showApproval;
-    els.btnApprove.disabled = state.isSendingAction || !state.connected;
-    els.btnDeny.disabled = state.isSendingAction || !state.connected;
+    els.btnApprove.disabled = state.isSendingAction || !hasFreshStatus();
+    els.btnDeny.disabled = state.isSendingAction || !hasFreshStatus();
 
     if (state.taskTab === 'terminal') {
       updateTerminalKeys(ws);
@@ -1813,9 +2005,10 @@
     renderRecentCommands(ws, activity);
 
     // Status hero card
-    els.taskStatusCard.classList.toggle('waiting', ws.agentState === 'waiting');
+    els.taskStatusCard.classList.toggle('waiting', copy.pillClass === 'waiting');
     els.taskStatusBadge.className = `status-pill ${copy.pillClass}`;
     els.taskStatusLabel.textContent = copy.pillLabel;
+    renderInboxControls(els.taskInboxControls, ws);
 
     const updatedRef = ws.agentStateUpdatedAt || state.serverGeneratedAt || state.lastConfirmedAt;
     const rel = formatRelativeTime(updatedRef);
@@ -1871,7 +2064,7 @@
     const showStopAgent = ws.agentState === 'working' && ws.tmuxActive !== false;
     els.btnFocusReply.hidden = !showFocusReply;
     els.btnInterruptSafe.hidden = !showStopAgent;
-    els.btnInterruptSafe.disabled = !state.connected || state.isSendingAction;
+    els.btnInterruptSafe.disabled = !hasFreshStatus() || state.isSendingAction;
 
     const isArmed = Date.now() < state.interruptArmedUntil;
     els.btnInterruptSafe.classList.toggle('armed', isArmed);
@@ -2387,12 +2580,14 @@
       } else if (entry.status === 'delivered') {
         const dupNote = entry.duplicate ? localize(' (already delivered)') : '';
         statusSpan.textContent = localize('Delivered to session') + dupNote + ' · ' + formatRelativeTime(entry.deliveredAt || entry.createdAt);
+      } else if (entry.unconfirmed) {
+        statusSpan.textContent = localize('Delivery unconfirmed. Check the terminal before retrying.');
       } else {
         statusSpan.textContent = entry.error || localize('Delivery failed');
       }
       footer.appendChild(statusSpan);
 
-      if (entry.status === 'failed' && entry.retryPayload) {
+      if (entry.status === 'failed' && canRetryDelivery(entry, ws)) {
         const retryBtn = document.createElement('button');
         retryBtn.type = 'button';
         retryBtn.className = 'outbox-retry-btn';
@@ -2438,13 +2633,18 @@
 
     els.sendBtn.setAttribute('aria-busy', String(state.isSendingReply));
 
-    // Keep successful sends in the existing row. Reserve extra space for
-    // failures that require an action, without shifting the terminal twice.
-    if (banner?.type === 'error') {
+    const entries = state.outboxByWorkstream.get(ws?.id) || [];
+    const pending = hasPendingDelivery(ws?.id);
+    const unconfirmed = entries.find(entry => entry.unconfirmed && !entry.dismissed);
+    els.composerStatusBanner.classList.toggle('pending', pending);
+    els.composerDismissBtn.hidden = pending;
+    if (pending || banner?.type === 'error' || unconfirmed) {
       els.composerStatusBanner.hidden = false;
-      setText(els.composerStatusText, banner.message);
+      const text = pending ? localize('Sending to Mac…') : banner?.type === 'error'
+        ? banner.message : localize('Delivery unconfirmed. Check the terminal before retrying.');
+      setText(els.composerStatusText, text);
       els.promptInput.setAttribute('aria-describedby', 'composer-status-text');
-      els.composerRetryBtn.hidden = !banner.canRetry;
+      els.composerRetryBtn.hidden = pending || !banner?.canRetry;
     } else {
       els.promptInput.removeAttribute('aria-describedby');
       if (els.composerStatusBanner.contains(document.activeElement)) els.promptInput.focus();
@@ -2453,6 +2653,8 @@
 
     // Attachment preview strip
     const att = state.pendingAttachment;
+    els.imageBtn.classList.toggle('uploading', att?.status === 'uploading');
+    els.imageBtn.disabled = att?.status === 'uploading';
     if (att) {
       els.attachmentStrip.hidden = false;
       els.attachmentStrip.className = `attachment-strip ${att.status}`;
@@ -2477,7 +2679,7 @@
 
   let lastDrawerContent;
   function renderSidebar() {
-    const content = !state.lastConfirmedAt ? state.wsState : JSON.stringify(state.projects.map(proj => [proj.id, proj.name,
+    const content = !state.hasSnapshot ? state.wsState : JSON.stringify(state.projects.map(proj => [proj.id, proj.name,
       (proj.workstreams || []).map(ws => [ws.id, ws.name, workstreamDisplayTitle(ws), ws.branch,
         ws.agentState, ws.tmuxActive, ws.stage, ws.capabilities?.reportsMainAgentState])]));
     if (content === lastDrawerContent) return;
@@ -2487,7 +2689,7 @@
     if (!state.projects || state.projects.length === 0) {
       const emptyMsg = document.createElement('div');
       emptyMsg.className = 'empty-projects-msg';
-      emptyMsg.textContent = state.lastConfirmedAt ? localize('No active projects found')
+      emptyMsg.textContent = state.hasSnapshot ? localize('No active projects found')
         : state.wsState === 'connecting' ? localize('Connecting to your Mac…') : localize('Not connected');
       replaceList(els.drawerContent, emptyMsg, els.drawerCloseBtn);
       return;
@@ -2688,6 +2890,11 @@
   // Reliable Idempotent Reply & Action Loop (P0.2)
   // =========================================================================
 
+  function hasPendingDelivery(wsId, type) {
+    return state.outboxByWorkstream.get(wsId)?.some(entry =>
+      entry.status === 'pending' && (!type || entry.retryPayload?.type === type)) ?? false;
+  }
+
   function recordOutboxEntry(wsId, entry) {
     if (!wsId || !UUID_REGEX.test(wsId)) return;
     let list = state.outboxByWorkstream.get(wsId);
@@ -2697,7 +2904,7 @@
     }
     const existingIdx = list.findIndex(item => item.clientMessageId === entry.clientMessageId);
     if (existingIdx >= 0) {
-      list[existingIdx] = Object.assign({}, list[existingIdx], entry);
+      list[existingIdx] = { ...list[existingIdx], unconfirmed: false, dismissed: false, ...entry };
     } else {
       list.push(entry);
     }
@@ -2705,6 +2912,9 @@
     if (needsActivityDetails(wsId)) {
       const found = findWorkstream(wsId);
       if (found) renderOutboxCard(found.workstream);
+      renderComposerState();
+    } else if (state.view === 'home') {
+      renderHomeInbox();
     }
   }
 
@@ -2748,24 +2958,32 @@
     return { text: combinedText, label: displayLabel };
   }
 
-  async function sendPrompt(quickPayload = null) {
+  function recordReplyFailure(wsId, clientMessageId, message, { canRetry = true, unconfirmed = false } = {}) {
+    recordOutboxEntry(wsId, { clientMessageId, status: 'failed', error: message, unconfirmed });
+    if (state.selectedWorkstreamId !== wsId) return;
+    state.failedSendInfo = { workstreamId: wsId, type: 'error', clientMessageId, message, canRetry };
+    if (els.tokenModal.hidden) announce(message);
+  }
+
+  async function sendPrompt(quickPayload = null, retry = null) {
     const wsId = state.selectedWorkstreamId;
     if (state.view !== 'task' || !wsId || state.isSendingReply) return false;
 
-    const isQuickPrompt = Boolean(quickPayload);
-    if (!isQuickPrompt && (state.speechRecognition || (state.pendingAttachment && state.pendingAttachment.status !== 'ready'))) return false;
-    const payload = quickPayload || composeReplyPayload();
+    const isQuickPrompt = retry ? retry.quickPrompt : Boolean(quickPayload);
+    if (!retry && !isQuickPrompt && (state.speechRecognition || (state.pendingAttachment && state.pendingAttachment.status !== 'ready'))) return false;
+    const payload = retry ? { text: retry.retryPayload.text, label: retry.label } : quickPayload || composeReplyPayload();
     if (!payload || !payload.text) return false;
 
     const found = findWorkstream(wsId);
-    if (!state.connected || found?.workstream.tmuxActive === false) {
+    if (!hasFreshStatus() || found?.workstream.tmuxActive === false) {
       state.failedSendInfo = {
         workstreamId: wsId,
         type: 'error',
-        message: state.connected
+        message: hasFreshStatus()
           ? localize('Agent session is offline on your Mac. Your draft is saved — reconnect the session on Mac, then tap Retry.')
           : localize('Reply not sent. Reconnect to your Mac, then tap Retry.'),
         canRetry: true,
+        clientMessageId: retry?.clientMessageId,
         retryQuickPayload: isQuickPrompt ? payload : null
       };
       announce(state.failedSendInfo.message);
@@ -2773,10 +2991,12 @@
       return false;
     }
 
+    // Retrying an older message must never send or clear a newer draft.
+    const ownsDraft = !isQuickPrompt && (!retry || (composeReplyPayload()?.text === payload.text &&
+      (!state.pendingAttachment || state.pendingAttachment.status === 'ready')));
     const submittedDraft = els.promptInput.value;
     const submittedAttachment = state.pendingAttachment;
-    const clientMessageId = replyIdTracker.getOrCreateId(wsId, payload.text);
-    state.isSendingReply = true;
+    const clientMessageId = retry?.clientMessageId || replyIdTracker.getOrCreateId(wsId, payload.text);
     state.failedSendInfo = {
       workstreamId: wsId,
       type: 'info',
@@ -2784,31 +3004,22 @@
       canRetry: false
     };
     announce(state.failedSendInfo.message);
-    renderComposerState();
 
     recordOutboxEntry(wsId, {
       clientMessageId,
       label: payload.label,
       status: 'pending',
       createdAt: Date.now(),
+      quickPrompt: isQuickPrompt,
       retryPayload: { type: 'input', text: payload.text }
     });
 
-    function failReply(message, canRetry) {
-      recordOutboxEntry(wsId, { clientMessageId, status: 'failed', error: message });
-      state.failedSendInfo = {
-        workstreamId: wsId, type: 'error', message, canRetry,
-        retryQuickPayload: isQuickPrompt ? payload : null
-      };
-      if (els.tokenModal.hidden) announce(message);
-    }
-
-    let deliveredOk = false;
+    const request = new AbortController();
+    const timeout = setTimeout(() => request.abort(), 15000);
     try {
       const safeId = validateWorkstreamId(wsId);
       const res = await apiFetch(`/api/workstreams/${safeId}/input`, {
-        method: 'POST',
-        signal: AbortSignal.timeout(15000),
+        method: 'POST', signal: request.signal,
         headers: {
           'Content-Type': 'application/json',
           'X-Idempotency-Key': clientMessageId
@@ -2822,17 +3033,14 @@
 
       const json = await res.json().catch(() => ({}));
       if (res.ok && json.delivered) {
-        deliveredOk = true;
-        replyIdTracker.clear(wsId);
+        if (replyIdTracker.peek(wsId)?.clientMessageId === clientMessageId) replyIdTracker.clear(wsId);
         // A slow delivery must not erase a newer draft or attachment.
-        if (!isQuickPrompt) {
+        if (ownsDraft) {
           if (loadDraftForWorkstream(wsId) === submittedDraft) saveDraftForWorkstream(wsId, '');
-          if (state.selectedWorkstreamId === wsId) {
-            if (els.promptInput.value === submittedDraft) {
-              els.promptInput.value = '';
-              autoResizeTextarea();
-            }
-            if (state.pendingAttachment === submittedAttachment) clearAttachment();
+          if (submittedAttachment && state.attachments.get(wsId) === submittedAttachment) clearAttachment(wsId);
+          if (state.selectedWorkstreamId === wsId && els.promptInput.value === submittedDraft) {
+            els.promptInput.value = '';
+            autoResizeTextarea();
           }
         }
         recordOutboxEntry(wsId, {
@@ -2843,6 +3051,7 @@
           deliveredAt: json.deliveredAt || new Date().toISOString(),
           retryPayload: null
         });
+        if (state.selectedWorkstreamId !== wsId) return true;
         state.failedSendInfo = {
           workstreamId: wsId,
           type: 'success',
@@ -2855,8 +3064,7 @@
         const confirmation = state.failedSendInfo;
         // A preserved draft or attachment occupies the space where the
         // delivery checkmark and placeholder normally appear.
-        if (state.view === 'task' && state.selectedWorkstreamId === wsId &&
-            (els.promptInput.value.trim() || state.pendingAttachment)) {
+        if (els.promptInput.value.trim() || state.pendingAttachment) {
           showToast(confirmation.message);
         } else {
           announce(confirmation.message);
@@ -2867,18 +3075,22 @@
             renderComposerState();
           }
         }, 2600);
-      } else {
-        failReply(friendlyDeliveryError(res.status, json, false), res.status !== 404);
+        return true;
       }
+      recordReplyFailure(wsId, clientMessageId, friendlyDeliveryError(res.status, json, false), {
+        canRetry: res.status !== 404,
+        unconfirmed: res.ok
+      });
     } catch (err) {
-      failReply(err?.code === 'unauthorized'
+      const message = err?.code === 'unauthorized'
         ? localize('Reply not sent. Reconnect to your Mac, then tap Retry.')
-        : friendlyDeliveryError(0, null, err), true);
+        : friendlyDeliveryError(0, null, err);
+      recordReplyFailure(wsId, clientMessageId, message, { unconfirmed: true });
     } finally {
-      state.isSendingReply = false;
-      renderComposerState();
+      clearTimeout(timeout);
+      if (state.selectedWorkstreamId === wsId) renderComposerState();
     }
-    return deliveredOk;
+    return false;
   }
 
   async function sendQuickPromptItem(item) {
@@ -2997,8 +3209,9 @@
         const now = Date.now();
         if (now - lastSentAt < 600) return;
         lastSentAt = now;
+        const wsId = state.selectedWorkstreamId;
         const ok = await sendQuickPromptItem(item);
-        if (ok) {
+        if (ok && state.selectedWorkstreamId === wsId) {
           chip.classList.add('sent');
           setTimeout(() => chip.classList.remove('sent'), 750);
         }
@@ -3315,88 +3528,45 @@
     }
   }
 
+  function actionTurn(ws) {
+    return ws?.agentState === 'waiting' ? ws.inbox?.turn || attentionSignature(ws)
+      : ws?.agentStateUpdatedAt;
+  }
+
+  function canRetryDelivery(entry, ws) {
+    const payload = entry.retryPayload;
+    if (payload?.type === 'input') return typeof payload.text === 'string';
+    // A previous permission decision cannot be applied to a different prompt.
+    return payload?.type === 'action' && payload.turn && payload.turn === actionTurn(ws) &&
+      (payload.action === 'interrupt' || canShowApprovalControls(ws, state.activityByWorkstream.get(ws.id)));
+  }
+
   async function retryOutboxEntry(wsId, clientMessageId) {
-    if (!state.connected) {
+    if (state.view !== 'task' || state.selectedWorkstreamId !== wsId) return;
+    if (!hasFreshStatus()) {
       showToast(localize('Reply not sent. Reconnect to your Mac, then tap Retry.'));
       return;
     }
     const entries = state.outboxByWorkstream.get(wsId) || [];
     const entry = entries.find(item => item.clientMessageId === clientMessageId);
-    if (!entry || !entry.retryPayload) return;
+    const ws = findWorkstream(wsId)?.workstream;
+    if (entry?.status !== 'failed' || !ws || !canRetryDelivery(entry, ws)) return;
 
     if (entry.retryPayload.type === 'action') {
       await sendAction(entry.retryPayload.action, clientMessageId);
       return;
     }
 
-    // Re-send exact text with the exact same clientMessageId
-    recordOutboxEntry(wsId, {
-      clientMessageId,
-      status: 'pending',
-      error: null
-    });
-
-    try {
-      const safeId = validateWorkstreamId(wsId);
-      const res = await apiFetch(`/api/workstreams/${safeId}/input`, {
-        method: 'POST',
-        signal: AbortSignal.timeout(15000),
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Idempotency-Key': clientMessageId
-        },
-        body: JSON.stringify({
-          text: entry.retryPayload.text,
-          pressEnter: true,
-          clientMessageId
-        })
-      });
-      const json = await res.json().catch(() => ({}));
-      if (res.ok && json.delivered) {
-        if (replyIdTracker.peek(wsId)?.clientMessageId === clientMessageId) {
-          replyIdTracker.clear(wsId);
-          if (state.selectedWorkstreamId === wsId && composeReplyPayload()?.text === entry.retryPayload.text) {
-            els.promptInput.value = '';
-            saveDraftForWorkstream(wsId, '');
-            autoResizeTextarea();
-            clearAttachment();
-            state.failedSendInfo = null;
-          }
-        }
-        recordOutboxEntry(wsId, {
-          clientMessageId,
-          status: 'delivered',
-          duplicate: Boolean(json.duplicate),
-          deliveredAt: json.deliveredAt || new Date().toISOString(),
-          error: null,
-          retryPayload: null
-        });
-        schedulePostActionRefresh(wsId);
-      } else {
-        recordOutboxEntry(wsId, {
-          clientMessageId,
-          status: 'failed',
-          error: friendlyDeliveryError(res.status, json, false)
-        });
-      }
-    } catch (err) {
-      recordOutboxEntry(wsId, {
-        clientMessageId,
-        status: 'failed',
-        error: friendlyDeliveryError(0, null, err)
-      });
-    } finally {
-      renderComposerState();
-    }
+    if (entry.retryPayload.type === 'input') await sendPrompt(null, entry);
   }
 
   async function sendAction(action, explicitMessageId = null) {
     const wsId = state.selectedWorkstreamId;
-    if (state.view !== 'task' || !wsId || state.isSendingAction) return;
+    if (state.view !== 'task' || !wsId || state.isSendingAction || !hasFreshStatus()) return;
 
     const safeAction = validateAction(action);
     const found = findWorkstream(wsId);
-    const turnSig = (found && attentionSignature(found.workstream)) || 'turn';
+    const turnSig = actionTurn(found?.workstream);
     const clientMessageId = explicitMessageId || actionIdTracker.getOrCreateId(wsId, `${safeAction}:${turnSig}`);
 
     const actionLabels = {
@@ -3405,21 +3575,21 @@
       interrupt: localize('Sent interrupt (Ctrl+C)')
     };
 
-    state.isSendingAction = true;
-    renderTaskOverview();
-
     recordOutboxEntry(wsId, {
       clientMessageId,
       label: actionLabels[safeAction],
       status: 'pending',
       createdAt: Date.now(),
-      retryPayload: { type: 'action', action: safeAction }
+      retryPayload: { type: 'action', action: safeAction, turn: turnSig }
     });
+    renderTaskOverview();
 
+    const request = new AbortController();
+    const timeout = setTimeout(() => request.abort(), 15000);
     try {
       const safeId = validateWorkstreamId(wsId);
       const res = await apiFetch(`/api/workstreams/${safeId}/${safeAction}`, {
-        method: 'POST',
+        method: 'POST', signal: request.signal,
         headers: {
           'Content-Type': 'application/json',
           'X-Idempotency-Key': clientMessageId
@@ -3430,7 +3600,6 @@
 
       if (res.ok && json.delivered) {
         actionIdTracker.clear(wsId);
-        state.interruptArmedUntil = 0;
         recordOutboxEntry(wsId, {
           clientMessageId,
           label: actionLabels[safeAction],
@@ -3439,6 +3608,8 @@
           deliveredAt: json.deliveredAt || new Date().toISOString(),
           retryPayload: null
         });
+        if (state.selectedWorkstreamId !== wsId) return;
+        state.interruptArmedUntil = 0;
         showToast(actionLabels[safeAction] + (json.duplicate ? localize(' (already delivered)') : ''));
         schedulePostActionRefresh(wsId);
       } else {
@@ -3447,26 +3618,18 @@
           clientMessageId,
           label: actionLabels[safeAction],
           status: 'failed',
-          error: errMsg,
-          retryPayload: { type: 'action', action: safeAction }
+          error: errMsg
         });
-        showToast(errMsg);
+        if (state.selectedWorkstreamId === wsId) showToast(errMsg);
       }
     } catch (err) {
-      if (!err || err.code !== 'unauthorized') {
-        const errMsg = friendlyDeliveryError(0, null, err);
-        recordOutboxEntry(wsId, {
-          clientMessageId,
-          label: actionLabels[safeAction],
-          status: 'failed',
-          error: errMsg,
-          retryPayload: { type: 'action', action: safeAction }
-        });
-        showToast(errMsg);
+      recordOutboxEntry(wsId, { clientMessageId, status: 'failed', unconfirmed: true, retryPayload: null });
+      if (state.selectedWorkstreamId === wsId && err?.code !== 'unauthorized') {
+        showToast(localize('Delivery unconfirmed. Check the terminal before retrying.'));
       }
     } finally {
-      state.isSendingAction = false;
-      renderTaskOverview();
+      clearTimeout(timeout);
+      if (state.selectedWorkstreamId === wsId) renderTaskOverview();
     }
   }
 
@@ -3481,7 +3644,7 @@
 
   async function sendRawKey(workstreamId, input, generation) {
     if (generation !== keyGeneration) return;
-    if (state.view !== 'task' || state.taskTab !== 'terminal' || !state.connected ||
+    if (state.view !== 'task' || state.taskTab !== 'terminal' || !hasFreshStatus() ||
         state.selectedWorkstreamId !== workstreamId || findWorkstream(workstreamId)?.workstream.tmuxActive === false) return;
     try {
       const wsId = validateWorkstreamId(workstreamId);
@@ -3528,16 +3691,12 @@
   // Photo / Image Upload Attachment Chip (P0.2)
   // =========================================================================
 
-  function clearAttachment() {
-    if (state.pendingAttachment?.previewUrl) {
-      URL.revokeObjectURL(state.pendingAttachment.previewUrl);
-    }
-    state.pendingAttachment = null;
+  function clearAttachment(wsId = state.selectedWorkstreamId) {
+    const attachment = state.attachments.get(wsId);
+    if (attachment?.previewUrl) URL.revokeObjectURL(attachment.previewUrl);
+    state.attachments.delete(wsId);
+    if (wsId !== state.selectedWorkstreamId) return;
     if (els.imageInput) els.imageInput.value = '';
-    if (els.imageBtn) {
-      els.imageBtn.classList.remove('uploading');
-      els.imageBtn.disabled = false;
-    }
     renderComposerState();
   }
 
@@ -3601,6 +3760,7 @@
       URL.revokeObjectURL(state.pendingAttachment.previewUrl);
     }
 
+    const wsId = validateWorkstreamId(state.selectedWorkstreamId);
     const previewUrl = URL.createObjectURL(file);
     const attachment = {
       file,
@@ -3610,15 +3770,12 @@
       path: null,
       error: null
     };
-    state.pendingAttachment = attachment;
-    els.imageBtn.classList.add('uploading');
-    els.imageBtn.disabled = true;
+    state.attachments.set(wsId, attachment);
     renderComposerState();
 
     try {
-      const wsId = validateWorkstreamId(state.selectedWorkstreamId);
       const { blob, type } = await downscaleImageIfNeeded(file);
-      if (state.pendingAttachment !== attachment) return;
+      if (state.attachments.get(wsId) !== attachment) return;
 
       const res = await apiFetch(`/api/workstreams/${wsId}/image`, {
         method: 'POST',
@@ -3627,7 +3784,7 @@
       });
 
       const json = await res.json().catch(() => ({}));
-      if (state.pendingAttachment !== attachment) return;
+      if (state.attachments.get(wsId) !== attachment) return;
       if (!res.ok || !json.ok || !json.path) {
         if (res.status === 400) throw new Error(localize('Unsupported image. Try a JPEG or PNG.'));
         throw new Error(json.error || localize('Upload failed (HTTP {status})', { status: res.status }));
@@ -3635,14 +3792,12 @@
 
       attachment.status = 'ready';
       attachment.path = json.path;
-      announce(localize('Photo attached and ready to send'));
+      if (state.pendingAttachment === attachment) announce(localize('Photo attached and ready to send'));
     } catch (err) {
       attachment.status = 'error';
       attachment.error = (err && err.message) || localize('Upload failed — tap Retry');
     } finally {
       if (state.pendingAttachment === attachment) {
-        els.imageBtn.classList.remove('uploading');
-        els.imageBtn.disabled = false;
         if (els.imageInput) els.imageInput.value = '';
         renderComposerState();
       }
@@ -3671,9 +3826,21 @@
   // Server Fetching: Status, Activity Excerpts, Terminal Mirror
   // =========================================================================
 
-  function applySnapshot(data) {
-    if (!state.lastConfirmedAt && authToken) safeStorageSet(localStorage, 'dockyard_token', authToken);
+  function applySnapshot(data, fromSocket = false) {
+    // Both transports can deliver status. A delayed frame must not roll
+    // back a newer receipt or remove a task just opened by a deep link.
+    const generated = parseTimestampMs(data.generatedAt);
+    if (generated && hasFreshStatus() && generated < parseTimestampMs(state.serverGeneratedAt)) return;
+    if (fromSocket) {
+      lastSocketSnapshotAt = Date.now();
+      cancelStatusRequest();
+    }
+    if (!state.hasSnapshot && authToken) safeStorageSet(localStorage, 'dockyard_token', authToken);
     state.projects = data.projects;
+    state.macWorkstreamId = Continuity.workstreamId(data.activeWorkstreamId);
+    for (const id of state.attachments.keys()) {
+      if (!findWorkstream(id)) clearAttachment(id);
+    }
     if (data.host) state.host = data.host;
     if (Array.isArray(data.modelUsage)) state.modelUsage = data.modelUsage;
     if (Array.isArray(data.quickPrompts)) syncQuickPromptsFromServer(data.quickPrompts);
@@ -3690,36 +3857,17 @@
     }
     if (data.generatedAt) state.serverGeneratedAt = data.generatedAt;
     state.lastConfirmedAt = Date.now();
+    continuity.rememberConfirmation(state.lastConfirmedAt, !state.hasSnapshot);
+    state.hasSnapshot = true;
     state.connected = true;
     state.wsState = hasLiveSnapshots(lastSocketSnapshotAt) ? 'live' : 'connected';
-
-    // The first HTTP request can fail while a Home Screen app wakes up.
-    // Restore the target on the first successful snapshot, including a reconnect.
-    const target = parseTaskIdFromHash();
-    if (target && (state.view === 'home' || state.selectedWorkstreamId !== target)) {
-      if (findWorkstream(target)) {
-        openTask(target, { tab: 'overview', updateHash: false });
-      } else {
-        showToast(localize('That workstream was closed on your Mac.'));
-        navigateToHome();
-      }
-      return;
-    }
+    if (restoreDestination()) return;
 
     // If viewing a task that was removed, return gracefully to Inbox
     if (state.view === 'task' && state.selectedWorkstreamId && !findWorkstream(state.selectedWorkstreamId)) {
       showToast(localize('That workstream was closed on your Mac.'));
       navigateToHome(true);
       return;
-    }
-
-    // If currently looking at a waiting task, keep its current signature marked seen
-    if (state.view === 'task' && state.selectedWorkstreamId) {
-      const found = findWorkstream(state.selectedWorkstreamId);
-      if (found && isWorkstreamUnread(found.workstream, state.seenAttention)) {
-        state.seenAttention = markAttentionSeen(found.workstream, state.seenAttention);
-        saveSeenAttention();
-      }
     }
 
     renderAll();
@@ -3763,8 +3911,8 @@
       const res = await apiFetch('/api/status', { cache: 'no-store', signal: request.signal });
       if (!res.ok) throw new Error('Status unavailable');
       data = await res.json();
-      if (request !== statusRequest) return;
-      if (!isStatusSnapshot(data)) throw new Error('Invalid status');
+      if (request !== statusRequest || request.signal.aborted) return;
+      if (!Continuity.validSnapshot(data)) throw new Error('Invalid status');
     } catch (err) {
       if (request === statusRequest && err?.code !== 'unauthorized' && !hasLiveSnapshots(lastSocketSnapshotAt)) {
         showOffline();
@@ -4253,6 +4401,13 @@
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.ok && data.workstream) {
+        // A notification or Back may have closed this form during creation.
+        // Refresh the list without stealing the newer selection.
+        cancelStatusRequest();
+        if (els.newWsModal.hidden) {
+          fetchStatusSilently();
+          return;
+        }
         const proj = state.projects.find(p => p.id === projId);
         if (proj && !findWorkstream(data.workstream.id)) {
           if (!proj.workstreams) proj.workstreams = [];
@@ -4416,7 +4571,7 @@
       });
       const data = await res.json().catch(() => null);
       if (request !== pairingRequest) return;
-      if (!res.ok || (code ? !data?.ok || !isValidToken(data.token) : !isStatusSnapshot(data))) {
+      if (!res.ok || (code ? !data?.ok || !isValidToken(data.token) : !Continuity.validSnapshot(data))) {
         const message = !code && res.status === 401
           ? localize('This token did not work. Copy the current token or use the pairing code.')
           : pairingFailure(res.status, data, res.headers.get('Retry-After'));
@@ -4609,12 +4764,12 @@
     } else if (isSubscribed) {
       els.pushStatusCard.classList.add('active');
       els.pushStatusTitle.textContent = localize('Push active on this device');
-      els.pushStatusSubtitle.textContent = localize('Your Mac will push alerts here when a workstream needs input, finishes a turn, or stops with an error.');
+      els.pushStatusSubtitle.textContent = localize('Your Mac will alert you when a workstream needs input or stops with an error. Finished turns stay in the inbox.');
       els.pushTestBtn.hidden = false;
       els.pushDisableBtn.hidden = false;
     } else {
       els.pushStatusTitle.textContent = localize('Ready to enable');
-      els.pushStatusSubtitle.textContent = localize('Get lock-screen alerts when agents need input, finish or stop with an error. Alerts include project and workstream names.');
+      els.pushStatusSubtitle.textContent = localize('Get lock-screen alerts when agents need input or stop with an error. Alerts include project and workstream names.');
       if (els.pushEnableBtn) {
         els.pushEnableBtn.hidden = false;
         els.pushEnableBtn.textContent = state.pushBusy ? localize('Enabling…') : localize('Enable Push');
@@ -4913,25 +5068,18 @@
     };
 
     ws.onmessage = (event) => {
-      if (activeSocket !== ws || event.data === 'pong') return;
+      if (ws !== activeSocket || state.wsState === 'unauthorized' || event.data === 'pong') return;
       try {
         const msg = JSON.parse(event.data);
-        if (msg.type === 'snapshot' && isStatusSnapshot(msg)) {
-          lastSocketSnapshotAt = Date.now();
-          cancelStatusRequest();
-          applySnapshot(msg);
+        if (msg.type === 'snapshot' && Continuity.validSnapshot(msg)) {
+          // A socket frame queued before a tap cannot establish that the
+          // target is gone. Let the fresh HTTP lookup resolve that case.
+          if (statusRequest && continuity.missingTarget(msg)) return;
+          applySnapshot(msg, true);
           if (state.view === 'home') fetchWaitingPreviews();
-        } else if (msg.type === 'state_change' && state.connected) {
-          for (const proj of state.projects) {
-            for (const wsItem of (proj.workstreams || [])) {
-              if (wsItem.id === msg.workstreamId) {
-                wsItem.agentState = msg.state;
-                if (msg.subagents !== undefined) wsItem.activeSubagents = msg.subagents;
-              }
-            }
-          }
-          state.lastConfirmedAt = Date.now();
-          renderAll();
+        } else if (msg.type === 'state_change') {
+          // A delta does not carry the new turn or its read receipt.
+          fetchStatusSilently();
         } else if (msg.type === 'terminal_chunk') {
           if (state.view === 'task' && state.taskTab === 'terminal' && msg.workstreamId === state.selectedWorkstreamId && msg.text) {
             renderTerminal(msg.text);
@@ -4973,8 +5121,11 @@
   els.backInboxBtn.addEventListener('click', () => {
     // Reuse the original entry on internal visits. Deep links must stay
     // inside the Companion even if the previous page was another site.
-    if (history.state?.dockyardFromInbox && parseTaskIdFromHash()) history.back();
-    else navigateToHome(true);
+    if (history.state?.dockyardFromInbox && Continuity.taskFromHash(window.location.hash)) {
+      // Back may reload the previous document instead of firing hashchange.
+      continuity.remember('home', null, null, state.homeFilter);
+      history.back();
+    } else navigateToHome(true);
   });
 
   els.connectionPill.addEventListener('click', () => openConnectionModal(els.connectionPill));
@@ -4985,6 +5136,8 @@
   els.homeFilters.querySelectorAll('.filter-pill').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.homeFilter = btn.dataset.filter || 'all';
+      continuity.remember('home', null, null, state.homeFilter);
+      if (window.location.hash) history.replaceState(null, '', window.location.pathname + window.location.search);
       els.viewHome.scrollTop = 0;
       renderHomeInbox();
     });
@@ -5062,9 +5215,18 @@
   els.sendBtn.addEventListener('click', () => sendPrompt());
   els.micBtn.addEventListener('click', toggleVoiceDictation);
 
-  els.composerRetryBtn.addEventListener('click', () => sendPrompt(state.failedSendInfo?.retryQuickPayload));
+  els.composerRetryBtn.addEventListener('click', () => {
+    const failure = state.failedSendInfo;
+    if (!failure?.canRetry || state.selectedWorkstreamId !== failure.workstreamId) return;
+    if (failure.clientMessageId) retryOutboxEntry(failure.workstreamId, failure.clientMessageId);
+    else sendPrompt(failure.retryQuickPayload);
+  });
   els.composerDismissBtn.addEventListener('click', () => {
     state.failedSendInfo = null;
+    for (const entry of state.outboxByWorkstream.get(state.selectedWorkstreamId) || []) {
+      if (entry.unconfirmed) entry.dismissed = true;
+    }
+    saveOutbox();
     renderComposerState();
   });
 
@@ -5223,17 +5385,12 @@
   if (navigator.serviceWorker) {
     navigator.serviceWorker.addEventListener('message', (event) => {
       const msg = event && event.data;
-      if (msg?.type !== 'dockyard_open_workstream' || typeof msg.workstreamId !== 'string'
-        || !UUID_REGEX.test(msg.workstreamId)) return;
-      const id = msg.workstreamId.toLowerCase();
-      if (findWorkstream(id)) {
-        openTask(id, { tab: 'overview' });
-      } else {
-        // Keep the tap across a lost connection or a pairing prompt.
-        history.pushState(null, '', '#task/' + id);
-        navigateToHome(false);
-        fetchStatusSilently();
-      }
+      if (msg?.type !== 'dockyard_open_workstream') return;
+      const id = Continuity.workstreamId(msg.workstreamId);
+      if (!id) return;
+      const hash = '#task/' + id;
+      if (window.location.hash !== hash) history.pushState(null, '', hash);
+      followTaskLink(hash);
     });
   }
 
@@ -5273,14 +5430,7 @@
 
   // Browser back/forward hash sync
   window.addEventListener('hashchange', () => {
-    const hashId = parseTaskIdFromHash();
-    if (hashId && findWorkstream(hashId)) {
-      if (state.view !== 'task' || state.selectedWorkstreamId !== hashId) {
-        openTask(hashId, { updateHash: false });
-      }
-    } else if (state.view !== 'home') {
-      navigateToHome(false);
-    }
+    followTaskLink(window.location.hash, history.state);
   });
 
   // iOS pans the visual viewport to reveal a focused field while keeping the
@@ -5317,16 +5467,33 @@
     if (state.wsState !== 'unauthorized') showOffline();
   });
 
+  function resumeConnection() {
+    if (navigator.onLine) networkOffline = false;
+    if (networkOffline || state.wsState === 'unauthorized' || document.visibilityState !== 'visible') return;
+    // Safari can keep a suspended socket marked OPEN and leave a poll pending.
+    if (!hasFreshStatus()) {
+      cancelStatusRequest();
+      disconnectSocket();
+      renderConnectionUI();
+    }
+    fetchStatusSilently();
+  }
+
   window.addEventListener('online', () => {
     networkOffline = false;
-    fetchStatusSilently();
+    resumeConnection();
   });
+  window.addEventListener('pageshow', event => { if (event.persisted) resumeConnection(); });
 
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) cancelDictation();
+    if (document.hidden) {
+      cancelDictation();
+      cancelQueuedKeys();
+      cancelStatusRequest();
+      if (state.hasSnapshot) continuity.rememberConfirmation(state.lastConfirmedAt, true);
+    }
     if (document.visibilityState === 'visible') {
-      if (navigator.onLine) networkOffline = false;
-      fetchStatusSilently();
+      resumeConnection();
       if (state.connected) refreshLocalPushSubscription();
       if (state.view === 'task' && state.selectedWorkstreamId) {
         fetchWorkstreamActivity(state.selectedWorkstreamId);

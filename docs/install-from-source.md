@@ -1,10 +1,7 @@
 # Installing Dockyard from Source
 
-The recommended path for corporate machines where DMG installs are
-restricted: you clone the public repository, build locally, and every update
-is a visible `git pull` + rebuild. The chain of custody is your git remote
-plus your own toolchain — no downloaded binaries involved (the app you run is
-signed by your local build, not distributed).
+If your organization restricts DMG installs, you can clone the public
+repository and build locally. Updates use the same clone and toolchain.
 
 ## Prerequisites
 
@@ -58,11 +55,18 @@ Grant only the access you need. macOS and other apps may still request approval.
 
 ## Updates
 
-Dockyard detects that it was built from a source checkout and periodically
-runs `git fetch` against *your* clone's remote. When new commits exist on
-`main`, the sidebar shows an update button; clicking it opens Terminal.app
-and visibly runs `scripts/self-update.sh`, which does `git merge --ff-only
-origin/main` and rebuilds into /Applications. Nothing updates silently.
+Dockyard checks your clone’s remote for releases or new commits on `main`,
+depending on the release channel in Settings. Select the notice title to
+show details. **Install in Background** runs `scripts/self-update.sh` while
+you work. **Restart to Apply** becomes available when the build succeeds.
+**Later** hides the notice and leaves the action in the sidebar.
+
+After restarting, Dockyard restores the saved project or workstream selection,
+tabs and floating panel state, including minimized panels. Split views close.
+With Tmux Mode enabled, Coding Agents, project terminals and floating tabs
+can reconnect to [verified live sessions](terminal-spawning.md#reconnecting-after-an-app-restart).
+Workstream terminal tabs reopen without their processes. Save your work
+before restarting. If Dockyard detects jobs at risk, you can cancel the restart.
 
 To update manually instead:
 

@@ -170,7 +170,7 @@
 /* Notifications */
 "Mobile Push Notifications" = "Mobile Push Notifications";
 "Checking support…" = "Checking support…";
-"Receive lock-screen alerts when agents wait for input or finish a turn." = "Receive lock-screen alerts when agents wait for input or finish a turn.";
+"Receive lock-screen alerts when agents need input or stop with an error." = "Receive lock-screen alerts when agents need input or stop with an error.";
 "Tap the" = "Tap the";
 "Share" = "Share";
 "button in Safari." = "button in Safari.";
@@ -181,6 +181,22 @@
 "Disable" = "Disable";
 "Send Test" = "Send Test";
 "Enable Push" = "Enable Push";
+
+/* Continuity and inbox */
+"The agent stopped with an error. Check the latest output before replying." = "The agent stopped with an error. Check the latest output before replying.";
+"Waiting for a confirmed update from your Mac." = "Waiting for a confirmed update from your Mac.";
+"Reconnect to your Mac to change this setting." = "Reconnect to your Mac to change this setting.";
+"This task changed. Check its latest status." = "This task changed. Check its latest status.";
+"Your Mac did not confirm the change. Check the connection and try again." = "Your Mac did not confirm the change. Check the connection and try again.";
+"Mark as read" = "Mark as read";
+"Mark as unread" = "Mark as unread";
+"Mute on Mac and phone" = "Mute on Mac and phone";
+"Unmute on Mac and phone" = "Unmute on Mac and phone";
+"Selected on Mac" = "Selected on Mac";
+"Muted" = "Muted";
+"Delivery unconfirmed" = "Delivery unconfirmed";
+"Delivery unconfirmed. Check the terminal before retrying." = "Delivery unconfirmed. Check the terminal before retrying.";
+"Inbox options for {title}" = "Inbox options for {title}";
 
 /* State and connection */
 "Unnamed task" = "Unnamed task";
@@ -406,7 +422,7 @@
 "Could not check notifications" = "Could not check notifications";
 "Check your connection to Dockyard on the Mac and try again." = "Check your connection to Dockyard on the Mac and try again.";
 "Turn on push notifications in Dockyard on your Mac under Settings → Mobile Companion." = "Turn on push notifications in Dockyard on your Mac under Settings → Mobile Companion.";
-"Get lock-screen alerts when agents need input, finish or stop with an error. Alerts include project and workstream names." = "Get lock-screen alerts when agents need input, finish or stop with an error. Alerts include project and workstream names.";
+"Get lock-screen alerts when agents need input or stop with an error. Alerts include project and workstream names." = "Get lock-screen alerts when agents need input or stop with an error. Alerts include project and workstream names.";
 "Could not finish disabling notifications. Check your connection and try again." = "Could not finish disabling notifications. Check your connection and try again.";
 "Test accepted by the push service. Check Notification Center on this device." = "Test accepted by the push service. Check Notification Center on this device.";
 "Subscription expired. Enable notifications again." = "Subscription expired. Enable notifications again.";
@@ -420,7 +436,7 @@
 "Notifications blocked on this device" = "Notifications blocked on this device";
 "Re-enable notifications for Dockyard in your device Settings → Notifications, then return here." = "Re-enable notifications for Dockyard in your device Settings → Notifications, then return here.";
 "Push active on this device" = "Push active on this device";
-"Your Mac will push alerts here when a workstream needs input, finishes a turn, or stops with an error." = "Your Mac will push alerts here when a workstream needs input, finishes a turn, or stops with an error.";
+"Your Mac will alert you when a workstream needs input or stops with an error. Finished turns stay in the inbox." = "Your Mac will alert you when a workstream needs input or stops with an error. Finished turns stay in the inbox.";
 "Paused in Dockyard Mac Settings" = "Paused in Dockyard Mac Settings";
 "Ready to enable" = "Ready to enable";
 "Enabling…" = "Enabling…";

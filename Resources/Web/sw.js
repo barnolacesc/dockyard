@@ -23,7 +23,6 @@ self.addEventListener('push', event => {
     icon: '/icon-192.png',
     badge: '/icon-192.png',
     tag: text(content?.tag) || 'dockyard-alert',
-    renotify: true,
     data: { workstreamId: workstreamID(payload?.workstreamId) }
   }));
 });
@@ -33,8 +32,10 @@ async function openCompanion(id) {
   const target = new URL(id ? '/#task/' + id : '/', self.location.origin);
   const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
   for (const client of clients) {
-    if (!client.url || new URL(client.url).origin !== target.origin || !client.focus) continue;
+    if (!client.url || !client.focus) continue;
     try {
+      const page = new URL(client.url);
+      if (page.origin !== target.origin || !['/', '/index.html'].includes(page.pathname)) continue;
       await client.focus();
       if (id) client.postMessage({ type: 'dockyard_open_workstream', workstreamId: id });
       return;

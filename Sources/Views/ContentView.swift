@@ -382,17 +382,13 @@ struct ContentView: View {
             .environmentObject(agyUsageStore)
     }
 
-    private var isBubbleAtBottomTrailing: Bool {
-        let pos = globalTerminalState.bubblePosition
-        return (pos.edge == .right && pos.fraction > 0.7) || (pos.edge == .bottom && pos.fraction > 0.7)
-    }
-
     private var mainContent: some View {
         navigationView
-            .overlay(alignment: .bottomTrailing) {
-                updateNotices
-                    .padding(.trailing, 16)
-                    .padding(.bottom, isBubbleAtBottomTrailing ? 60 : 16)
+            .overlayPreferenceValue(ScriptApprovalNoticeVisibleKey.self, alignment: .bottomTrailing) { reviewingScripts in
+                if !reviewingScripts {
+                    updateNotice
+                        .animation(reduceMotion ? nil : DesignMotion.interaction, value: appUpdater.notice != nil)
+                }
             }
             .overlay {
                 DraggableGlobalTerminalBubble(
@@ -402,8 +398,6 @@ struct ContentView: View {
                     }
                 )
             }
-            .animation(reduceMotion ? nil : DesignMotion.interaction, value: appUpdater.shouldPromptUpdate)
-            .animation(reduceMotion ? nil : DesignMotion.interaction, value: appUpdater.shouldPromptUpdateReady)
             .shortcutHintOverlay()
             .tourOverlay()
             .sheet(isPresented: $showWhatsNew) { whatsNewSheet }
@@ -467,28 +461,28 @@ struct ContentView: View {
     }
 
     @ViewBuilder
-    private var updateNotices: some View {
-        if appUpdater.shouldPromptUpdateReady {
-            UpdateInstalledNotice(
+    private var updateNotice: some View {
+        if let update = appUpdater.notice {
+            let edge = globalTerminalState.bubblePosition.edge
+            SourceUpdateNotice(
+                update: update,
                 canReconnect: tmuxMode && appEnvironment.toolStatus.tmux.isInstalled,
                 isPreparingRestart: appUpdater.isPreparingRestart,
-                onRestart: { appUpdater.restartToApplyUpdate(environment: appEnvironment, cache: surfaceCache) },
-                onDismiss: { appUpdater.shouldPromptUpdateReady = false }
-            )
-            .padding(16)
-            .transition(reduceMotion ? .identity : .move(edge: .bottom).combined(with: .opacity))
-        } else if appUpdater.shouldPromptUpdate {
-            UpdateAvailableNotice(
-                commitsAhead: appUpdater.commitsAhead,
-                releaseTag: appUpdater.availableReleaseTag,
-                onUpdate: {
-                    appUpdater.shouldPromptUpdate = false
-                    appUpdater.applyUpdate()
+                onAction: {
+                    if update == .readyToRestart {
+                        appUpdater.restartToApplyUpdate(environment: appEnvironment, cache: surfaceCache)
+                    } else {
+                        appUpdater.applyUpdate()
+                    }
                 },
-                onDismiss: { appUpdater.shouldPromptUpdate = false }
+                onDismiss: appUpdater.dismissNotice
             )
-            .padding(16)
-            .transition(reduceMotion ? .identity : .move(edge: .bottom).combined(with: .opacity))
+            .id(update == .readyToRestart)
+            // Leave room for the draggable terminal button on its anchored edge.
+            .padding(.leading, edge == .left ? 60 : 16)
+            .padding(.trailing, edge == .right ? 60 : 16)
+            .padding(.bottom, edge == .bottom ? 60 : 16)
+            .transition(reduceMotion ? .identity : .opacity)
         }
     }
 
@@ -1174,115 +1168,136 @@ struct ContentView: View {
     }
 }
 
-private struct UpdateInstalledNotice: View {
-    let canReconnect: Bool
-    let isPreparingRestart: Bool
-    let onRestart: () -> Void
-    let onDismiss: () -> Void
+/// Give the short-lived script review notice priority in the same corner.
+struct ScriptApprovalNoticeVisibleKey: PreferenceKey {
+    static let defaultValue = false
 
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(.green)
-                .frame(width: 24, height: 24)
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Update Installed")
-                    .font(.system(size: 13, weight: .semibold))
-
-                Group {
-                    if canReconnect {
-                        Text("Your tabs will reopen. Agents and terminals in tmux will keep running and reconnect automatically.")
-                    } else {
-                        Text("Your tabs will reopen. Agents and terminal commands outside tmux may stop.")
-                    }
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-                Button("Restart Now", action: onRestart)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .pressable()
-                    .disabled(isPreparingRestart)
-            }
-
-            Button(action: onDismiss) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .accessibilityLabel("Later")
-        }
-        .padding(14)
-        .frame(width: 360, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: DesignRadius.lg, style: .continuous))
-        .shadow(color: .black.opacity(0.10), radius: 2, y: 1)
-        .shadow(color: .black.opacity(0.18), radius: 16, y: 6)
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
     }
 }
 
-private struct UpdateAvailableNotice: View {
-    let commitsAhead: Int
-    let releaseTag: String?
-    let onUpdate: () -> Void
+private struct SourceUpdateNotice: View {
+    let update: SourceUpdate
+    let canReconnect: Bool
+    let isPreparingRestart: Bool
+    let onAction: () -> Void
     let onDismiss: () -> Void
 
+    @State private var isExpanded = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "arrow.down.circle.fill")
-                .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 24, height: 24)
-
-            VStack(alignment: .leading, spacing: 6) {
-                if let releaseTag {
-                    Text(String(format: NSLocalizedString("Release %@ Available", comment: "Update available popup title with release tag"), releaseTag))
-                        .font(.system(size: 13, weight: .semibold))
-
-                    Text(String(format: NSLocalizedString("Dockyard %@ is available. It will install in the background while you keep working.", comment: "Update available popup message with release tag"), releaseTag))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    Text("Update Available")
-                        .font(.system(size: 13, weight: .semibold))
-
-                    Text("A new version of Dockyard is ready. It will install in the background while you keep working.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 0) {
+            // Expand upwards so the controls stay under the pointer.
+            if isExpanded {
+                VStack(alignment: .leading, spacing: DesignSpacing.sm) {
+                    details
                 }
-
-                Button("Install Update", action: onUpdate)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .pressable()
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, DesignSpacing.lg)
+                .accessibilityElement(children: .combine)
+                .accessibilitySortPriority(1)
+                .transition(reduceMotion ? .identity : .opacity)
             }
 
-            Button(action: onDismiss) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: DesignSpacing.md) {
+                    disclosure
+                    Spacer(minLength: 0)
+                    actions
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    disclosure
+                    actions
+                }
+                .padding(.bottom, DesignSpacing.md)
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .accessibilityLabel("Later")
         }
-        .padding(14)
-        .frame(width: 360, alignment: .leading)
+        .padding(.horizontal, DesignSpacing.lg)
+        .frame(maxWidth: 420, alignment: .leading)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: DesignRadius.lg, style: .continuous))
         .shadow(color: .black.opacity(0.10), radius: 2, y: 1)
-        .shadow(color: .black.opacity(0.18), radius: 16, y: 6)
-        .accessibilityValue(releaseTag != nil
-            ? String(format: NSLocalizedString("Release %@ available", comment: "Available release update"), releaseTag!)
-            : String(format: NSLocalizedString("%d updates available", comment: "Available source updates"), commitsAhead))
+        .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+        .accessibilityElement(children: .contain)
+        .focusSection()
+    }
+
+    private var title: Text {
+        if isPreparingRestart { return Text("Checking sessions…") }
+        if case .commits = update { return Text("Update Available") }
+        return Text(update.summary)
+    }
+
+    private var disclosure: some View {
+        let help = isExpanded ? Text("Hide update details") : Text("Show update details")
+        return Button {
+            withAnimation(reduceMotion ? nil : DesignMotion.interaction) {
+                isExpanded.toggle()
+            }
+        } label: {
+            HStack(spacing: DesignSpacing.sm) {
+                if isPreparingRestart {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: update == .readyToRestart ? "checkmark.circle.fill" : "arrow.down.circle.fill")
+                        .foregroundStyle(update == .readyToRestart ? DesignColor.statusSuccess : Color.accentColor)
+                }
+                title
+                    .font(.callout.weight(.medium))
+                    .tabularNumbers()
+                Image(systemName: "chevron.up")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(isExpanded ? 180 : 0))
+            }
+            .frame(minHeight: 40)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilitySortPriority(2)
+        .accessibilityLabel(title)
+        .accessibilityValue(isExpanded ? Text("expanded") : Text("collapsed"))
+        .accessibilityHint(help)
+        .help(help)
+    }
+
+    private var actions: some View {
+        HStack(spacing: DesignSpacing.lg) {
+            Button(action: onAction) {
+                if update == .readyToRestart {
+                    Text("Restart to Apply")
+                } else {
+                    Text("Install in Background")
+                }
+            }
+            .buttonStyle(.borderedProminent)
+
+            Button("Later", action: onDismiss)
+                .buttonStyle(.borderless)
+        }
+        .controlSize(.regular)
+        .disabled(isPreparingRestart)
+    }
+
+    @ViewBuilder
+    private var details: some View {
+        switch update {
+        case .release, .commits:
+            if case .commits = update {
+                Text(update.summary)
+            }
+            Text("Keep working while \(AppConstants.appName) downloads and installs the update in the background. You choose when to restart.")
+        case .readyToRestart:
+            Text("After a brief restart, \(AppConstants.appName) restores your saved project or workstream selection, tabs and floating panel state. Split layouts aren’t saved.")
+            if canReconnect {
+                Text("Coding Agents, project terminals and floating terminals can reconnect to verified live tmux sessions. Other processes may stop.")
+            } else {
+                Text("Tmux reconnection is unavailable. Coding Agents and commands in project and floating terminals may stop.")
+            }
+            Text("Workstream terminal tabs reopen without their running commands. Save your work before restarting.")
+        }
     }
 }
 

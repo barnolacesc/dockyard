@@ -51,6 +51,7 @@ final class AgentAttentionNotifierTests: XCTestCase {
             updateDockBadge: onDockBadge,
             nowProvider: nowProvider,
             agentStateProvider: agentStateProvider,
+            inboxTurnProvider: { CompanionInboxTurn(state: agentStateProvider($0), snapshot: nil) },
             initialAuthorizationState: initialAuthorizationState
         )
         return (notifier, center, banner)
@@ -591,20 +592,29 @@ final class AgentAttentionNotifierTests: XCTestCase {
             initialAuthorizationState: .authorized
         )
         defaults.set(DesktopNotificationMode.off.rawValue, forKey: DesktopNotificationPreferences.modeKey)
-        notifier.notifyIfNeeded(for: .init(workstreamID: ws.id, kind: .waiting, occurredAt: now, reason: AgentStateReason.permissionPrompt))
+        let approval = AgentActivityEvent(workstreamID: ws.id, kind: .waiting, occurredAt: now, reason: AgentStateReason.permissionPrompt)
+        notifier.notifyIfNeeded(for: approval)
+        notifier.notifyIfNeeded(for: approval)
         notifier.notifyIfNeeded(for: .init(workstreamID: ws.id, kind: .completed, occurredAt: now, previousState: .working))
+        now = now.addingTimeInterval(180)
         notifier.notifyIfNeeded(for: .init(workstreamID: ws.id, kind: .waiting, occurredAt: now, reason: AgentStateReason.idlePrompt))
+        notifier.notifyIfNeeded(for: .init(workstreamID: ws.id, kind: .waiting, occurredAt: now, reason: AgentStateReason.authSuccess))
+        notifier.notifyIfNeeded(for: .init(workstreamID: ws.id, kind: .completed, occurredAt: now, previousState: .working, reason: AgentStateReason.error, isDecayed: true))
         notifier.notifyIfNeeded(for: .init(workstreamID: ws.id, kind: .completed, occurredAt: now, previousState: .working, reason: AgentStateReason.error))
         notifier.notifyIfNeeded(for: .init(workstreamID: ws.id, kind: .completed, occurredAt: now, previousState: .working, reason: AgentStateReason.userCanceled))
         XCTAssertTrue(center.requests.isEmpty)
         XCTAssertTrue(notifier.unreadCompletedWorkstreamIDs.isEmpty)
-        XCTAssertEqual(pushed.map(\.2), [.waiting, .completed, .error])
+        XCTAssertEqual(pushed.map(\.2), [.waiting, .error])
 
         defaults.set(DesktopNotificationMode.all.rawValue, forKey: DesktopNotificationPreferences.modeKey)
         now = now.addingTimeInterval(10)
         notifier.notifyTerminalNotification(workstreamID: ws.id, title: "private title", body: "private terminal output")
-        XCTAssertEqual(pushed.last?.2, .terminal)
+        notifier.notifyIfNeeded(for: .init(workstreamID: ws.id, kind: .completed, occurredAt: now, previousState: .working))
+        XCTAssertEqual(pushed.map(\.2), [.waiting, .error])
+        notifier.notifyIfNeeded(for: .init(workstreamID: ws.id, kind: .completed, occurredAt: now, previousState: .waiting, reason: AgentStateReason.error))
+        XCTAssertEqual(pushed.map(\.2), [.waiting, .error, .error])
         XCTAssertEqual(center.requests.first?.content.body, "private terminal output")
+        XCTAssertEqual(center.requests.count, 2, "Desktop terminal and completion alerts still follow Mac preferences")
         for (title, body, _) in pushed {
             XCTAssertEqual(title, project.name)
             XCTAssertTrue(body.contains(ws.name))
@@ -629,6 +639,7 @@ final class AgentAttentionNotifierTests: XCTestCase {
             playSound: {},
             requestUserAttention: {},
             updateDockBadge: { _ in },
+            inboxTurnProvider: { _ in CompanionInboxTurn(state: .waiting, snapshot: nil) },
             macIdleSecondsProvider: { idleSeconds },
             sendMobilePush: { title, _, workstreamID, kind in
                 pushed.append((title, workstreamID, kind))
@@ -647,11 +658,11 @@ final class AgentAttentionNotifierTests: XCTestCase {
         // Stepped away from desk (idle 60s >= 45s) while Dockyard stayed frontmost -> YES mobile push!
         idleSeconds = 60
         notifier.notifyIfNeeded(
-            for: AgentActivityEvent(workstreamID: ws.id, kind: .completed, occurredAt: Date(), previousState: .working)
+            for: AgentActivityEvent(workstreamID: ws.id, kind: .waiting, occurredAt: Date(), previousState: .working, reason: AgentStateReason.elicitationDialog)
         )
         XCTAssertEqual(pushed.count, 1)
         XCTAssertEqual(pushed.first?.workstreamID, ws.id)
-        XCTAssertEqual(pushed.first?.kind, .completed)
+        XCTAssertEqual(pushed.first?.kind, .waiting)
 
         // Muted workstream suppresses mobile push even when backgrounded
         isActive = false

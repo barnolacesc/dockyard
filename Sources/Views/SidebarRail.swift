@@ -347,6 +347,7 @@ struct SidebarRail: View {
                     .frame(minWidth: 40, minHeight: 40)
             }
             .pressable()
+            .accessibilityLabel("Restart to Apply")
             .help(NSLocalizedString("Restart Dockyard to apply the installed update", comment: "Collapsed sidebar update restart tooltip"))
         } else if appUpdater.hasUpdate {
             Button(action: { appUpdater.applyUpdate() }) {
@@ -365,8 +366,8 @@ struct SidebarRail: View {
             .help(appUpdater.availableReleaseTag != nil
                 ? String(format: NSLocalizedString("Install %@ and rebuild", comment: "Collapsed sidebar update button tooltip with release tag"), appUpdater.availableReleaseTag!)
                 : NSLocalizedString("Pull latest changes from main and rebuild", comment: "Collapsed sidebar update button tooltip"))
-            .accessibilityLabel(NSLocalizedString("Update", comment: ""))
-            .accessibilityValue(appUpdater.availableReleaseTag ?? "\(appUpdater.commitsAhead)")
+            .accessibilityLabel("Install in Background")
+            .accessibilityValue(appUpdater.updateSummary)
         } else {
             Button(action: { appUpdater.checkForUpdates() }) {
                 Image(systemName: "arrow.clockwise")
@@ -376,7 +377,7 @@ struct SidebarRail: View {
             .pressable()
             .foregroundStyle(.secondary)
             .help(NSLocalizedString("Check for updates", comment: "Collapsed sidebar update check button tooltip"))
-            .accessibilityLabel("Update")
+            .accessibilityLabel("Check for updates")
         }
     }
 
