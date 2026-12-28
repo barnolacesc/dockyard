@@ -28,7 +28,7 @@ final class CompanionBrowserPreviewTests: XCTestCase {
         if explicit { headers[HTTPHeader("X-Dockyard-Preview")] = "1" }
         return HTTPRequest(
             method: .GET, version: .http11, path: "/api/workstreams/\(id)/browser-preview",
-            query: [], headers: headers, body: Data()
+            query: [], headers: headers, body: HTTPBodySequence()
         )
     }
 
