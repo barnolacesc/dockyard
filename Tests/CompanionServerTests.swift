@@ -3,6 +3,7 @@
 
 @testable import Dockyard
 import FlyingFox
+import FlyingSocks
 import XCTest
 
 final class CompanionOptionsTests: XCTestCase {
@@ -580,18 +581,17 @@ final class CompanionServerTests: XCTestCase {
     }
 
     private func withTestServer(operation: (URL, String) async throws -> Void) async throws {
-        let port = Int.random(in: 20000 ... 30000)
-        let server = HTTPServer(port: UInt16(port))
-        CompanionServer.configureRoutes(on: server)
+        let server = try HTTPServer(address: .inet(ip4: "127.0.0.1", port: 0))
         let task = Task {
-            try await server.run()
+            try await CompanionServer.runConfiguredServer(server)
         }
-        try await server.waitUntilListening()
-        let baseURL = URL(string: "http://127.0.0.1:\(port)")!
-        let token = CompanionServer.currentToken()
-
         do {
-            try await operation(baseURL, token)
+            try await server.waitUntilListening()
+            guard case let .ip4(host, port) = await server.listeningAddress else {
+                throw URLError(.cannotConnectToHost)
+            }
+            let baseURL = try XCTUnwrap(URL(string: "http://\(host):\(port)"))
+            try await operation(baseURL, CompanionServer.currentToken())
         } catch {
             await server.stop()
             task.cancel()
@@ -599,6 +599,17 @@ final class CompanionServerTests: XCTestCase {
         }
         await server.stop()
         task.cancel()
+    }
+
+    func testFirstRequestCanReachTheLastRegisteredRoute() async throws {
+        try await withTestServer { baseURL, _ in
+            // The final route must enforce authentication immediately, even
+            // before a client has requested the index or a status snapshot.
+            let session = URLSession(configuration: .ephemeral)
+            defer { session.invalidateAndCancel() }
+            let (_, response) = try await session.data(from: baseURL.appendingPathComponent("ws"))
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 401)
+        }
     }
 
     func testHomeScreenManifestAndPushWorkerAreAvailableBeforePairing() async throws {
