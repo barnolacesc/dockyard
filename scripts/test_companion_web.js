@@ -6,6 +6,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
+const { fixtureHTML, profiles, syntheticStatus, mobileStrings } = require('./companion_fixture');
+const { summary } = require('./measure_companion_mobile');
 
 const core = require(path.join(__dirname, '..', 'Resources', 'Web', 'app.js'));
 const htmlSource = fs.readFileSync(path.join(__dirname, '..', 'Resources', 'Web', 'index.html'), 'utf8');
@@ -212,6 +215,76 @@ test('stale detection and relative time formatting behave deterministically', ()
   assert.equal(core.formatRelativeTime(now - 180000, now), '3m ago');
 });
 
+test('#296 only confirmed data can show an empty inbox or a live connection', () => {
+  const now = 100000;
+  const known = { connected: true, wsState: 'live', lastConfirmedAt: now - 1500 };
+  assert.equal(core.connectionMode({ ...known, lastConfirmedAt: 0 }, now), 'offline');
+  assert.equal(core.connectionMode({ connected: false, wsState: 'connecting' }, now), 'connecting');
+  assert.equal(core.connectionMode(known, now), 'live');
+  assert.equal(core.connectionMode({ ...known, wsState: 'connected' }, now), 'connected');
+  assert.equal(core.connectionMode(known, now + 15000), 'stale');
+  assert.equal(core.connectionMode({ ...known, connected: false }, now), 'offline');
+  assert.equal(core.connectionMode({ ...known, wsState: 'unauthorized' }, now), 'unauthorized');
+  for (const data of [null, {}, { projects: null }, { projects: [null] }, { projects: [{}] }]) {
+    assert.equal(core.isStatusSnapshot(data), false);
+  }
+  assert.equal(core.isStatusSnapshot({ projects: [] }), true);
+  assert.equal(core.isStatusSnapshot(syntheticStatus()), true);
+});
+
+test('#296 the 2s poll backs off for fresh socket snapshots and resumes if they stop', () => {
+  assert.equal(core.hasLiveSnapshots(0, 1000), false);
+  assert.equal(core.hasLiveSnapshots(2000, 1000), false);
+  assert.equal(core.hasLiveSnapshots(1000, 5999), true);
+  assert.equal(core.hasLiveSnapshots(1000, 6000), false);
+  let latest = 0, polls = 0;
+  for (let at = 500; at <= 60000; at += 500) {
+    if (at % 1500 === 0) latest = at;
+    if (at % 2000 === 0 && !core.hasLiveSnapshots(latest, at)) polls++;
+  }
+  assert.equal(polls, 0);
+});
+
+test('#296 pairing errors use localized reasons and safe Retry-After values, never server copy', () => {
+  const context = { DOCKYARD_STRINGS: mobileStrings('ca') };
+  vm.runInNewContext(jsSource, context);
+  const ca = context.DockyardCompanionCore;
+  assert.match(ca.pairingFailure(400, { reason: 'invalid_format' }), /6 dígits/);
+  assert.match(ca.pairingFailure(401, { reason: 'invalid_code', error: 'ignored' }), /caducat/);
+  assert.match(ca.pairingFailure(429, { reason: 'rate_limited', retryAfter: 30 }), /Espera 30 s/);
+  assert.match(core.pairingFailure(429, null, '17'), /Wait 17 s/);
+  for (const retry of ['invalid', -3, 0, 0.1, null]) {
+    assert.match(core.pairingFailure(429, { retryAfter: retry }), /Wait a moment/);
+  }
+  for (const status of [0, 200, 403, 502]) {
+    const message = ca.pairingFailure(status, { error: 'ignored' });
+    assert.match(message, /ajuda de connexió/);
+    assert.doesNotMatch(message, /ignored/);
+  }
+});
+
+test('#296 the phone measurement fixture is self-contained, synthetic and disconnected from device services', () => {
+  const { projects } = syntheticStatus();
+  assert.equal(core.buildInboxGroups(projects, {}, 'all').totalVisible, 24);
+  for (const name of Object.keys(profiles)) {
+    const page = fixtureHTML(name, 'ca');
+    assert.match(page, /<html lang="ca">/);
+    assert.match(page, /connect-src 'none'/);
+    assert.doesNotMatch(page, /<(?:script|link) [^>]*(?:src|href)=/);
+    const scripts = [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+    assert.equal(scripts.length, 1);
+    assert.doesNotThrow(() => new vm.Script(scripts[0][1]));
+    assert.ok(page.indexOf('window.fetch = async') < page.indexOf('function apiFetch('));
+    assert.match(page, /window.WebSocket = class/);
+    assert.match(page, /Object.defineProperty\(navigator, 'serviceWorker'/);
+  }
+  assert.throws(() => fixtureHTML('unknown'));
+  assert.throws(() => fixtureHTML('wifi', 'unknown'));
+  assert.doesNotMatch(jsSource, /companionTimings|sendBeacon/);
+  assert.deepEqual(summary([9, 3, 6, 8]), { min: 3, median: 7, max: 9 });
+  assert.deepEqual(summary([200, 70, 90]), { min: 70, median: 90, max: 200 });
+});
+
 test('ansiToHtml escapes HTML injection payloads cleanly', () => {
   const html = core.ansiToHtml('\x1b[31m<script>alert(1)</script>\x1b[0m');
   assert.ok(!html.includes('<script>'));
@@ -306,8 +379,8 @@ test('attention previews show the current question, never a previous turn or a d
 
 test('index.html, app.js, and app.css honor accessibility and polish contracts', () => {
   // Accessible zoom restored (no user-scalable=no / maximum-scale=1)
-  assert.doesNotMatch(htmlSource, /user-scalable\s*=\s*no/i);
-  assert.doesNotMatch(htmlSource, /maximum-scale\s*=\s*1/i);
+  assert.doesNotMatch(htmlSource, /user-scalable\s*=\s*(?:no|0)/i);
+  assert.doesNotMatch(htmlSource, /maximum-scale\s*=/i);
 
   // Closed sidebar drawer stays inert and aria-hidden (PR #290 parity)
   assert.match(htmlSource, /id="sidebar-drawer"[^>]*aria-hidden="true"[^>]*inert/);

@@ -13,6 +13,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
+const { fixtureHTML, mobileStrings, profiles } = require('./companion_fixture');
 
 const web = path.resolve(__dirname, '../Resources/Web');
 const id = '11111111-2222-4333-a444-000000000001';
@@ -112,6 +113,373 @@ const mobileTest = (title, run) => test(title, {
   const { page, fixture } = await mobilePage(browser);
   await run(page, fixture);
   assert.deepEqual(fixture.errors, []);
+});
+
+mobileTest('#296 loading, failed first contact, empty inbox and lost connection are distinct', async (page, fixture) => {
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  let response = { status: 503 };
+  await page.route('**/api/status', async route => {
+    await pending;
+    await route.fulfill(response);
+  });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  assert.ok(await page.isVisible('#home-startup'));
+  assert.ok(await page.isHidden('#home-empty-state'));
+  assert.ok(await page.isHidden('#home-new-ws-btn'));
+  assert.ok(await page.isHidden('#connection-banner'));
+  assert.equal(await page.getAttribute('#inbox-panel', 'aria-busy'), 'true');
+  release();
+  await page.waitForSelector('#connection-banner');
+  assert.match(await page.innerText('#connection-banner-text'), /Cannot reach/);
+  assert.ok(await page.isHidden('#home-empty-state'));
+  assert.equal(await page.getAttribute('#inbox-panel', 'aria-busy'), 'false');
+  await page.tap('#connection-help-btn');
+  await page.waitForSelector('#connection-modal details[open] summary:focus');
+  const guide = await page.innerText('#connection-modal details');
+  for (const term of ['Local Wi-Fi', 'Tailscale', 'tailnet', 'Custom Base URL', 'HTTPS', '/ws', 'QR code']) {
+    assert.ok(guide.includes(term), term);
+  }
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#connection-help-btn:focus');
+  response = { json: { projects: [] } };
+  await page.tap('#btn-reconnect');
+  await page.waitForSelector('#home-empty-state');
+  assert.match(await page.innerText('#empty-state-title'), /No projects/);
+  assert.ok(await page.isHidden('#connection-banner'));
+  response = { json: fixture.status };
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.waitForSelector('.inbox-card');
+  // A malformed proxy response must not be interpreted as an empty Mac.
+  response = { json: { error: 'unavailable' } };
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.waitForSelector('#connection-banner');
+  assert.match(await page.innerText('#connection-banner-text'), /Last confirmed/);
+  assert.equal(await page.locator('.inbox-card').count(), 2);
+  assert.ok(await page.isHidden('#home-empty-state'));
+});
+
+mobileTest('#296 Catalan pairing handles expiry, rate limits and recovery without showing proxy errors', async (page, fixture) => {
+  let attempts = 0;
+  await page.addInitScript(strings => { window.DOCKYARD_STRINGS = strings; }, mobileStrings('ca'));
+  await page.route('**/api/status', route => route.fulfill(attempts < 3
+    ? { status: 401 } : { json: fixture.status }));
+  await page.route('**/api/pair', route => {
+    attempts++;
+    if (attempts === 1) return route.fulfill({ status: 401, json: { reason: 'invalid_code', error: 'ignored' } });
+    if (attempts === 2) return route.fulfill({ status: 429, headers: { 'Retry-After': '12' }, json: { error: 'ignored' } });
+    return route.fulfill({ json: { ok: true, token: 'fixture' } });
+  });
+  await page.reload();
+  await page.waitForSelector('#pair-code-input:focus');
+  assert.match(await page.innerText('#pair-instructions'), /Vincula el telèfon/);
+  assert.equal(await page.innerText('#token-modal .connection-help summary'), 'Ajuda de connexió');
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.waitForSelector('#btn-reconnect');
+  await page.tap('#btn-reconnect');
+  await page.fill('#pair-code-input', '123');
+  await page.tap('#pair-code-submit-btn');
+  assert.equal(attempts, 0);
+  assert.equal(await page.getAttribute('#pair-code-input', 'aria-invalid'), 'true');
+  assert.match(await page.getAttribute('#pair-code-input', 'aria-describedby'), /pair-error/);
+  for (const [digits, expected] of [['123456', 'caducat'], ['654321', '12 s']]) {
+    await page.fill('#pair-code-input', digits);
+    await page.waitForFunction(text => document.querySelector('#pair-error').textContent.includes(text), expected);
+    assert.doesNotMatch(await page.innerText('#pair-error'), /ignored/);
+    assert.equal(await page.getAttribute('#pair-error', 'role'), 'alert');
+  }
+  await page.fill('#pair-code-input', '111222');
+  await page.waitForSelector('.inbox-card');
+  assert.equal(attempts, 3);
+  assert.ok(await page.isHidden('#token-modal'));
+  assert.equal(await page.inputValue('#pair-code-input'), '');
+  assert.equal(await page.evaluate(() => localStorage.getItem('dockyard_token')), 'fixture');
+});
+
+mobileTest('#296 keyboard and reduced motion work in nested connection dialogs on a short phone', async page => {
+  await page.setViewportSize({ width: 320, height: 480 });
+  await page.tap('#connection-pill');
+  await page.waitForSelector('#connection-refresh-btn:focus');
+  await page.keyboard.press('Tab');
+  await page.waitForSelector('#connection-close-btn:focus');
+  await page.keyboard.press('Shift+Tab');
+  await page.waitForSelector('#connection-refresh-btn:focus');
+  await page.tap('#connection-token-btn');
+  await page.waitForSelector('#pair-code-input:focus');
+  await page.focus('#connection-close-btn');
+  assert.ok(await page.isVisible('#pair-code-input:focus'));
+  await page.tap('#token-modal .connection-help summary');
+  await page.tap('#token-fallback-details summary');
+  const layout = await page.locator('#token-modal').evaluate(dialog => {
+    const body = dialog.querySelector('.modal-body');
+    const card = dialog.querySelector('.modal-card');
+    return {
+      scrolls: body.scrollHeight > body.clientHeight, fits: body.scrollWidth <= body.clientWidth,
+      safeBottom: card.getBoundingClientRect().bottom <= innerHeight - 34,
+      targets: [...dialog.querySelectorAll('summary, input, button')].every(node =>
+        node.offsetHeight >= 44 && node.offsetWidth >= 44),
+      animation: getComputedStyle(card).animationName,
+      transition: getComputedStyle(dialog.querySelector('summary')).transitionDuration
+    };
+  });
+  assert.deepEqual(layout, { scrolls: true, fits: true, safeBottom: true, targets: true, animation: 'none', transition: '0s' });
+  await page.locator('#token-form button').focus();
+  await page.keyboard.press('Tab');
+  await page.waitForSelector('#token-close-btn:focus');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#connection-token-btn:focus');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#connection-pill:focus');
+});
+
+mobileTest('#296 pinch geometry is left to the browser and never mistaken for a keyboard', async page => {
+  const result = await page.evaluate(async () => {
+    const app = document.getElementById('app');
+    const bounds = () => [app.style.height, app.style.top, app.classList.contains('keyboard-visible')];
+    const before = bounds();
+    Object.defineProperties(visualViewport, {
+      scale: { configurable: true, value: 2 },
+      height: { configurable: true, value: innerHeight / 2 },
+      offsetTop: { configurable: true, value: 135 }
+    });
+    visualViewport.dispatchEvent(new Event('resize'));
+    visualViewport.dispatchEvent(new Event('scroll'));
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return { before, after: bounds(), viewport: document.querySelector('meta[name=viewport]').content };
+  });
+  assert.deepEqual(result.after, result.before);
+  assert.doesNotMatch(result.viewport, /maximum-scale|user-scalable/);
+});
+
+mobileTest('#296 a rejected fallback token stays masked and cannot replace a working credential', async page => {
+  await page.goto('http://companion.test/?keep=1&token=original#inbox');
+  await page.waitForSelector('.inbox-card');
+  assert.equal(page.url(), 'http://companion.test/?keep=1#inbox');
+  await page.tap('#connection-pill');
+  await page.tap('#connection-token-btn');
+  await page.tap('#token-fallback-details summary');
+  assert.equal(await page.getAttribute('#token-input', 'type'), 'password');
+  assert.equal(await page.inputValue('#token-input'), '');
+  await page.route('**/api/status', route => route.fulfill({ status: 401 }));
+  await page.fill('#token-input', 'invalid');
+  await page.tap('#token-form button');
+  await page.waitForSelector('#token-error');
+  assert.match(await page.innerText('#token-error'), /current token/);
+  assert.equal(await page.getAttribute('#token-input', 'aria-invalid'), 'true');
+  assert.equal(await page.evaluate(() => localStorage.getItem('dockyard_token')), 'original');
+  assert.ok(await page.isHidden('#pair-error'));
+  await page.keyboard.press('Escape');
+  assert.equal(await page.inputValue('#token-input'), '');
+});
+
+mobileTest('#296 old QR parameters cannot supersede a server-confirmed token on reload', async page => {
+  await page.addInitScript(() => {
+    if (location.search) window.DOCKYARD_AUTH_TOKEN = 'confirmed';
+  });
+  const request = page.waitForRequest('**/api/status');
+  await page.goto('http://companion.test/?token=old#task/' + id);
+  await page.waitForSelector('#view-task');
+  assert.equal(await (await request).headerValue('authorization'), 'Bearer confirmed');
+  assert.equal(page.url(), 'http://companion.test/#task/' + id);
+  const [reloaded] = await Promise.all([page.waitForRequest('**/api/status'), page.reload()]);
+  assert.equal(await reloaded.headerValue('authorization'), 'Bearer confirmed');
+});
+
+mobileTest('#296 a pairing interruption restores form, drawer action and opener independently', async page => {
+  await page.tap('#menu-btn');
+  await page.tap('.add-ws-btn');
+  await page.waitForSelector('#ws-name-input:focus');
+  await page.fill('#ws-name-input', 'fixture-name');
+  await page.route('**/api/status', route => route.fulfill({ status: 401 }));
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.waitForSelector('#pair-code-input:focus');
+  for (const selector of ['#ws-name-input', '.add-ws-btn', '#menu-btn']) {
+    await page.keyboard.press('Escape');
+    await page.waitForSelector(selector + ':focus');
+  }
+  assert.equal(await page.inputValue('#ws-name-input'), 'fixture-name');
+  assert.ok(await page.isHidden('#token-modal'));
+});
+
+mobileTest('#296 arrow keys select tabs and changed snapshots preserve the focused action', async (page, fixture) => {
+  await page.locator('[data-filter=all]').focus();
+  await page.keyboard.press('ArrowRight');
+  assert.ok(await page.isVisible('[data-filter=needs_you][aria-selected=true]:focus'));
+  assert.equal(await page.getAttribute('[data-filter=all]', 'tabindex'), '-1');
+  await page.keyboard.press('Tab');
+  await page.waitForSelector('#inbox-panel:focus');
+  assert.equal(await page.getAttribute('#inbox-panel', 'aria-labelledby'), 'filter-needs-you');
+  assert.match(await page.innerText('#inbox-panel'), /Nothing needs you/);
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Home');
+  assert.equal(await page.getAttribute('#inbox-panel', 'tabindex'), '-1');
+  await page.locator('.inbox-terminal').first().focus();
+  fixture.status.projects[0].workstreams[0].agentState = 'idle';
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.waitForSelector('.inbox-row.ready .inbox-terminal:focus');
+  assert.match(await page.getAttribute('.inbox-terminal:focus', 'aria-label'), /A mobile task/);
+  await page.tap('#menu-btn');
+  await page.locator('.workstream-card').first().focus();
+  fixture.status.projects[0].workstreams[0].name = 'Updated task';
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.waitForFunction(() => document.activeElement?.textContent.includes('Updated task'));
+  assert.equal(await page.getAttribute('.workstream-card:focus', 'data-id'), id);
+});
+
+mobileTest('#296 offline drafting needs an explicit retry and old socket events cannot claim recovery', async (page, fixture) => {
+  await page.addInitScript(() => {
+    window.WebSocket = class {
+      constructor() { window.socket = this; }
+      close() { this.onclose?.(); }
+    };
+  });
+  await page.reload();
+  await page.locator('.inbox-card').first().tap();
+  await page.waitForSelector('.term-line');
+  await page.fill('#prompt-input', 'Preserve this draft');
+  await page.evaluate(status => {
+    window.dispatchEvent(new Event('offline'));
+    window.socket.onmessage({ data: JSON.stringify({ ...status, type: 'snapshot' }) });
+  }, fixture.status);
+  await page.waitForSelector('#connection-banner');
+  assert.equal(await page.innerText('#connection-notice'), 'Offline');
+  await page.tap('#send-btn');
+  await page.waitForSelector('#composer-retry-btn');
+  assert.equal(await page.inputValue('#prompt-input'), 'Preserve this draft');
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.waitForSelector('#connection-pill.connected');
+  assert.equal(await page.innerText('#connection-notice'), 'Connected');
+  assert.deepEqual(fixture.inputs, []);
+  await page.tap('#composer-retry-btn');
+  await page.waitForSelector('#send-btn.delivered');
+  assert.equal(fixture.inputs.length, 1);
+});
+
+mobileTest('#296 reconnect refreshes a waiting question before the old request finishes', async (page, fixture) => {
+  const task = fixture.status.projects[0].workstreams[0];
+  task.agentState = 'waiting';
+  await page.addInitScript(capturedAt => {
+    const fetch = window.fetch.bind(window);
+    const preview = summaryLine => new Response(JSON.stringify({ summaryLine, capturedAt }));
+    window.fetch = (url, options) => {
+      if (!new URL(url, location.origin).pathname.endsWith('/activity')) return fetch(url, options);
+      if (window.finishPreview) return Promise.resolve(preview('Current question'));
+      // Simulate a response already queued when the old connection closes.
+      window.firstSignal = options.signal;
+      return new Promise(resolve => { window.finishPreview = () => resolve(preview('Old question')); });
+    };
+  }, task.agentStateUpdatedAt);
+  await page.reload();
+  await page.waitForFunction(() => Boolean(window.finishPreview));
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('offline'));
+    window.dispatchEvent(new Event('online'));
+  });
+  assert.ok(await page.evaluate(() => window.firstSignal.aborted));
+  await page.getByText('Current question').waitFor();
+  await page.evaluate(async () => {
+    window.finishPreview();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  assert.equal(await page.innerText('.inbox-card-preview'), 'Current question');
+});
+
+mobileTest('#296 pairing during a reply preserves its draft and reuses the delivery ID only on Retry', async (page, fixture) => {
+  let firstId;
+  await page.route('**/input', route => {
+    firstId = route.request().postDataJSON().clientMessageId;
+    return route.fulfill({ status: 401 });
+  }, { times: 1 });
+  await page.route('**/api/pair', route => route.fulfill({ json: { ok: true, token: 'fixture' } }));
+  await page.locator('.inbox-card').first().tap();
+  await page.fill('#prompt-input', 'Still drafting');
+  await page.tap('#send-btn');
+  await page.waitForSelector('#pair-code-input:focus');
+  await page.fill('#pair-code-input', '123456');
+  await page.waitForSelector('#connection-pill.connected');
+  assert.equal(await page.inputValue('#prompt-input'), 'Still drafting');
+  assert.deepEqual(fixture.inputs, []);
+  await page.tap('#composer-retry-btn');
+  await page.waitForSelector('#send-btn.delivered');
+  assert.equal(fixture.inputs.length, 1);
+  assert.ok(firstId);
+  assert.equal(fixture.inputs[0].clientMessageId, firstId);
+});
+
+mobileTest('#296 socket snapshots suppress redundant polls without repeating VoiceOver announcements', async (page, fixture) => {
+  await page.clock.install();
+  await page.addInitScript(() => {
+    const fetch = window.fetch.bind(window);
+    window.statusRequests = 0;
+    window.fetch = (url, options) => {
+      if (new URL(url, location.origin).pathname === '/api/status') window.statusRequests++;
+      return fetch(url, options);
+    };
+    window.WebSocket = class {
+      constructor() { window.socket = this; }
+      close() { this.onclose?.(); }
+    };
+  });
+  await page.reload();
+  await page.waitForSelector('.inbox-card');
+  const initial = await page.evaluate(status => {
+    const notice = document.getElementById('connection-notice');
+    window.announcements = 0;
+    new MutationObserver(() => window.announcements++).observe(notice, { childList: true });
+    const data = JSON.stringify({ ...status, type: 'snapshot' });
+    window.socket.onmessage({ data });
+    window.socket.onmessage({ data });
+    return window.statusRequests;
+  }, fixture.status);
+  assert.equal(await page.textContent('#connection-text'), 'Live');
+  await page.clock.fastForward(2500);
+  assert.equal(await page.evaluate(() => window.statusRequests), initial);
+  await page.clock.fastForward(4500);
+  await page.waitForFunction(() => document.getElementById('connection-text').textContent === 'Connected');
+  assert.ok(await page.evaluate(() => window.statusRequests) > initial);
+  assert.equal(await page.evaluate(() => window.announcements), 0);
+});
+
+mobileTest('#296 a late pairing response cannot close a new dialog or overwrite credentials', async page => {
+  await page.evaluate(() => {
+    const fetch = window.fetch.bind(window);
+    window.fetch = (url, options) => url === '/api/pair'
+      ? new Promise(resolve => { window.finishPair = () => resolve(new Response('{"ok":true,"token":"late"}')); })
+      : fetch(url, options);
+  });
+  await page.tap('#connection-pill');
+  await page.tap('#connection-token-btn');
+  await page.fill('#pair-code-input', '456789');
+  await page.waitForSelector('#pair-code-form[aria-busy=true]');
+  await page.keyboard.press('Escape');
+  await page.tap('#connection-token-btn');
+  await page.fill('#pair-code-input', '42');
+  await page.evaluate(async () => {
+    window.finishPair();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  assert.ok(await page.isVisible('#token-modal'));
+  assert.equal(await page.inputValue('#pair-code-input'), '42');
+  assert.equal(await page.evaluate(() => localStorage.getItem('dockyard_token')), null);
+});
+
+mobileTest('#296 the isolated measurement page records painted data and reply confirmation under delay', async (page, fixture) => {
+  await page.route('**/lab', route => route.fulfill({
+    contentType: 'text/html; charset=utf-8', body: fixtureHTML('degraded')
+  }));
+  await page.goto('http://companion.test/lab');
+  await page.waitForFunction(() => window.companionTimings?.firstUsefulMs > 0);
+  await page.locator('.inbox-card').first().tap();
+  await page.waitForSelector('.term-line');
+  await page.fill('#prompt-input', 'ok');
+  await page.tap('#send-btn');
+  await page.waitForFunction(() => window.companionTimings?.replyMs > 0);
+  const result = await page.evaluate(() => window.companionTimings);
+  assert.deepEqual(Object.keys(result), ['firstUsefulMs', 'replyMs']);
+  assert.ok(result.firstUsefulMs >= profiles.degraded.rttMs);
+  assert.ok(result.replyMs >= profiles.degraded.rttMs);
+  assert.deepEqual(fixture.inputs, []);
 });
 
 mobileTest('a task opens its terminal first with recent commands and expandable details one tap away', async (page, fixture) => {
@@ -540,7 +908,10 @@ mobileTest('dictation belongs to one draft, even if Safari returns a late result
   await page.tap('#mic-btn');
   assert.ok(await page.isEnabled('#send-btn'));
   await page.tap('#mic-btn');
+  await page.waitForSelector('#mic-btn[aria-pressed="true"]');
   await page.tap('#back-inbox-btn');
+  // WebKit can return from tap before history.back() has delivered hashchange.
+  await page.waitForSelector('.inbox-card');
   assert.ok(await page.evaluate(() => currentDictation.aborted));
   await page.locator('.inbox-terminal').last().tap();
   await page.evaluate(() => currentDictation.transcribe('This belongs to a different workstream'));

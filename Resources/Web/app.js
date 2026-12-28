@@ -60,6 +60,41 @@
     return `${digits.slice(0, 3)} ${digits.slice(3)}`;
   }
 
+  // The Mac supplies a machine-readable reason. A proxy may instead return
+  // HTML or an unrelated error, which should never be read out as a bad code.
+  function pairingFailure(status, data, retryAfter) {
+    if (status === 429 || data?.reason === 'rate_limited') {
+      const seconds = Number(data?.retryAfter ?? retryAfter);
+      if (Number.isSafeInteger(seconds) && seconds > 0) {
+        return localize('Too many attempts. Wait {seconds} s, then enter the new code shown on your Mac.', { seconds });
+      }
+      return localize('Too many attempts. Wait a moment, then check your Mac for a new code.');
+    }
+    if (data?.reason === 'invalid_format') return localize('Enter all 6 digits shown in Dockyard on your Mac.');
+    if (status === 401 || data?.reason === 'invalid_code') {
+      return localize('Code incorrect or expired. Use the latest code or generate a new one on your Mac.');
+    }
+    return localize('Could not reach Dockyard. Open Connection help to check your network and address.');
+  }
+
+  function connectionMode({ connected, wsState, lastConfirmedAt }, now = Date.now()) {
+    if (wsState === 'unauthorized') return 'unauthorized';
+    if (!connected || !lastConfirmedAt) return wsState === 'connecting' ? 'connecting' : 'offline';
+    if (isSnapshotStale(lastConfirmedAt, now)) return 'stale';
+    return wsState === 'live' ? 'live' : 'connected';
+  }
+
+  // The server sends a full snapshot every 1.5 s. A socket handshake or
+  // pong alone is not evidence that the inbox is up to date.
+  function hasLiveSnapshots(lastSocketSnapshotAt, now = Date.now()) {
+    return lastSocketSnapshotAt > 0 && now >= lastSocketSnapshotAt && now - lastSocketSnapshotAt < 5000;
+  }
+
+  function isStatusSnapshot(data) {
+    return Array.isArray(data?.projects) && data.projects.every(project =>
+      Array.isArray(project?.workstreams) && project.workstreams.every(ws => UUID_REGEX.test(ws?.id)));
+  }
+
   function generateClientMessageId() {
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
       return crypto.randomUUID();
@@ -632,6 +667,10 @@
     isValidToken,
     normalizePairingCodeInput,
     formatPairingCodeInput,
+    pairingFailure,
+    connectionMode,
+    hasLiveSnapshots,
+    isStatusSnapshot,
     generateClientMessageId,
     classifyWorkstream,
     workstreamDisplayTitle,
@@ -693,14 +732,19 @@
   const OUTBOX_STORAGE_KEY = 'dockyard_reply_outbox_v1';
   const DRAFT_PREFIX = 'dockyard_draft_v1_';
 
-  const serverToken = window.DOCKYARD_AUTH_TOKEN || '';
-  const urlParams = new URLSearchParams(window.location.search);
-  const rawToken = urlParams.get('token') || serverToken || safeStorageGet(localStorage, 'dockyard_token') || '';
-  let authToken = isValidToken(rawToken) ? rawToken.trim() : '';
-
-  if (authToken) {
-    safeStorageSet(localStorage, 'dockyard_token', authToken);
+  // The Mac injects its current token for an authorized page. An old QR
+  // link must not override that token or undo a subsequent re-pair on reload.
+  function initialToken() {
+    const url = new URL(window.location.href);
+    const linked = url.searchParams.get('token');
+    if (url.searchParams.has('token')) {
+      url.searchParams.delete('token');
+      history.replaceState(history.state, '', url);
+    }
+    const candidate = window.DOCKYARD_AUTH_TOKEN || linked || safeStorageGet(localStorage, 'dockyard_token');
+    return isValidToken(candidate) ? candidate.trim() : '';
   }
+  let authToken = initialToken();
 
   const QUICK_PROMPTS_STORAGE_KEY = 'dockyard_quick_prompts';
   const DEFAULT_QUICK_PROMPTS = [
@@ -754,7 +798,7 @@
     outcomeDetailsExpanded: false,
     homeFilter: 'all', // 'all' | 'needs_you' | 'working'
     connected: false,
-    wsState: 'connecting', // 'live' | 'connecting' | 'reconnecting' | 'offline' | 'unauthorized'
+    wsState: 'connecting', // 'live' | 'connected' (polling) | 'connecting' | 'offline' | 'unauthorized'
     lastConfirmedAt: 0,
     serverGeneratedAt: null,
     projects: [],
@@ -784,14 +828,12 @@
     speechRecognition: null,
     isSendingReply: false,
     isSendingAction: false,
-    isPairing: false,
     failedSendInfo: null, // { workstreamId, reason, message, canRetry }
     pendingAttachment: null, // { file, name, previewUrl, status: 'uploading'|'ready'|'error', path, error }
     interruptArmedUntil: 0,
     activeNewWsProjectId: null,
     pendingArchiveTarget: null,
-    lastDrawerTrigger: null,
-    lastModalTrigger: null
+    lastDrawerTrigger: null
   };
 
   const NAME_OPERATIONS = [
@@ -901,15 +943,20 @@
     connectionText: document.getElementById('connection-text'),
     connectionBanner: document.getElementById('connection-banner'),
     connectionBannerText: document.getElementById('connection-banner-text'),
+    connectionNotice: document.getElementById('connection-notice'),
+    connectionHelpBtn: document.getElementById('connection-help-btn'),
     btnReconnect: document.getElementById('btn-reconnect'),
 
     // Home view
     viewHome: document.getElementById('view-home'),
+    homeStartup: document.getElementById('home-startup'),
+    homeControls: document.getElementById('home-controls'),
     homeFilters: document.getElementById('home-filters'),
     countAll: document.getElementById('count-all'),
     countNeedsYou: document.getElementById('count-needs-you'),
     countWorking: document.getElementById('count-working'),
     homeNewWsBtn: document.getElementById('home-new-ws-btn'),
+    inboxPanel: document.getElementById('inbox-panel'),
     inboxSections: document.getElementById('inbox-sections'),
     homeEmptyState: document.getElementById('home-empty-state'),
     emptyStateTitle: document.getElementById('empty-state-title'),
@@ -962,6 +1009,7 @@
     taskActivityTime: document.getElementById('task-activity-time'),
     btnRefreshActivity: document.getElementById('btn-refresh-activity'),
     taskProviderTruthNote: document.getElementById('task-provider-truth-note'),
+    taskTimelinePanel: document.getElementById('task-timeline-panel'),
     taskTimelineList: document.getElementById('task-timeline-list'),
     taskActivityBody: document.getElementById('task-activity-body'),
     taskTimelineMeta: document.getElementById('task-timeline-meta'),
@@ -1038,18 +1086,19 @@
 
     // Pairing modal
     tokenModal: document.getElementById('token-modal'),
-    pairCodeForm: document.getElementById('pair-code-form'),
     pairCodeInput: document.getElementById('pair-code-input'),
     pairCodeSubmitBtn: document.getElementById('pair-code-submit-btn'),
+    pairError: document.getElementById('pair-error'),
     tokenFallbackDetails: document.getElementById('token-fallback-details'),
-    tokenForm: document.getElementById('token-form'),
     tokenInput: document.getElementById('token-input'),
+    tokenSubmitBtn: document.querySelector('#token-form [type="submit"]'),
     tokenError: document.getElementById('token-error'),
     tokenCloseBtn: document.getElementById('token-close-btn'),
     tokenCancelBtn: document.getElementById('token-cancel-btn'),
 
     // Connection details modal
     connectionModal: document.getElementById('connection-modal'),
+    connectionHelp: document.querySelector('#connection-modal .connection-help'),
     connectionDetailsList: document.getElementById('connection-details-list'),
     connectionCloseBtn: document.getElementById('connection-close-btn'),
     connectionTokenBtn: document.getElementById('connection-token-btn'),
@@ -1095,10 +1144,11 @@
     liveAnnouncer: document.getElementById('live-announcer')
   };
 
+  let announcementTimer;
   function announce(message) {
-    if (!els.liveAnnouncer) return;
+    clearTimeout(announcementTimer);
     els.liveAnnouncer.textContent = '';
-    setTimeout(() => {
+    announcementTimer = setTimeout(() => {
       els.liveAnnouncer.textContent = message;
     }, 30);
   }
@@ -1217,9 +1267,10 @@
       throw new Error('Untrusted origin');
     }
 
+    const requestToken = authToken;
     const headers = Object.assign({}, options.headers || {});
-    if (authToken) {
-      headers['Authorization'] = `Bearer ${authToken}`;
+    if (requestToken) {
+      headers['Authorization'] = `Bearer ${requestToken}`;
     }
 
     const fetchOptions = Object.assign({}, options, {
@@ -1229,10 +1280,12 @@
 
     const res = await fetch(url, fetchOptions);
     if (res.status === 401) {
-      state.wsState = 'unauthorized';
-      state.connected = false;
-      renderConnectionUI();
-      openTokenModal();
+      if (requestToken === authToken && !options.signal?.aborted && state.wsState !== 'unauthorized') {
+        cancelStatusRequest();
+        disconnectSocket();
+        showOffline('unauthorized');
+        openTokenModal();
+      }
       const err = new Error('Unauthorized');
       err.code = 'unauthorized';
       throw err;
@@ -1240,52 +1293,67 @@
     return res;
   }
 
+  function setText(element, text) {
+    if (element.textContent !== text) element.textContent = text;
+  }
+
+  const connectionLabels = {
+    connecting: localize('Connecting'), unauthorized: localize('Pair'),
+    offline: localize('Offline'), stale: localize('Stale'),
+    live: localize('Live'), connected: localize('Connected')
+  };
+
   function renderConnectionUI() {
+    const now = Date.now();
+    const mode = connectionMode(state, now);
+    const pending = mode === 'connecting';
+    const needsCode = mode === 'unauthorized';
+    const stale = mode === 'stale';
+    const offline = mode === 'offline' || needsCode;
     if (!state.connected) cancelQueuedKeys();
     if (state.view === 'task' && state.taskTab === 'terminal') {
       updateTerminalKeys(findWorkstream(state.selectedWorkstreamId)?.workstream);
     }
-    const now = Date.now();
-    const stale = state.connected && isSnapshotStale(state.lastConfirmedAt, now, 15000);
 
-    els.connectionPill.classList.remove('connected', 'stale', 'offline');
-    els.connectionBanner.classList.remove('offline');
-
-    if (state.wsState === 'unauthorized') {
-      els.connectionPill.classList.add('offline');
-      els.connectionText.textContent = localize('Pair');
-      els.connectionBanner.classList.add('offline');
-      els.connectionBannerText.textContent = localize('Enter the 6-digit pairing code shown in Dockyard on your Mac.');
-      els.btnReconnect.textContent = localize('Enter Code');
-      els.connectionBanner.hidden = false;
-      return;
+    const noSnapshot = !state.lastConfirmedAt;
+    els.homeControls.hidden = noSnapshot;
+    els.homeStartup.hidden = !noSnapshot;
+    if (noSnapshot) {
+      setText(els.homeStartup, pending ? localize('Connecting to your Mac…')
+        : localize('Keep Dockyard open on your Mac and turn on Mobile Companion in Settings.'));
+    }
+    if (els.inboxPanel.getAttribute('aria-busy') !== String(noSnapshot && pending)) {
+      els.inboxPanel.setAttribute('aria-busy', String(noSnapshot && pending));
     }
 
-    if (!state.connected || state.wsState === 'offline' || state.wsState === 'reconnecting') {
-      els.connectionPill.classList.add('offline');
-      els.connectionText.textContent = state.wsState === 'reconnecting' ? localize('Reconnecting') : localize('Offline');
-      els.connectionBanner.classList.add('offline');
-      const age = state.lastConfirmedAt ? ' ' + localize('Last confirmed {time}.', { time: formatRelativeTime(state.lastConfirmedAt, now) }) : '';
-      els.connectionBannerText.textContent = (state.wsState === 'reconnecting'
-        ? localize('Reconnecting to your Mac…')
-        : localize('Offline — showing last confirmed state.')) + age;
-      els.btnReconnect.textContent = localize('Reconnect');
-      els.connectionBanner.hidden = false;
-      return;
+    setText(els.connectionText, connectionLabels[mode]);
+    els.connectionPill.classList.toggle('connected', state.connected && !stale);
+    els.connectionPill.classList.toggle('stale', stale);
+    els.connectionPill.classList.toggle('offline', offline);
+    els.connectionBanner.classList.toggle('offline', offline);
+
+    const showBanner = offline || stale || (pending && !noSnapshot);
+    if (!showBanner && els.connectionBanner.contains(document.activeElement)) els.connectionPill.focus();
+    els.connectionBanner.hidden = !showBanner;
+    if (showBanner) {
+      let message;
+      if (needsCode) message = localize('Pair this phone with your Mac.');
+      else if (pending) message = localize('Reconnecting to your Mac…');
+      else if (noSnapshot) message = localize('Cannot reach your Mac.');
+      else if (stale) message = localize('Status may be out of date — last confirmed {time}.', { time: formatRelativeTime(state.lastConfirmedAt, now) });
+      else message = localize('Offline — showing last confirmed state.') + ' ' +
+        localize('Last confirmed {time}.', { time: formatRelativeTime(state.lastConfirmedAt, now) });
+      setText(els.connectionBannerText, message);
+      setText(els.btnReconnect, needsCode ? localize('Enter Code') : stale ? localize('Refresh') : localize('Reconnect'));
     }
 
-    if (stale) {
-      els.connectionPill.classList.add('stale');
-      els.connectionText.textContent = localize('Stale');
-      els.connectionBannerText.textContent = localize('Status may be out of date — last confirmed {time}.', { time: formatRelativeTime(state.lastConfirmedAt, now) });
-      els.btnReconnect.textContent = localize('Refresh');
-      els.connectionBanner.hidden = false;
-      return;
-    }
-
-    els.connectionPill.classList.add('connected');
-    els.connectionText.textContent = state.wsState === 'live' ? localize('Live') : localize('Connected');
-    els.connectionBanner.hidden = true;
+    // Only announce a change in availability. Timestamps and a switch
+    // between polling and WebSocket must not interrupt a screen reader.
+    const notice = needsCode ? localize('Pair this phone with your Mac.')
+      : stale ? localize('Status may be out of date. Refresh to check your connection.')
+      : state.connected ? localize('Connected') : connectionLabels[mode];
+    setText(els.connectionNotice, notice);
+    if (!els.connectionModal.hidden) renderConnectionDetails();
   }
 
   // =========================================================================
@@ -1423,10 +1491,8 @@
   function updateTaskTabUI() {
     cancelQueuedKeys();
     const isTerminal = state.taskTab === 'terminal';
-    els.tabOverview.classList.toggle('active', !isTerminal);
-    els.tabOverview.setAttribute('aria-selected', String(!isTerminal));
-    els.tabTerminal.classList.toggle('active', isTerminal);
-    els.tabTerminal.setAttribute('aria-selected', String(isTerminal));
+    setTabSelected(els.tabOverview, !isTerminal);
+    setTabSelected(els.tabTerminal, isTerminal);
     els.panelOverview.hidden = isTerminal;
     els.panelTerminal.hidden = !isTerminal;
     els.terminalKeys.hidden = !isTerminal;
@@ -1467,19 +1533,19 @@
   }
 
   function renderHeaderBadges() {
-    const { counts } = buildInboxGroups(state.projects, state.seenAttention, 'all');
-
-    // Back button badge: count *other* tasks needing attention while viewing one task
+    // Badges need counts, not another sort of the full inbox on each snapshot.
+    let needsYou = 0;
     let otherWaiting = 0;
     for (const proj of state.projects) {
       for (const ws of (proj.workstreams || [])) {
+        if (classifyWorkstream(ws) === 'needs_you') needsYou++;
         if (ws.agentState === 'waiting' && ws.id !== state.selectedWorkstreamId) {
           otherWaiting += 1;
         }
       }
     }
     if (otherWaiting > 0) {
-      els.backInboxBadge.textContent = String(otherWaiting);
+      setText(els.backInboxBadge, String(otherWaiting));
       els.backInboxBadge.hidden = false;
       els.backInboxBtn.setAttribute('aria-label', localize('Back to inbox') + ' · ' + localize('Needs you') + ' ' + otherWaiting);
     } else {
@@ -1488,8 +1554,8 @@
     }
 
     // Drawer inbox badge
-    if (counts.needs_you > 0) {
-      els.drawerInboxCount.textContent = String(counts.needs_you);
+    if (needsYou > 0) {
+      setText(els.drawerInboxCount, String(needsYou));
       els.drawerInboxCount.hidden = false;
     } else {
       els.drawerInboxCount.hidden = true;
@@ -1497,8 +1563,20 @@
     els.drawerInboxBtn.classList.toggle('active', state.view === 'home');
   }
 
+  // Only restore keyboard focus if this exact list held it. Prefer the
+  // same action by identity, never a different task now occupying its row.
+  function replaceList(list, fragment, fallback) {
+    const key = list.contains(document.activeElement) && document.activeElement.dataset.focusKey;
+    list.replaceChildren(fragment);
+    if (key) {
+      const target = [...list.querySelectorAll('[data-focus-key]')].find(el => el.dataset.focusKey === key);
+      (target || fallback).focus();
+    }
+  }
+
   let lastInboxContent;
   function renderHomeInbox() {
+    if (!state.lastConfirmedAt) return;
     const { sections, counts, totalVisible } = buildInboxGroups(
       state.projects,
       state.seenAttention,
@@ -1506,9 +1584,9 @@
     );
 
     // Filter pills & counts
-    els.countAll.textContent = String(counts.all);
-    els.countNeedsYou.textContent = String(counts.needs_you);
-    els.countWorking.textContent = String(counts.working);
+    setText(els.countAll, String(counts.all));
+    setText(els.countNeedsYou, String(counts.needs_you));
+    setText(els.countWorking, String(counts.working));
 
     const needsFilterBtn = els.homeFilters.querySelector('[data-filter="needs_you"]');
     if (needsFilterBtn) {
@@ -1517,14 +1595,13 @@
 
     els.homeFilters.querySelectorAll('.filter-pill').forEach((btn) => {
       const active = btn.dataset.filter === state.homeFilter;
-      btn.classList.toggle('active', active);
-      btn.setAttribute('aria-selected', String(active));
+      setTabSelected(btn, active);
     });
 
     els.homeNewWsBtn.hidden = counts.all === 0;
     // Keep button focus, in-progress taps and scroll position across polls.
     // Relative timestamps are the only labels that change on a quiet Mac.
-    const content = JSON.stringify([state.homeFilter, sections.map(({bucket, items}) => [
+    const content = JSON.stringify([state.homeFilter, state.projects.length, counts.all, counts.working, sections.map(({bucket, items}) => [
       bucket, items.map(({project, workstream: ws, title, unread}) => [
         ws.id, title, unread, project.name, ws.codingCLI, ws.tmuxActive, ws.agentState,
         Boolean(ws.agentStateUpdatedAt || ws.lastAccessedAt), ws.stage, ws.pr?.number,
@@ -1533,7 +1610,8 @@
         waitingPreview(ws, state.activityByWorkstream.get(ws.id))
       ])
     ])]);
-    if (totalVisible && content === lastInboxContent) {
+    if (content === lastInboxContent) {
+      if (!totalVisible) return;
       const current = new Map(sections.flatMap(section => section.items.map(({ workstream: ws }) =>
         [ws.id, ws.agentStateUpdatedAt || ws.lastAccessedAt])));
       for (const time of els.inboxSections.querySelectorAll('time')) {
@@ -1545,10 +1623,15 @@
       return;
     }
     lastInboxContent = content;
-    els.inboxSections.replaceChildren();
+    const fragment = document.createDocumentFragment();
+    const activeFilter = els.homeFilters.querySelector('.active');
+    els.inboxPanel.setAttribute('aria-labelledby', activeFilter.id);
 
     if (totalVisible === 0) {
+      replaceList(els.inboxSections, fragment, activeFilter);
       els.homeEmptyState.hidden = false;
+      els.inboxPanel.tabIndex = 0;
+      els.inboxPanel.setAttribute('aria-describedby', 'empty-state-title empty-state-body');
       if (state.projects.length === 0) {
         els.emptyStateTitle.textContent = localize('No projects on this Mac');
         els.emptyStateBody.textContent = localize('Add a project in Dockyard on your Mac and your workstreams will appear here automatically.');
@@ -1572,6 +1655,9 @@
       return;
     }
 
+    if (els.homeEmptyState.contains(document.activeElement)) activeFilter.focus();
+    els.inboxPanel.removeAttribute('aria-describedby');
+    els.inboxPanel.tabIndex = -1;
     els.homeEmptyState.hidden = true;
 
     for (const section of sections) {
@@ -1602,8 +1688,9 @@
       }
 
       sectionEl.appendChild(listEl);
-      els.inboxSections.appendChild(sectionEl);
+      fragment.appendChild(sectionEl);
     }
+    replaceList(els.inboxSections, fragment, activeFilter);
   }
 
   function buildInboxCard({ project, workstream: ws, bucket, unread, title }) {
@@ -1614,6 +1701,7 @@
     card.type = 'button';
     card.className = 'inbox-card ' + bucket;
     card.dataset.workstreamId = ws.id;
+    card.dataset.focusKey = 'task-' + ws.id;
     card.addEventListener('click', () => openTask(ws.id));
     row.appendChild(card);
 
@@ -1672,6 +1760,7 @@
       const terminal = document.createElement('button');
       terminal.type = 'button';
       terminal.className = 'inbox-terminal';
+      terminal.dataset.focusKey = 'terminal-' + ws.id;
       terminal.setAttribute('aria-label', localize('Open terminal') + ' · ' + title);
       terminal.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="4"/><path d="m6.5 9 3 3-3 3M13 15h4"/></svg>';
       terminal.addEventListener('click', () => openTask(ws.id));
@@ -2116,12 +2205,10 @@
       raw.scrollHeight - raw.scrollTop - raw.clientHeight > 12;
     raw.dataset.workstreamId = ws.id;
     const previousTop = raw.scrollTop;
-    els.btnActivityTimeline.classList.toggle('active', !isRaw);
-    els.btnActivityTimeline.setAttribute('aria-selected', String(!isRaw));
-    els.btnActivityRaw.classList.toggle('active', isRaw);
-    els.btnActivityRaw.setAttribute('aria-selected', String(isRaw));
+    setTabSelected(els.btnActivityTimeline, !isRaw);
+    setTabSelected(els.btnActivityRaw, isRaw);
 
-    els.taskTimelineList.hidden = isRaw;
+    els.taskTimelinePanel.hidden = isRaw;
     els.taskActivityBody.hidden = !isRaw;
 
     if (truthNote) {
@@ -2275,7 +2362,7 @@
     if (mutated) saveOutbox();
 
     els.taskOutboxCard.hidden = false;
-    els.taskOutboxList.replaceChildren();
+    const fragment = document.createDocumentFragment();
 
     // Newest first
     const recent = entries.slice().reverse();
@@ -2309,6 +2396,7 @@
         const retryBtn = document.createElement('button');
         retryBtn.type = 'button';
         retryBtn.className = 'outbox-retry-btn';
+        retryBtn.dataset.focusKey = entry.clientMessageId;
         retryBtn.textContent = localize('Retry');
         retryBtn.addEventListener('click', () => {
           retryOutboxEntry(ws.id, entry.clientMessageId);
@@ -2317,8 +2405,9 @@
       }
 
       li.appendChild(footer);
-      els.taskOutboxList.appendChild(li);
+      fragment.appendChild(li);
     }
+    replaceList(els.taskOutboxList, fragment, els.promptInput);
   }
 
   function renderComposerState() {
@@ -2353,9 +2442,12 @@
     // failures that require an action, without shifting the terminal twice.
     if (banner?.type === 'error') {
       els.composerStatusBanner.hidden = false;
-      els.composerStatusText.textContent = banner.message;
+      setText(els.composerStatusText, banner.message);
+      els.promptInput.setAttribute('aria-describedby', 'composer-status-text');
       els.composerRetryBtn.hidden = !banner.canRetry;
     } else {
+      els.promptInput.removeAttribute('aria-describedby');
+      if (els.composerStatusBanner.contains(document.activeElement)) els.promptInput.focus();
       els.composerStatusBanner.hidden = true;
     }
 
@@ -2385,18 +2477,19 @@
 
   let lastDrawerContent;
   function renderSidebar() {
-    const content = JSON.stringify(state.projects.map(proj => [proj.id, proj.name,
+    const content = !state.lastConfirmedAt ? state.wsState : JSON.stringify(state.projects.map(proj => [proj.id, proj.name,
       (proj.workstreams || []).map(ws => [ws.id, ws.name, workstreamDisplayTitle(ws), ws.branch,
         ws.agentState, ws.tmuxActive, ws.stage, ws.capabilities?.reportsMainAgentState])]));
     if (content === lastDrawerContent) return;
     lastDrawerContent = content;
-    els.drawerContent.replaceChildren();
+    const fragment = document.createDocumentFragment();
 
     if (!state.projects || state.projects.length === 0) {
       const emptyMsg = document.createElement('div');
       emptyMsg.className = 'empty-projects-msg';
-      emptyMsg.textContent = localize('No active projects found');
-      els.drawerContent.appendChild(emptyMsg);
+      emptyMsg.textContent = state.lastConfirmedAt ? localize('No active projects found')
+        : state.wsState === 'connecting' ? localize('Connecting to your Mac…') : localize('Not connected');
+      replaceList(els.drawerContent, emptyMsg, els.drawerCloseBtn);
       return;
     }
 
@@ -2415,6 +2508,7 @@
       const addBtn = document.createElement('button');
       addBtn.type = 'button';
       addBtn.className = 'add-ws-btn';
+      addBtn.dataset.focusKey = 'add-' + proj.id;
       addBtn.title = localize('New workstream in {project}', { project: proj.name });
       addBtn.setAttribute('aria-label', addBtn.title);
       addBtn.textContent = '+';
@@ -2442,6 +2536,7 @@
         card.type = 'button';
         card.className = 'workstream-card';
         card.dataset.id = ws.id;
+        card.dataset.focusKey = 'task-' + ws.id;
 
         const nameSpan = document.createElement('span');
         nameSpan.className = 'ws-name';
@@ -2472,6 +2567,7 @@
         const closeBtn = document.createElement('button');
         closeBtn.type = 'button';
         closeBtn.className = 'close-ws-btn';
+        closeBtn.dataset.focusKey = 'archive-' + ws.id;
         closeBtn.title = localize('Archive {name}', { name: ws.name });
         closeBtn.setAttribute('aria-label', closeBtn.title);
         closeBtn.appendChild(els.taskArchiveBtn.querySelector('svg').cloneNode(true));
@@ -2485,8 +2581,9 @@
         groupEl.appendChild(row);
       }
 
-      els.drawerContent.appendChild(groupEl);
+      fragment.appendChild(groupEl);
     }
+    replaceList(els.drawerContent, fragment, els.drawerCloseBtn);
   }
 
   function remainingHealthClass(val) {
@@ -2523,9 +2620,10 @@
       item.weeklyRemaining, item.resetsAt5h, item.resetsAtWeekly]));
     if (content === lastUsageContent) return;
     lastUsageContent = content;
-    els.modelUsageStrip.replaceChildren();
+    const fragment = document.createDocumentFragment();
 
     if (!usageList.length) {
+      replaceList(els.modelUsageStrip, fragment, els.connectionPill);
       els.modelUsageStrip.hidden = true;
       return;
     }
@@ -2538,6 +2636,7 @@
       pill.type = 'button';
       pill.className = 'model-usage-pill';
       pill.setAttribute('data-provider', providerKey);
+      pill.dataset.focusKey = providerKey;
 
       const fiveHourText = (item.fiveHourRemaining !== undefined && item.fiveHourRemaining !== null)
         ? `${item.fiveHourRemaining}%`
@@ -2580,8 +2679,9 @@
         triggerUsageRefresh();
       });
 
-      els.modelUsageStrip.appendChild(pill);
+      fragment.appendChild(pill);
     }
+    replaceList(els.modelUsageStrip, fragment, els.connectionPill);
   }
 
   // =========================================================================
@@ -2602,7 +2702,7 @@
       list.push(entry);
     }
     saveOutbox();
-    if (state.view === 'task' && state.selectedWorkstreamId === wsId) {
+    if (needsActivityDetails(wsId)) {
       const found = findWorkstream(wsId);
       if (found) renderOutboxCard(found.workstream);
     }
@@ -2658,14 +2758,17 @@
     if (!payload || !payload.text) return false;
 
     const found = findWorkstream(wsId);
-    if (found && found.workstream.tmuxActive === false) {
+    if (!state.connected || found?.workstream.tmuxActive === false) {
       state.failedSendInfo = {
         workstreamId: wsId,
         type: 'error',
-        message: localize('Agent session is offline on your Mac. Your draft is saved — reconnect the session on Mac, then tap Retry.'),
+        message: state.connected
+          ? localize('Agent session is offline on your Mac. Your draft is saved — reconnect the session on Mac, then tap Retry.')
+          : localize('Reply not sent. Reconnect to your Mac, then tap Retry.'),
         canRetry: true,
         retryQuickPayload: isQuickPrompt ? payload : null
       };
+      announce(state.failedSendInfo.message);
       renderComposerState();
       return false;
     }
@@ -2691,11 +2794,21 @@
       retryPayload: { type: 'input', text: payload.text }
     });
 
+    function failReply(message, canRetry) {
+      recordOutboxEntry(wsId, { clientMessageId, status: 'failed', error: message });
+      state.failedSendInfo = {
+        workstreamId: wsId, type: 'error', message, canRetry,
+        retryQuickPayload: isQuickPrompt ? payload : null
+      };
+      if (els.tokenModal.hidden) announce(message);
+    }
+
     let deliveredOk = false;
     try {
       const safeId = validateWorkstreamId(wsId);
       const res = await apiFetch(`/api/workstreams/${safeId}/input`, {
         method: 'POST',
+        signal: AbortSignal.timeout(15000),
         headers: {
           'Content-Type': 'application/json',
           'X-Idempotency-Key': clientMessageId
@@ -2755,44 +2868,12 @@
           }
         }, 2600);
       } else {
-        const errMsg = friendlyDeliveryError(res.status, json, false);
-        recordOutboxEntry(wsId, {
-          clientMessageId,
-          label: payload.label,
-          status: 'failed',
-          error: errMsg,
-          retryPayload: { type: 'input', text: payload.text }
-        });
-        state.failedSendInfo = {
-          workstreamId: wsId,
-          type: 'error',
-          message: errMsg,
-          canRetry: res.status !== 404,
-          retryQuickPayload: isQuickPrompt ? payload : null
-        };
-        announce(errMsg);
+        failReply(friendlyDeliveryError(res.status, json, false), res.status !== 404);
       }
     } catch (err) {
-      if (err && err.code === 'unauthorized') {
-        state.failedSendInfo = null;
-      } else {
-        const errMsg = friendlyDeliveryError(0, null, err);
-        recordOutboxEntry(wsId, {
-          clientMessageId,
-          label: payload.label,
-          status: 'failed',
-          error: errMsg,
-          retryPayload: { type: 'input', text: payload.text }
-        });
-        state.failedSendInfo = {
-          workstreamId: wsId,
-          type: 'error',
-          message: errMsg,
-          canRetry: true,
-          retryQuickPayload: isQuickPrompt ? payload : null
-        };
-        announce(errMsg);
-      }
+      failReply(err?.code === 'unauthorized'
+        ? localize('Reply not sent. Reconnect to your Mac, then tap Retry.')
+        : friendlyDeliveryError(0, null, err), true);
     } finally {
       state.isSendingReply = false;
       renderComposerState();
@@ -3235,6 +3316,10 @@
   }
 
   async function retryOutboxEntry(wsId, clientMessageId) {
+    if (!state.connected) {
+      showToast(localize('Reply not sent. Reconnect to your Mac, then tap Retry.'));
+      return;
+    }
     const entries = state.outboxByWorkstream.get(wsId) || [];
     const entry = entries.find(item => item.clientMessageId === clientMessageId);
     if (!entry || !entry.retryPayload) return;
@@ -3255,6 +3340,7 @@
       const safeId = validateWorkstreamId(wsId);
       const res = await apiFetch(`/api/workstreams/${safeId}/input`, {
         method: 'POST',
+        signal: AbortSignal.timeout(15000),
         headers: {
           'Content-Type': 'application/json',
           'X-Idempotency-Key': clientMessageId
@@ -3586,7 +3672,8 @@
   // =========================================================================
 
   function applySnapshot(data) {
-    state.projects = Array.isArray(data.projects) ? data.projects : [];
+    if (!state.lastConfirmedAt && authToken) safeStorageSet(localStorage, 'dockyard_token', authToken);
+    state.projects = data.projects;
     if (data.host) state.host = data.host;
     if (Array.isArray(data.modelUsage)) state.modelUsage = data.modelUsage;
     if (Array.isArray(data.quickPrompts)) syncQuickPromptsFromServer(data.quickPrompts);
@@ -3604,9 +3691,7 @@
     if (data.generatedAt) state.serverGeneratedAt = data.generatedAt;
     state.lastConfirmedAt = Date.now();
     state.connected = true;
-    if (state.wsState === 'offline' || state.wsState === 'unauthorized' || state.wsState === 'connecting') {
-      state.wsState = 'connected';
-    }
+    state.wsState = hasLiveSnapshots(lastSocketSnapshotAt) ? 'live' : 'connected';
 
     // The first HTTP request can fail while a Home Screen app wakes up.
     // Restore the target on the first successful snapshot, including a reconnect.
@@ -3640,45 +3725,81 @@
     renderAll();
   }
 
-  async function fetchInitialStatus() {
-    try {
-      const res = await apiFetch('/api/status');
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      applySnapshot(data);
+  let networkOffline = false;
+  let statusRequest = null;
 
-      if (state.view === 'home') fetchWaitingPreviews();
+  function cancelStatusRequest() {
+    statusRequest?.abort();
+    statusRequest = null;
+  }
+
+  // Reads from a previous connection must not overwrite the next snapshot
+  // or keep the same workstream from refreshing after a quick reconnect.
+  const inFlightActivity = new Map();
+  function cancelContentRequests() {
+    cancelTerminalRequest();
+    for (const request of inFlightActivity.values()) request.abort();
+    inFlightActivity.clear();
+  }
+
+  function showOffline(reason = 'offline') {
+    state.connected = false;
+    state.wsState = reason;
+    cancelContentRequests();
+    renderConnectionUI();
+    if (state.view === 'task') renderTaskOverview();
+    if (!els.sidebarDrawer.inert) renderSidebar();
+  }
+
+  // Boot, resume and polling share one bounded request. A newer socket
+  // snapshot, offline event or re-pair can invalidate it before it completes.
+  async function fetchStatusSilently() {
+    if (statusRequest || networkOffline || document.visibilityState !== 'visible') return;
+    if (!els.tokenModal.hidden || state.wsState === 'unauthorized') return;
+    const request = statusRequest = new AbortController();
+    const timeout = setTimeout(() => request.abort(), 8000);
+    let data;
+    try {
+      const res = await apiFetch('/api/status', { cache: 'no-store', signal: request.signal });
+      if (!res.ok) throw new Error('Status unavailable');
+      data = await res.json();
+      if (request !== statusRequest) return;
+      if (!isStatusSnapshot(data)) throw new Error('Invalid status');
     } catch (err) {
-      if (!err || err.code !== 'unauthorized') {
-        state.connected = false;
-        state.wsState = 'offline';
-        renderConnectionUI();
+      if (request === statusRequest && err?.code !== 'unauthorized' && !hasLiveSnapshots(lastSocketSnapshotAt)) {
+        showOffline();
       }
+      return;
+    } finally {
+      clearTimeout(timeout);
+      if (statusRequest === request) statusRequest = null;
+    }
+    acceptStatus(data);
+  }
+
+  function acceptStatus(data) {
+    const recovering = !state.connected;
+    applySnapshot(data);
+    setupWebSocket();
+    if (recovering) {
+      if (state.view === 'home') fetchWaitingPreviews();
+      else if (state.taskTab === 'terminal') fetchCurrentTerminal();
+      else fetchWorkstreamActivity(state.selectedWorkstreamId);
     }
   }
 
-  let isFetchingStatus = false;
-  async function fetchStatusSilently() {
-    if (isFetchingStatus || document.visibilityState !== 'visible') return;
-    if (els.tokenModal && !els.tokenModal.hidden) return;
-    isFetchingStatus = true;
-    try {
-      const res = await apiFetch('/api/status');
-      if (res.ok) {
-        const data = await res.json();
-        applySnapshot(data);
-      }
-    } catch (err) {
-      if (!err || err.code !== 'unauthorized') {
-        if (state.wsState !== 'live') {
-          state.connected = false;
-          state.wsState = 'offline';
-          renderConnectionUI();
-        }
-      }
-    } finally {
-      isFetchingStatus = false;
+  function reconnect() {
+    if (state.wsState === 'unauthorized') {
+      openTokenModal(els.btnReconnect);
+      return;
     }
+    networkOffline = false;
+    if (!hasLiveSnapshots(lastSocketSnapshotAt)) disconnectSocket();
+    if (!state.connected) {
+      state.wsState = 'connecting';
+      renderConnectionUI();
+    }
+    fetchStatusSilently();
   }
 
   function needsActivityDetails(wsId) {
@@ -3686,19 +3807,33 @@
       state.taskTab === 'overview' && els.sessionDetails.open;
   }
 
-  const inFlightActivity = new Set();
+  // Several waiting tasks can receive previews in a single frame.
+  let previewFrame = null;
+  function scheduleInboxPreview() {
+    if (previewFrame !== null) return;
+    previewFrame = requestAnimationFrame(() => {
+      previewFrame = null;
+      if (state.view === 'home') renderHomeInbox();
+    });
+  }
+
   async function fetchWorkstreamActivity(wsId) {
-    if (!wsId || inFlightActivity.has(wsId) || document.visibilityState !== 'visible') return;
-    inFlightActivity.add(wsId);
+    if (!state.connected || !wsId || inFlightActivity.has(wsId) || document.visibilityState !== 'visible') return;
+    const request = new AbortController();
+    const timeout = setTimeout(() => request.abort(), 10000);
+    inFlightActivity.set(wsId, request);
     const includeDetails = needsActivityDetails(wsId);
     try {
       const safeId = validateWorkstreamId(wsId);
-      const res = await apiFetch(`/api/workstreams/${safeId}/activity?lines=14&details=${includeDetails ? 1 : 0}`);
+      const res = await apiFetch(`/api/workstreams/${safeId}/activity?lines=14&details=${includeDetails ? 1 : 0}`, {
+        signal: request.signal
+      });
       if (res.ok) {
         const data = await res.json();
+        if (request.signal.aborted) return;
         state.activityByWorkstream.set(safeId, Object.assign({}, data, { fetchedAt: Date.now() }));
         if (state.view === 'home') {
-          renderHomeInbox();
+          scheduleInboxPreview();
         } else if (state.view === 'task' && state.selectedWorkstreamId === wsId) {
           renderTaskOverview();
         }
@@ -3706,13 +3841,17 @@
     } catch (_) {
       // Ignore transient activity poll failures
     } finally {
-      inFlightActivity.delete(wsId);
-      // A user may expand details while a compact request is still in flight.
-      if (!includeDetails && needsActivityDetails(wsId)) fetchWorkstreamActivity(wsId);
+      clearTimeout(timeout);
+      if (inFlightActivity.get(wsId) === request) {
+        inFlightActivity.delete(wsId);
+        // A user may expand details while a compact request is still in flight.
+        if (!includeDetails && needsActivityDetails(wsId)) fetchWorkstreamActivity(wsId);
+      }
     }
   }
 
   function fetchWaitingPreviews() {
+    if (!state.connected) return;
     const now = Date.now();
     for (const proj of state.projects) {
       for (const ws of (proj.workstreams || [])) {
@@ -3752,12 +3891,13 @@
   }
 
   async function fetchCurrentTerminal() {
-    if (!state.selectedWorkstreamId || terminalRequest) return;
+    if (!state.connected || !state.selectedWorkstreamId || terminalRequest) return;
     if (state.view !== 'task' || state.taskTab !== 'terminal') return;
     if (document.visibilityState !== 'visible') return;
     const wsId = validateWorkstreamId(state.selectedWorkstreamId);
     const request = new AbortController();
     terminalRequest = request;
+    const timeout = setTimeout(() => request.abort(), 10000);
     try {
       const query = state.wrapMode ? '?lines=150&join=1' : '?lines=150';
       const res = await apiFetch('/api/workstreams/' + wsId + '/terminal' + query, { signal: request.signal });
@@ -3766,10 +3906,11 @@
       if (request.signal.aborted || state.selectedWorkstreamId !== wsId) return;
       renderTerminal(text);
     } catch (err) {
-      if (!request.signal.aborted && latestTerminalText === null && err.code !== 'unauthorized') {
-        els.terminalMirror.textContent = localize('Reconnecting to terminal…');
+      if (request === terminalRequest && latestTerminalText === null && err.code !== 'unauthorized') {
+        setText(els.terminalMirror, localize('Reconnecting to terminal…'));
       }
     } finally {
+      clearTimeout(timeout);
       if (terminalRequest === request) terminalRequest = null;
     }
   }
@@ -3880,8 +4021,11 @@
   }
 
   // =========================================================================
-  // Accessible Drawer & Modals (PR #290 compliant + zero native dialogs)
+  // Accessible drawer, sheets and dialogs
   // =========================================================================
+
+  let activeLayer = null;
+  const modalTriggers = new WeakMap();
 
   // Inert also prevents VoiceOver and keyboard users from activating a
   // background action while the drawer, a sheet or a nested dialog is open.
@@ -3892,13 +4036,61 @@
     for (const node of dialogs) node.inert = Boolean(dialog && node !== dialog);
     els.promptsSheet.inert = Boolean(dialog) || !state.isPromptsSheetOpen;
     els.sidebarDrawer.inert = Boolean(dialog) || state.isPromptsSheetOpen || !drawerOpen;
-    const covered = Boolean(dialog) || state.isPromptsSheetOpen || drawerOpen;
-    for (const node of [els.header, els.connectionBanner, els.viewHome, els.viewTask]) node.inert = covered;
+    activeLayer = dialog || (state.isPromptsSheetOpen ? els.promptsSheet : drawerOpen ? els.sidebarDrawer : null);
+    for (const node of [els.header, els.connectionBanner, els.viewHome, els.viewTask]) node.inert = Boolean(activeLayer);
   }
 
-  function setModalOpen(dialog, open) {
+  // A 401 can open pairing on top of a form opened from the drawer. Each
+  // layer needs its own return target, including buttons tapped in Safari.
+  function setModalOpen(dialog, open, trigger) {
+    if (open === !dialog.hidden) return;
+    if (open && trigger) modalTriggers.set(dialog, trigger);
+    const restore = !open && dialog === activeLayer && modalTriggers.has(dialog);
     dialog.hidden = !open;
     updateLayerAccess();
+    if (restore) {
+      const target = modalTriggers.get(dialog);
+      if (target && target !== document.body && !target.disabled && target.getClientRects().length &&
+          !target.closest('[inert]')) {
+        target.focus();
+      } else {
+        const fallback = activeLayer?.querySelector('button:not(:disabled), input:not(:disabled)');
+        (fallback || els.connectionPill).focus();
+      }
+    }
+    if (!open) modalTriggers.delete(dialog);
+  }
+
+  function containTab(event) {
+    const items = [...activeLayer.querySelectorAll('button, input, select, textarea, a[href], summary, [tabindex]')]
+      .filter(el => el.tabIndex >= 0 && !el.disabled && !el.closest('[inert]') && el.getClientRects().length);
+    if (!items.length) return;
+    const index = items.indexOf(document.activeElement);
+    const next = index < 0 ? (event.shiftKey ? items.length - 1 : 0)
+      : (index + (event.shiftKey ? -1 : 1) + items.length) % items.length;
+    event.preventDefault();
+    items[next].focus();
+  }
+
+  function setTabSelected(button, selected) {
+    if (button.getAttribute('aria-selected') === String(selected)) return;
+    button.classList.toggle('active', selected);
+    button.setAttribute('aria-selected', String(selected));
+    button.tabIndex = selected ? 0 : -1;
+  }
+
+  function moveTabFocus(event) {
+    const tabs = [...event.target.closest('[role="tablist"]').querySelectorAll('[role="tab"]')];
+    const index = tabs.indexOf(event.target);
+    const next = {
+      Home: 0, End: tabs.length - 1,
+      ArrowLeft: (index + tabs.length - 1) % tabs.length,
+      ArrowRight: (index + 1) % tabs.length
+    }[event.key];
+    if (!Number.isInteger(next)) return;
+    event.preventDefault();
+    tabs[next].focus();
+    tabs[next].click();
   }
 
   function openSidebar(triggerEl = els.menuBtn) {
@@ -3987,7 +4179,6 @@
     const targetProject = proj || state.projects[0];
     if (!targetProject) return;
 
-    state.lastModalTrigger = triggerEl || document.activeElement;
     state.activeNewWsProjectId = targetProject.id;
     els.newWsError.hidden = true;
 
@@ -4013,21 +4204,17 @@
     els.wsNameInput.value = '';
     els.wsNameInput.placeholder = generateRandomWorkstreamName();
     loadAgentOptions();
-    setModalOpen(els.newWsModal, true);
+    setModalOpen(els.newWsModal, true, triggerEl);
     els.wsNameInput.focus({preventScroll: true});
   }
 
   function closeNewWorkstreamModal() {
-    const wasOpen = !els.newWsModal.hidden;
     catalogRequest++;
     state.activeNewWsProjectId = null;
     setModalOpen(els.newWsModal, false);
     els.newWsError.hidden = true;
     els.modalSubmitBtn.disabled = false;
     els.modalSubmitBtn.textContent = localize('Create');
-    if (wasOpen && state.lastModalTrigger && typeof state.lastModalTrigger.focus === 'function') {
-      state.lastModalTrigger.focus();
-    }
   }
 
   async function handleNewWorkstreamSubmit(e) {
@@ -4102,25 +4289,20 @@
   }
 
   function openArchiveModal(proj, ws, triggerEl) {
-    state.lastModalTrigger = triggerEl || document.activeElement;
     state.pendingArchiveTarget = { project: proj, workstream: ws };
     els.confirmModalTitle.textContent = localize('Archive "{name}"?', ws);
     els.confirmModalBody.textContent = localize('This stops the workstream session and removes it from your active list. Your git worktree and branch remain safely on disk.');
     els.confirmModalError.hidden = true;
     els.confirmOkBtn.disabled = false;
     els.confirmOkBtn.textContent = localize('Archive');
-    setModalOpen(els.confirmModal, true);
+    setModalOpen(els.confirmModal, true, triggerEl);
     els.confirmCancelBtn.focus();
   }
 
   function closeArchiveModal() {
-    const wasOpen = !els.confirmModal.hidden;
     state.pendingArchiveTarget = null;
     setModalOpen(els.confirmModal, false);
     els.confirmModalError.hidden = true;
-    if (wasOpen && state.lastModalTrigger && typeof state.lastModalTrigger.focus === 'function') {
-      state.lastModalTrigger.focus();
-    }
   }
 
   async function confirmArchiveWorkstream() {
@@ -4159,121 +4341,147 @@
     }
   }
 
-  function openTokenModal() {
+  // Clone the already localized, ID-free guide so both entry points share
+  // the same instructions and each disclosure keeps its own open state.
+  const pairingHelp = els.connectionHelp.cloneNode(true);
+  els.tokenFallbackDetails.before(pairingHelp);
+  let pairingRequest = null;
+
+  function setPairingError(input, message = '', invalid = Boolean(message)) {
+    const error = input === els.pairCodeInput ? els.pairError : els.tokenError;
+    error.hidden = !message;
+    setText(error, message);
+    if (invalid) input.setAttribute('aria-invalid', 'true');
+    else input.removeAttribute('aria-invalid');
+    if (message && document.activeElement === input) error.scrollIntoView({ block: 'nearest' });
+  }
+
+  function setPairingBusy(input) {
+    for (const field of [els.pairCodeInput, els.tokenInput]) {
+      field.readOnly = Boolean(input);
+      field.form.setAttribute('aria-busy', String(field === input));
+    }
+    els.pairCodeSubmitBtn.disabled = els.tokenSubmitBtn.disabled = Boolean(input);
+    setText(els.pairCodeSubmitBtn, input === els.pairCodeInput ? localize('Pairing…') : localize('Pair Device'));
+    setText(els.tokenSubmitBtn, input === els.tokenInput ? localize('Pairing…') : localize('Connect with Token'));
+  }
+
+  function openTokenModal(trigger = document.activeElement) {
     if (!els.tokenModal.hidden) return;
     if (!els.pushModal.hidden) closePushModal();
     state.pushSubscription = null;
     state.pushVapidPublicKey = null;
     renderPushHeaderIndicator();
-    state.lastModalTrigger = document.activeElement;
-    if (els.pairCodeInput) els.pairCodeInput.value = '';
-    if (els.tokenFallbackDetails) els.tokenFallbackDetails.open = false;
-    els.tokenInput.value = authToken || '';
-    els.tokenError.hidden = true;
-    setModalOpen(els.tokenModal, true);
-    setTimeout(() => {
-      if (els.pairCodeInput) {
-        els.pairCodeInput.focus();
-      } else {
-        els.tokenInput.focus();
-      }
-    }, 40);
+    pairingHelp.open = els.tokenFallbackDetails.open = false;
+    setModalOpen(els.tokenModal, true, trigger);
+    els.pairCodeInput.focus();
   }
 
   function closeTokenModal() {
+    pairingRequest?.abort();
+    pairingRequest = null;
+    setPairingBusy(null);
+    for (const field of [els.pairCodeInput, els.tokenInput]) {
+      field.value = '';
+      setPairingError(field);
+    }
     setModalOpen(els.tokenModal, false);
-    els.tokenError.hidden = true;
-    state.isPairing = false;
-    if (els.pairCodeSubmitBtn) {
-      els.pairCodeSubmitBtn.disabled = false;
-      els.pairCodeSubmitBtn.textContent = localize('Pair Device');
-    }
-    if (state.lastModalTrigger && typeof state.lastModalTrigger.focus === 'function') {
-      state.lastModalTrigger.focus();
-    }
   }
 
-  async function submitPairingCode(rawValue) {
-    if (state.isPairing) return;
-    const digits = normalizePairingCodeInput(rawValue);
-    if (digits.length !== 6) {
-      els.tokenError.textContent = localize('Enter all 6 digits shown in Dockyard on your Mac.');
-      els.tokenError.hidden = false;
+  async function submitPairing(input) {
+    if (pairingRequest || els.tokenModal.hidden) return;
+    const code = input === els.pairCodeInput;
+    const value = code ? normalizePairingCodeInput(input.value) : input.value.trim();
+    if (code ? value.length !== 6 : !isValidToken(value)) {
+      setPairingError(input, code ? localize('Enter all 6 digits shown in Dockyard on your Mac.')
+        : localize('Enter a valid pairing token (letters, numbers, underscores or hyphens).'));
+      input.focus();
       return;
     }
 
-    state.isPairing = true;
-    els.tokenError.hidden = true;
-    if (els.pairCodeSubmitBtn) {
-      els.pairCodeSubmitBtn.disabled = true;
-      els.pairCodeSubmitBtn.textContent = localize('Pairing…');
-    }
-
+    const request = pairingRequest = new AbortController();
+    const timeout = setTimeout(() => request.abort(), 10000);
+    setPairingError(input);
+    setPairingBusy(input);
     try {
-      const res = await fetch('/api/pair', {
-        method: 'POST',
+      // Check a pasted token independently of the current cookie. A typo
+      // must not replace a working credential or dismiss the error field.
+      const res = code ? await fetch('/api/pair', {
+        method: 'POST', credentials: 'same-origin', signal: request.signal,
         headers: { 'Content-Type': 'application/json' },
-        credentials: 'same-origin',
-        body: JSON.stringify({ code: digits })
+        body: JSON.stringify({ code: value })
+      }) : await fetch('/api/status', {
+        credentials: 'omit', cache: 'no-store', signal: request.signal,
+        headers: { Authorization: 'Bearer ' + value }
       });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data.ok && isValidToken(data.token)) {
-        authToken = data.token.trim();
-        safeStorageSet(localStorage, 'dockyard_token', authToken);
-        closeTokenModal();
+      const data = await res.json().catch(() => null);
+      if (request !== pairingRequest) return;
+      if (!res.ok || (code ? !data?.ok || !isValidToken(data.token) : !isStatusSnapshot(data))) {
+        const message = !code && res.status === 401
+          ? localize('This token did not work. Copy the current token or use the pairing code.')
+          : pairingFailure(res.status, data, res.headers.get('Retry-After'));
+        setPairingError(input, message, res.status === 401 || data?.reason === 'invalid_format');
+        if (document.activeElement === document.body) input.focus();
+        if (document.activeElement === input && res.status === 401) input.select();
+        return;
+      }
+
+      cancelStatusRequest();
+      cancelContentRequests();
+      disconnectSocket();
+      networkOffline = false;
+      state.connected = false;
+      authToken = code ? data.token.trim() : value;
+      safeStorageSet(localStorage, 'dockyard_token', authToken);
+      if (!els.connectionModal.hidden) closeConnectionModal();
+      closeTokenModal();
+      showToast(localize('Paired with Dockyard Mac'));
+      if (code) {
         state.wsState = 'connecting';
         renderConnectionUI();
-        showToast(localize('Paired with Dockyard Mac'));
-        fetchInitialStatus().then(() => setupWebSocket());
+        fetchStatusSilently();
       } else {
-        els.tokenError.textContent = data.error || localize('Code did not match or expired. Check Dockyard on your Mac.');
-        els.tokenError.hidden = false;
-        if (els.pairCodeInput) {
-          els.pairCodeInput.focus();
-          els.pairCodeInput.select();
-        }
+        acceptStatus(data);
       }
     } catch (_) {
-      els.tokenError.textContent = localize('Could not reach your Mac. Check that both devices are on the same network.');
-      els.tokenError.hidden = false;
+      if (request === pairingRequest) setPairingError(input, pairingFailure(0), false);
     } finally {
-      state.isPairing = false;
-      if (els.pairCodeSubmitBtn) {
-        els.pairCodeSubmitBtn.disabled = false;
-        els.pairCodeSubmitBtn.textContent = localize('Pair Device');
+      clearTimeout(timeout);
+      if (request === pairingRequest) {
+        pairingRequest = null;
+        setPairingBusy(null);
       }
     }
   }
 
-  function openConnectionModal() {
-    state.lastModalTrigger = document.activeElement;
-    els.connectionDetailsList.replaceChildren();
-
+  function renderConnectionDetails() {
+    const mode = connectionMode(state);
     const rows = [
       [localize('Host'), state.host?.name || localize('Not connected')],
-      [localize('Link'), state.wsState === 'live' ? localize('Live WebSocket') : (state.connected ? localize('Polling') : localize('Disconnected'))],
+      [localize('Link'), mode === 'live' ? localize('Live WebSocket') : mode === 'connected' ? localize('Polling') : connectionLabels[mode]],
       [localize('Last confirmed'), state.lastConfirmedAt ? formatRelativeTime(state.lastConfirmedAt) : localize('Never')],
       [localize('Tmux sessions'), state.host ? (state.host.tmuxInstalled ? (state.host.tmuxEnabled ? localize('Enabled') : localize('Disabled in Settings')) : localize('Not installed')) : localize('Unknown')]
     ];
+    const list = els.connectionDetailsList;
+    rows.forEach(([label, value], index) => {
+      if (!list.children[index * 2]) list.append(document.createElement('dt'), document.createElement('dd'));
+      setText(list.children[index * 2], label);
+      setText(list.children[index * 2 + 1], value);
+    });
+    els.connectionRefreshBtn.hidden = mode === 'unauthorized';
+  }
 
-    for (const [label, value] of rows) {
-      const dt = document.createElement('dt');
-      dt.textContent = label;
-      const dd = document.createElement('dd');
-      dd.textContent = value;
-      els.connectionDetailsList.appendChild(dt);
-      els.connectionDetailsList.appendChild(dd);
-    }
-
-    setModalOpen(els.connectionModal, true);
-    els.connectionRefreshBtn.focus();
+  function openConnectionModal(trigger, showHelp = false) {
+    renderConnectionDetails();
+    els.connectionHelp.open = showHelp;
+    setModalOpen(els.connectionModal, true, trigger);
+    if (showHelp) els.connectionHelp.querySelector('summary').focus();
+    else if (els.connectionRefreshBtn.hidden) els.connectionTokenBtn.focus();
+    else els.connectionRefreshBtn.focus();
   }
 
   function closeConnectionModal() {
     setModalOpen(els.connectionModal, false);
-    if (state.lastModalTrigger && typeof state.lastModalTrigger.focus === 'function') {
-      state.lastModalTrigger.focus();
-    }
   }
 
   function closeAnyOpenModal() {
@@ -4660,16 +4868,27 @@
   // =========================================================================
 
   let activeSocket = null;
+  let lastSocketSnapshotAt = 0;
   let wsReconnectTimer = null;
 
-  function setupWebSocket() {
-    if (wsReconnectTimer) {
-      clearTimeout(wsReconnectTimer);
+  function disconnectSocket() {
+    clearTimeout(wsReconnectTimer);
+    wsReconnectTimer = null;
+    lastSocketSnapshotAt = 0;
+    const previous = activeSocket;
+    activeSocket = null;
+    previous?.close();
+  }
+
+  function scheduleSocketReconnect() {
+    wsReconnectTimer = setTimeout(() => {
       wsReconnectTimer = null;
-    }
-    if (activeSocket && (activeSocket.readyState === WebSocket.OPEN || activeSocket.readyState === WebSocket.CONNECTING)) {
-      return;
-    }
+      setupWebSocket();
+    }, 5000);
+  }
+
+  function setupWebSocket() {
+    if (!state.connected || activeSocket || wsReconnectTimer || document.hidden) return;
 
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const wsUrl = `${protocol}//${window.location.host}/ws?token=${encodeURIComponent(authToken)}`;
@@ -4680,14 +4899,12 @@
       ws = new WebSocket(wsUrl);
       activeSocket = ws;
     } catch (_) {
-      wsReconnectTimer = setTimeout(setupWebSocket, 1800);
+      scheduleSocketReconnect();
       return;
     }
 
     ws.onopen = () => {
-      state.wsState = 'live';
-      state.connected = true;
-      renderConnectionUI();
+      if (activeSocket !== ws) return;
       pingTimer = setInterval(() => {
         if (ws && ws.readyState === WebSocket.OPEN) {
           ws.send('ping');
@@ -4696,13 +4913,15 @@
     };
 
     ws.onmessage = (event) => {
-      if (event.data === 'pong') return;
+      if (activeSocket !== ws || event.data === 'pong') return;
       try {
         const msg = JSON.parse(event.data);
-        if (msg.type === 'snapshot') {
+        if (msg.type === 'snapshot' && isStatusSnapshot(msg)) {
+          lastSocketSnapshotAt = Date.now();
+          cancelStatusRequest();
           applySnapshot(msg);
           if (state.view === 'home') fetchWaitingPreviews();
-        } else if (msg.type === 'state_change') {
+        } else if (msg.type === 'state_change' && state.connected) {
           for (const proj of state.projects) {
             for (const wsItem of (proj.workstreams || [])) {
               if (wsItem.id === msg.workstreamId) {
@@ -4725,12 +4944,15 @@
 
     ws.onclose = () => {
       if (pingTimer) clearInterval(pingTimer);
-      if (activeSocket === ws) activeSocket = null;
-      if (state.wsState !== 'unauthorized') {
-        state.connected = false;
-        state.wsState = 'reconnecting';
+      if (activeSocket !== ws) return;
+      activeSocket = null;
+      lastSocketSnapshotAt = 0;
+      scheduleSocketReconnect();
+      // Some proxies only support HTTP. Keep the confirmed inbox usable.
+      if (state.wsState === 'live') {
+        state.wsState = 'connected';
         renderConnectionUI();
-        wsReconnectTimer = setTimeout(setupWebSocket, 1800);
+        fetchStatusSilently();
       }
     };
 
@@ -4755,15 +4977,9 @@
     else navigateToHome(true);
   });
 
-  els.connectionPill.addEventListener('click', openConnectionModal);
-  els.btnReconnect.addEventListener('click', () => {
-    if (state.wsState === 'unauthorized') {
-      openTokenModal();
-    } else {
-      fetchStatusSilently();
-      setupWebSocket();
-    }
-  });
+  els.connectionPill.addEventListener('click', () => openConnectionModal(els.connectionPill));
+  els.connectionHelpBtn.addEventListener('click', () => openConnectionModal(els.connectionHelpBtn, true));
+  els.btnReconnect.addEventListener('click', reconnect);
 
   // Home filters & create
   els.homeFilters.querySelectorAll('.filter-pill').forEach((btn) => {
@@ -4972,52 +5188,28 @@
   els.tokenCloseBtn.addEventListener('click', closeTokenModal);
   els.tokenCancelBtn.addEventListener('click', closeTokenModal);
 
-  if (els.pairCodeInput) {
-    els.pairCodeInput.addEventListener('input', () => {
-      const formatted = formatPairingCodeInput(els.pairCodeInput.value);
-      if (els.pairCodeInput.value !== formatted) {
-        els.pairCodeInput.value = formatted;
-      }
-      els.tokenError.hidden = true;
-      const digits = normalizePairingCodeInput(formatted);
-      if (digits.length === 6 && !state.isPairing) {
-        submitPairingCode(digits);
-      }
-    });
-  }
-
-  if (els.pairCodeForm) {
-    els.pairCodeForm.addEventListener('submit', (e) => {
-      e.preventDefault();
-      submitPairingCode(els.pairCodeInput ? els.pairCodeInput.value : '');
-    });
-  }
-
-  els.tokenForm.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const candidate = (els.tokenInput.value || '').trim();
-    if (!isValidToken(candidate)) {
-      els.tokenError.textContent = localize('Enter a valid pairing token (letters, numbers, underscores or hyphens).');
-      els.tokenError.hidden = false;
-      return;
-    }
-    authToken = candidate;
-    safeStorageSet(localStorage, 'dockyard_token', authToken);
-    closeTokenModal();
-    state.wsState = 'connecting';
-    fetchInitialStatus().then(() => setupWebSocket());
+  els.pairCodeInput.addEventListener('input', () => {
+    const input = els.pairCodeInput;
+    const formatted = formatPairingCodeInput(input.value);
+    if (input.value !== formatted) input.value = formatted;
+    setPairingError(input);
+    if (normalizePairingCodeInput(formatted).length === 6) submitPairing(input);
   });
+  els.tokenInput.addEventListener('input', () => setPairingError(els.tokenInput));
+
+  for (const input of [els.pairCodeInput, els.tokenInput]) {
+    input.form.addEventListener('submit', event => {
+      event.preventDefault();
+      submitPairing(input);
+    });
+  }
 
   els.connectionModal.addEventListener('click', (e) => { if (e.target === els.connectionModal) closeConnectionModal(); });
   els.connectionCloseBtn.addEventListener('click', closeConnectionModal);
-  els.connectionTokenBtn.addEventListener('click', () => {
-    closeConnectionModal();
-    openTokenModal();
-  });
+  els.connectionTokenBtn.addEventListener('click', () => openTokenModal(els.connectionTokenBtn));
   els.connectionRefreshBtn.addEventListener('click', () => {
     closeConnectionModal();
-    fetchStatusSilently();
-    setupWebSocket();
+    reconnect();
   });
 
   // Mobile Push modal & Service Worker listeners
@@ -5057,8 +5249,11 @@
   if (els.promptMoveDownBtn) els.promptMoveDownBtn.addEventListener('click', () => handleMovePrompt(1));
   if (els.promptsResetBtn) els.promptsResetBtn.addEventListener('click', handleResetQuickPrompts);
 
-  // Global keyboard shortcuts (Escape closes modal, quick prompts sheet, or drawer)
+  // Keep the browser's own keyboard commands and IME composition intact.
   document.addEventListener('keydown', (event) => {
+    if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key === 'Tab' && activeLayer) return containTab(event);
+    if (event.target.matches?.('[role="tab"]')) moveTabFocus(event);
     if (event.key === 'Escape') {
       if (closeAnyOpenModal()) return;
       if (state.isPromptsSheetOpen) {
@@ -5116,19 +5311,21 @@
 
   // Network & visibility lifecycle
   window.addEventListener('offline', () => {
-    state.connected = false;
-    state.wsState = 'offline';
-    renderConnectionUI();
+    networkOffline = true;
+    cancelStatusRequest();
+    disconnectSocket();
+    if (state.wsState !== 'unauthorized') showOffline();
   });
 
   window.addEventListener('online', () => {
+    networkOffline = false;
     fetchStatusSilently();
-    setupWebSocket();
   });
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) cancelDictation();
     if (document.visibilityState === 'visible') {
+      if (navigator.onLine) networkOffline = false;
       fetchStatusSilently();
       if (state.connected) refreshLocalPushSubscription();
       if (state.view === 'task' && state.selectedWorkstreamId) {
@@ -5167,15 +5364,15 @@
   }, 2500);
 
   setInterval(() => {
-    if (document.visibilityState === 'visible') {
+    if (document.visibilityState === 'visible' && !hasLiveSnapshots(lastSocketSnapshotAt)) {
       fetchStatusSilently();
     }
   }, 2000);
 
+  // Fresh snapshots already render all labels. Only age them on a quiet link.
   setInterval(() => {
-    if (document.visibilityState === 'visible') {
+    if (document.visibilityState === 'visible' && !hasLiveSnapshots(lastSocketSnapshotAt)) {
       renderConnectionUI();
-      renderHeaderBadges();
       if (state.view === 'home') {
         renderHomeInbox();
       } else if (state.view === 'task') {
@@ -5188,7 +5385,6 @@
   updateTerminalViewMode();
   renderQuickPromptsStrip();
   renderPushHeaderIndicator();
-  fetchInitialStatus().then(() => {
-    setupWebSocket();
-  });
+  renderConnectionUI();
+  fetchStatusSilently();
 })(typeof window !== 'undefined' ? window : globalThis);

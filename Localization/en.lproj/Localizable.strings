@@ -1,4 +1,6 @@
 /* What's New — Mobile Companion */
+"Help when Companion loses its connection" = "Help when Companion loses its connection";
+"Open connection help to check pairing, Tailscale or a custom address. If you lose the connection, Companion labels the last confirmed state and keeps your draft." = "Open connection help to check pairing, Tailscale or a custom address. If you lose the connection, Companion labels the last confirmed state and keeps your draft.";
 "More readable mobile terminals" = "More readable mobile terminals";
 "Open a terminal directly from the inbox, adjust text size and line wrapping, and use the arrow keys above the iPhone keyboard." = "Open a terminal directly from the inbox, adjust text size and line wrapping, and use the arrow keys above the iPhone keyboard.";
 

@@ -12,6 +12,7 @@
 ## Pre-release
 
 - [ ] Verify Mobile Companion on a physical iPhone over trusted HTTPS. With the phone locked, send a test from the Mac, trigger an approval and a completed turn, then tap each alert with the Home Screen app open and closed.
+- [ ] Run the [isolated Companion device checks](docs/companion-mobile-qa.md#physical-iphone) with VoiceOver and collect first useful paint and reply timings on physical iPhones for #296.
 - [x] App screenshots on website (agent, environment, info, terminal, browser, project)
 
 ## Post-release
