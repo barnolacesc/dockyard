@@ -4,6 +4,14 @@
 "More readable mobile terminals" = "Terminals més llegibles al mòbil";
 "Open a terminal directly from the inbox, adjust text size and line wrapping, and use the arrow keys above the iPhone keyboard." = "Obre el terminal des de la llista de tasques, ajusta la mida del text i els salts de línia i fes servir les fletxes que hi ha sobre el teclat de l’iPhone.";
 
+"Request browser control from your phone" = "Demana el control del navegador des del mòbil";
+"Request control of a local Agent Browser on your phone. Approve on the Mac, then scroll or tap supported controls and hand the browser back." = "Demana des del mòbil el control del navegador de l’agent en una pàgina local. Autoritza’l al Mac, desplaça’t o toca els controls compatibles i retorna’l a l’agent.";
+"Request temporary control" = "Demana el control temporal";
+"Open the task’s Agent Browser in Mobile Companion. With a fresh screenshot, tap Request control. The agent keeps control until you approve." = "Obre el navegador de l’agent de la tasca al Company mòbil. Amb una captura recent, toca «Demana el control». L’agent el manté fins que ho autoritzis.";
+"Check the code on your Mac" = "Comprova el codi al Mac";
+"On the Mac, check the project, workstream and port. If you trust the page and the six characters match your phone, choose Allow control." = "Al Mac, comprova el projecte, el flux de treball i el port. Si confies en la pàgina i els sis caràcters coincideixen amb els del mòbil, tria «Permet el control».";
+"Hand the browser back" = "Retorna el navegador a l’agent";
+"Refresh before each scroll or supported tap. When you finish, choose Return to agent on either device. The same browser tab stays open." = "Actualitza la captura abans de cada desplaçament o toc compatible. Quan acabis, tria «Retorna el control a l’agent» en qualsevol dels dos dispositius. La mateixa pestanya es mantindrà oberta.";
 "View the agent’s browser on your phone" = "Consulta el navegador de l’agent al mòbil";
 "Open a task in Mobile Companion to see a timestamped screenshot of the agent’s local site and recent navigation. Your regular browser tabs stay private." = "Obre una tasca al Company mòbil per veure una captura del web local de l’agent, l’hora de la captura i la navegació recent. Les pestanyes del navegador personal continuen sent privades.";
 "Open one Agent Browser on your Mac" = "Obre un sol navegador de l’agent al Mac";
@@ -1185,3 +1193,15 @@
 "You can manage Coding Agent approvals separately in Coding Agent settings." = "Pots gestionar les confirmacions de l’agent de codi per separat a la configuració de l’agent.";
 "macOS Permissions & Stable Local Signing" = "Permisos del macOS i signatura local estable";
 "Check your build’s signature and review macOS permissions in Settings. Source builds can reuse a local signing identity to reduce repeated prompts." = "Comprova la signatura de l’app i revisa els permisos del macOS a Configuració. Si compiles des del codi font, pots reutilitzar una identitat de signatura local per reduir les sol·licituds repetides.";
+
+/* Agent Browser handoff */
+"The browser or request changed. Ask the phone to refresh." = "El navegador o la sol·licitud han canviat. Actualitza la captura al mòbil.";
+"Phone requesting control · Agent in control" = "El mòbil demana el control · L’agent té el control";
+"Phone in control of Agent Browser" = "El mòbil controla el navegador de l’agent";
+"%lld actions left · %lld s" = "Queden %lld accions · %lld s";
+"Match the code on the phone. Allow scrolling and limited taps for up to 2 minutes or 20 actions." = "Comprova el codi del mòbil. Permet desplaçaments i tocs limitats durant un màxim de 2 minuts o 20 accions.";
+"External tools can still interact with this tab." = "Les eines externes encara poden interactuar amb aquesta pestanya.";
+"Deny" = "Denega";
+"Allow control" = "Permet el control";
+"Return to agent" = "Retorna el control a l’agent";
+"Agent in control" = "L’agent té el control";

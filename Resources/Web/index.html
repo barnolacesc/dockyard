@@ -13,11 +13,13 @@
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-  <link rel="stylesheet" href="/app.css?v=13">
-  <link rel="stylesheet" href="/browser-preview.css?v=13">
-  <script defer src="/continuity.js?v=13"></script>
-  <script defer src="/browser-preview.js?v=13"></script>
-  <script defer src="/app.js?v=13"></script>
+  <link rel="stylesheet" href="/app.css?v=14">
+  <link rel="stylesheet" href="/browser-preview.css?v=14">
+  <link rel="stylesheet" href="/browser-control.css?v=14">
+  <script defer src="/continuity.js?v=14"></script>
+  <script defer src="/browser-control.js?v=14"></script>
+  <script defer src="/browser-preview.js?v=14"></script>
+  <script defer src="/app.js?v=14"></script>
 </head>
 <body>
   <div id="app" data-view="home">
@@ -304,11 +306,27 @@
             <div class="card-section-header">
               <div>
                 <h2 class="card-section-title" id="browser-heading">Agent Browser</h2>
-                <p class="card-section-meta">Chromium · Read-only</p>
+                <p id="browser-mode" class="card-section-meta">Chromium · Read-only</p>
               </div>
               <button id="browser-refresh" type="button" aria-label="Refresh screenshot">Refresh</button>
             </div>
             <p id="browser-message" role="status"></p>
+            <section id="browser-control" aria-labelledby="browser-owner" hidden>
+              <div class="browser-owner-line">
+                <h3 id="browser-owner"></h3>
+                <span id="browser-limit"></span>
+              </div>
+              <p id="browser-control-message" role="status"></p>
+              <div class="browser-control-buttons">
+                <button type="button" id="browser-request" hidden>Request control</button>
+                <button type="button" id="browser-return" hidden>Return to agent</button>
+              </div>
+              <div class="browser-control-buttons" id="browser-actions" hidden>
+                <button type="button" id="browser-up">Scroll up</button>
+                <button type="button" id="browser-down">Scroll down</button>
+                <button type="button" id="browser-tap" aria-pressed="false">Choose a point</button>
+              </div>
+            </section>
             <figure id="browser-frame" hidden>
               <img id="browser-image" alt="Screenshot of the agent’s browser" draggable="false">
               <figcaption class="card-section-meta">

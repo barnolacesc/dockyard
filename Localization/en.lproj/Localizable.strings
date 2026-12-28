@@ -4,6 +4,14 @@
 "More readable mobile terminals" = "More readable mobile terminals";
 "Open a terminal directly from the inbox, adjust text size and line wrapping, and use the arrow keys above the iPhone keyboard." = "Open a terminal directly from the inbox, adjust text size and line wrapping, and use the arrow keys above the iPhone keyboard.";
 
+"Request browser control from your phone" = "Request browser control from your phone";
+"Request control of a local Agent Browser on your phone. Approve on the Mac, then scroll or tap supported controls and hand the browser back." = "Request control of a local Agent Browser on your phone. Approve on the Mac, then scroll or tap supported controls and hand the browser back.";
+"Request temporary control" = "Request temporary control";
+"Open the task’s Agent Browser in Mobile Companion. With a fresh screenshot, tap Request control. The agent keeps control until you approve." = "Open the task’s Agent Browser in Mobile Companion. With a fresh screenshot, tap Request control. The agent keeps control until you approve.";
+"Check the code on your Mac" = "Check the code on your Mac";
+"On the Mac, check the project, workstream and port. If you trust the page and the six characters match your phone, choose Allow control." = "On the Mac, check the project, workstream and port. If you trust the page and the six characters match your phone, choose Allow control.";
+"Hand the browser back" = "Hand the browser back";
+"Refresh before each scroll or supported tap. When you finish, choose Return to agent on either device. The same browser tab stays open." = "Refresh before each scroll or supported tap. When you finish, choose Return to agent on either device. The same browser tab stays open.";
 "View the agent’s browser on your phone" = "View the agent’s browser on your phone";
 "Open a task in Mobile Companion to see a timestamped screenshot of the agent’s local site and recent navigation. Your regular browser tabs stay private." = "Open a task in Mobile Companion to see a timestamped screenshot of the agent’s local site and recent navigation. Your regular browser tabs stay private.";
 "Open one Agent Browser on your Mac" = "Open one Agent Browser on your Mac";
@@ -1185,3 +1193,15 @@
 "You can manage Coding Agent approvals separately in Coding Agent settings." = "You can manage Coding Agent approvals separately in Coding Agent settings.";
 "macOS Permissions & Stable Local Signing" = "macOS Permissions & Stable Local Signing";
 "Check your build’s signature and review macOS permissions in Settings. Source builds can reuse a local signing identity to reduce repeated prompts." = "Check your build’s signature and review macOS permissions in Settings. Source builds can reuse a local signing identity to reduce repeated prompts.";
+
+/* Agent Browser handoff */
+"The browser or request changed. Ask the phone to refresh." = "The browser or request changed. Ask the phone to refresh.";
+"Phone requesting control · Agent in control" = "Phone requesting control · Agent in control";
+"Phone in control of Agent Browser" = "Phone in control of Agent Browser";
+"%lld actions left · %lld s" = "%lld actions left · %lld s";
+"Match the code on the phone. Allow scrolling and limited taps for up to 2 minutes or 20 actions." = "Match the code on the phone. Allow scrolling and limited taps for up to 2 minutes or 20 actions.";
+"External tools can still interact with this tab." = "External tools can still interact with this tab.";
+"Deny" = "Deny";
+"Allow control" = "Allow control";
+"Return to agent" = "Return to agent";
+"Agent in control" = "Agent in control";

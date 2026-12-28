@@ -25,6 +25,11 @@ final class TerminalView: NSView {
     private(set) nonisolated(unsafe) var surface: ghostty_surface_t?
     nonisolated(unsafe) var surfaceID: UUID?
     nonisolated(unsafe) var workstreamID: UUID?
+    /// Only the exact Agent Browser surface is locked while the phone owns it.
+    var inputSurface: ghostty_surface_t? {
+        BrowserBridge.blocksAgentBrowserInput(workstreamID: workstreamID, surfaceID: surfaceID) ? nil : surface
+    }
+
     /// Last logical (point) size reported to the surface. Stored so
     /// `viewDidChangeBackingProperties` can re-report the correct framebuffer
     /// size after a scale factor change.
@@ -147,6 +152,9 @@ final class TerminalView: NSView {
     /// Call this before removing from the cache to ensure the process is killed immediately.
     func destroy() {
         guard let surface else { return }
+        if let workstreamID, let surfaceID {
+            BrowserBridge.browserControl.invalidate(workstreamID: workstreamID, surfaceID: surfaceID)
+        }
         Self.surfaceRegistry.removeValue(forKey: surface)
         ghostty_surface_free(surface)
         self.surface = nil
@@ -307,6 +315,7 @@ final class TerminalView: NSView {
     // MARK: - Keyboard
 
     override func keyDown(with event: NSEvent) {
+        guard surface == nil || inputSurface != nil else { return }
         guard surface != nil else {
             interpretKeyEvents([event])
             return
@@ -431,7 +440,7 @@ final class TerminalView: NSView {
         text: String? = nil,
         composing: Bool = false
     ) -> Bool {
-        guard let surface else { return false }
+        guard let surface = inputSurface else { return false }
 
         var keyEv = ghostty_input_key_s()
         keyEv.action = action
@@ -491,7 +500,7 @@ final class TerminalView: NSView {
     }
 
     func insertText(_ string: Any, replacementRange _: NSRange) {
-        guard NSApp.currentEvent != nil else { return }
+        guard NSApp.currentEvent != nil, let surface = inputSurface else { return }
 
         let chars: String
         switch string {
@@ -510,13 +519,13 @@ final class TerminalView: NSView {
         }
 
         // Direct text input outside of keyDown
-        guard let surface else { return }
         chars.withCString { ptr in
             ghostty_surface_text(surface, ptr, UInt(chars.utf8.count))
         }
     }
 
     func setMarkedText(_ string: Any, selectedRange _: NSRange, replacementRange _: NSRange) {
+        guard inputSurface != nil else { return }
         switch string {
         case let v as NSAttributedString: markedText = NSMutableAttributedString(attributedString: v)
         case let v as String: markedText = NSMutableAttributedString(string: v)
@@ -634,6 +643,7 @@ final class TerminalView: NSView {
     }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard let surface = inputSurface else { return false }
         let pb = sender.draggingPasteboard
 
         let content: String?
@@ -649,7 +659,7 @@ final class TerminalView: NSView {
             content = nil
         }
 
-        guard let content, let surface else { return false }
+        guard let content else { return false }
         content.withCString { ptr in
             ghostty_surface_text(surface, ptr, UInt(content.utf8.count))
         }
@@ -661,45 +671,45 @@ final class TerminalView: NSView {
     override func mouseDown(with event: NSEvent) {
         // Claim first responder so this surface gets keyboard input
         window?.makeFirstResponder(self)
-        guard let surface else { return }
+        guard let surface = inputSurface else { return }
         let mods = Self.eventMods(event)
         _ = ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_LEFT, mods)
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard let surface else { return }
+        guard let surface = inputSurface else { return }
         let mods = Self.eventMods(event)
         _ = ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_LEFT, mods)
     }
 
     override func rightMouseDown(with event: NSEvent) {
-        guard let surface else { return }
+        guard let surface = inputSurface else { return }
         let mods = Self.eventMods(event)
         _ = ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_RIGHT, mods)
     }
 
     override func rightMouseUp(with event: NSEvent) {
-        guard let surface else { return }
+        guard let surface = inputSurface else { return }
         let mods = Self.eventMods(event)
         _ = ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_RIGHT, mods)
     }
 
     override func mouseMoved(with event: NSEvent) {
-        guard let surface else { return }
+        guard let surface = inputSurface else { return }
         let point = Self.ghosttyMousePoint(from: event.locationInWindow, in: self)
         let mods = Self.eventMods(event)
         ghostty_surface_mouse_pos(surface, point.x, point.y, mods)
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let surface else { return }
+        guard let surface = inputSurface else { return }
         let point = Self.ghosttyMousePoint(from: event.locationInWindow, in: self)
         let mods = Self.eventMods(event)
         ghostty_surface_mouse_pos(surface, point.x, point.y, mods)
     }
 
     override func scrollWheel(with event: NSEvent) {
-        guard let surface else { return }
+        guard let surface = inputSurface else { return }
         var x = event.scrollingDeltaX
         var y = event.scrollingDeltaY
         let precision = event.hasPreciseScrollingDeltas

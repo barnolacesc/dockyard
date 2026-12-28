@@ -66,7 +66,8 @@ async function mobilePage(browser) {
     const request = route.request();
     const url = new URL(request.url());
     const resource = url.pathname;
-    if (['/', '/app.js', '/continuity.js', '/app.css', '/browser-preview.js', '/browser-preview.css'].includes(resource)) {
+    if (['/', '/app.js', '/continuity.js', '/app.css', '/browser-preview.js', '/browser-preview.css',
+      '/browser-control.js', '/browser-control.css'].includes(resource)) {
       const file = resource === '/' ? 'index.html' : resource.slice(1);
       return route.fulfill({ path: path.join(web, file) });
     }
@@ -490,6 +491,7 @@ mobileTest('#296 the isolated measurement page records painted data and reply co
 });
 
 require('./companion_browser_mobile_tests.js')({ mobileTest, id, secondId });
+require('./companion_browser_control_mobile_tests.js')({ mobileTest, id });
 
 mobileTest('a task opens its terminal first with recent commands and expandable details one tap away', async (page, fixture) => {
   const commands = ['git log -1', 'printf "<script>literal text</script>"', 'npm test'];

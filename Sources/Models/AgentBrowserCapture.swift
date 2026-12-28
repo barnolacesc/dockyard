@@ -1,6 +1,7 @@
 // ABOUTME: Reads navigation history and a single viewport JPEG from an existing, pinned Chromium target.
 // ABOUTME: Only the two fixed Page queries below are supported. No browser launch, input or page scripts.
 
+import CryptoKit
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -43,11 +44,24 @@ struct AgentBrowserCapture {
     let jpeg: Data
     let milestones: [AgentBrowserHistory.Milestone]
 
+    /// Ephemeral evidence for matching the original pixels and history entry.
+    /// Neither the unscaled image nor this value is sent to the phone.
+    struct Proof: Equatable {
+        let entry: AgentBrowserHistory.Entry
+        let digest: Data
+        let width: Int
+        let height: Int
+    }
+
+    private(set) var proof: Proof?
+
     static let maximumJPEGBytes = 384 * 1024
     static let maximumDimension = 1440
     static let maximumMessageBytes = 2 * 1024 * 1024
 
-    static func read(_ target: AgentBrowserTarget) async throws -> Self {
+    static func connection(to target: AgentBrowserTarget) throws -> (URLSession, URLSessionWebSocketTask) {
+        guard target.targetID.utf8.count == 32, target.targetID.allSatisfy(\.isHexDigit),
+              (1024 ... 65535).contains(target.debugPort) else { throw BrowserPreviewError.unverified }
         guard let url = URL(string: "ws://127.0.0.1:\(target.debugPort)/devtools/page/\(target.targetID)")
         else { throw BrowserPreviewError.unverified }
         let configuration = URLSessionConfiguration.ephemeral
@@ -59,6 +73,11 @@ struct AgentBrowserCapture {
         let session = URLSession(configuration: configuration, delegate: NoRedirect(), delegateQueue: nil)
         let socket = session.webSocketTask(with: url)
         socket.maximumMessageSize = maximumMessageBytes
+        return (session, socket)
+    }
+
+    static func read(_ target: AgentBrowserTarget) async throws -> Self {
+        let (session, socket) = try connection(to: target)
         defer { session.invalidateAndCancel() }
         socket.resume()
 
@@ -122,7 +141,18 @@ struct AgentBrowserCapture {
         let after: AgentBrowserHistory = try await query(.history, id: 3)
         guard before == after else { throw BrowserPreviewError.changed }
         try Task.checkCancellation()
-        return try Self(capturedAt: capturedAt, jpeg: thumbnail(shot.data), milestones: milestones)
+        var result = try Self(capturedAt: capturedAt, jpeg: thumbnail(shot.data), milestones: milestones)
+        if let source = CGImageSourceCreateWithData(shot.data as CFData, nil),
+           let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let width = properties[kCGImagePropertyPixelWidth] as? Int,
+           let height = properties[kCGImagePropertyPixelHeight] as? Int
+        {
+            result.proof = Proof(
+                entry: before.entries[before.currentIndex], digest: Data(SHA256.hash(data: shot.data)),
+                width: width, height: height
+            )
+        }
+        return result
     }
 
     /// Reject decompression bombs before decoding, downsample and re-encode

@@ -1,6 +1,7 @@
 // ABOUTME: Binds a read-only browser request to Dockyard's live Agent Browser surface.
 // ABOUTME: Terminal Browser shares a Chromium process across workstreams. A URL alone cannot identify a tab.
 
+import CryptoKit
 import Darwin
 import Foundation
 
@@ -144,7 +145,8 @@ struct AgentBrowserSource: Equatable {
         guard Self.localPort(tab.url) == client.previewPort else { throw BrowserPreviewError.outsidePreview }
         return AgentBrowserTarget(
             source: self, client: client, browserKey: browser.key, daemonPID: browser.pid,
-            debugPort: browser.debugPort, tabID: tab.id, targetID: targetID
+            debugPort: browser.debugPort, tabID: tab.id, targetID: targetID,
+            destination: AgentBrowserTarget.destinationID(tab.url)
         )
     }
 }
@@ -159,4 +161,12 @@ struct AgentBrowserTarget: Equatable {
     let debugPort: Int
     let tabID: Int
     let targetID: String
+
+    /// Detect navigation even if the same tab, port and process remain active.
+    /// The registry URL itself should never be part of a status response or log.
+    private(set) var destination: Data?
+
+    static func destinationID(_ url: String) -> Data {
+        Data(SHA256.hash(data: Data(url.utf8)))
+    }
 }

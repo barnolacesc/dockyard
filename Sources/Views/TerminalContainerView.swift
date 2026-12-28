@@ -1169,6 +1169,9 @@ struct TerminalContainerView: View {
                         "TERMINAL_BROWSER_NO_MERGE": "1",
                     ]) { _, marker in marker }
                 )
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    AgentBrowserOwnerLabel(workstreamID: workstreamID)
+                }
             } else {
                 VStack(spacing: 16) {
                     Image(systemName: "globe.badge.chevron.backward")
@@ -3692,6 +3695,7 @@ final class TerminalSurfaceCache: ObservableObject {
     }
 
     func removeWorkstreamSurfaces(for workstreamID: UUID) {
+        BrowserBridge.browserControl.invalidate(workstreamID: workstreamID)
         CodexSession.terminateOwnedProcesses(for: workstreamID)
         pendingPromptReceipts.removeValue(forKey: workstreamID)
         if pendingPromptReceipts.isEmpty {
@@ -3868,6 +3872,9 @@ final class TerminalSurfaceCache: ObservableObject {
 
     private func handleSurfaceClosed(_ closedView: TerminalView, exitCode: Int32? = nil) {
         guard let (id, _) = surfaces.first(where: { $0.value === closedView }) else { return }
+        if let workstreamID = closedView.workstreamID {
+            BrowserBridge.browserControl.invalidate(workstreamID: workstreamID, surfaceID: id)
+        }
         guard failedSurfaces[id] == nil else { return }
         if backgroundAttachments.contains(id) {
             discardAttachment(for: id)
@@ -3997,7 +4004,7 @@ final class TerminalSurfaceCache: ObservableObject {
     @discardableResult
     func sendText(to surfaceID: UUID, text: String) -> Bool {
         guard let view = surfaces[surfaceID],
-              let surface = view.surface else { return false }
+              let surface = view.inputSurface else { return false }
         text.withCString { ptr in
             ghostty_surface_text(surface, ptr, UInt(text.utf8.count))
         }

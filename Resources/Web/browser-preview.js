@@ -86,9 +86,17 @@
 
     let task = null, frame = null, pending = null, feedback = '';
     let connected = false, unauthorized = false, readyAt = 0, wake, timeout;
+    const control = scope.DockyardBrowserControl?.create({
+      apiFetch, localize, renderPreview: render,
+      spendFrame() {
+        if (frame) frame.used = true;
+        render();
+      }
+    });
 
     function clearFrame() {
       frame = null;
+      control?.forgetFrame();
       figure.hidden = history.hidden = true;
       image.removeAttribute('src');
       time.removeAttribute('datetime');
@@ -113,18 +121,19 @@
         clearFrame();
         feedback = localize('Screenshot expired. Tap Refresh for a new one.');
       }
-      const stale = frame && (!connected || feedback || pending || now >= frame.captured + STALE_MS);
+      const stale = frame && (frame.used || !connected || feedback || pending || now >= frame.captured + STALE_MS);
       figure.classList.toggle('is-stale', Boolean(stale));
+      control?.render(Boolean(frame && !stale));
       if (frame) {
         const clock = new Date(frame.captured).toLocaleTimeString(document.documentElement.lang);
         time.textContent = stale ? localize('Old screenshot · {time}', { time: clock }) : localize('Captured at {time}', { time: clock });
       }
-      refresh.disabled = !connected || unauthorized || !!pending || tick < readyAt;
+      refresh.disabled = !connected || unauthorized || !!pending || tick < readyAt || !!control?.busy();
       panel.setAttribute('aria-busy', String(!!pending));
       message.textContent = unauthorized ? localize('Pair again to see the agent’s browser.')
         : !connected ? localize('Offline. You can refresh after reconnecting.')
         : pending ? localize('Getting a screenshot…')
-        : feedback || (stale ? localize('Tap Refresh for a current screenshot.') : '');
+        : feedback || (stale && !frame.used ? localize('Tap Refresh for a current screenshot.') : '');
       const next = Math.min(
         readyAt > tick ? readyAt - tick : Infinity,
         frame && !stale ? frame.captured + STALE_MS - now : Infinity,
@@ -153,13 +162,14 @@
     }
 
     async function capture() {
-      if (!task || document.hidden || !connected || unauthorized || pending) return;
+      if (!task || document.hidden || !connected || unauthorized || pending || control?.busy()) return;
       if (performance.now() < readyAt) {
         feedback = reasons.busy;
         render();
         return;
       }
       const request = new AbortController();
+      control?.forgetFrame();
       pending = request;
       const id = task.id.toLowerCase();
       readyAt = performance.now() + COOLDOWN_MS;
@@ -171,9 +181,10 @@
       render();
       try {
         const response = await apiFetch('/api/workstreams/' + id + '/browser-preview', {
-          headers: { 'X-Dockyard-Preview': '1' }, cache: 'no-store', redirect: 'error',
+          headers: { 'X-Dockyard-Preview': '1', ...control?.headers() }, cache: 'no-store', redirect: 'error',
           referrerPolicy: 'no-referrer', signal: request.signal
         });
+        const receivedAt = Date.now();
         const data = await readResponse(response);
         if (request !== pending) return;
         if (response.status === 429) {
@@ -196,6 +207,7 @@
           throw new RangeError();
         }
         display(snapshot, received, tick);
+        control?.display(id, response.headers, snapshot.captured + STALE_MS, receivedAt);
       } catch (error) {
         if (request !== pending) return;
         request.abort();
@@ -212,6 +224,7 @@
 
     function show(workstream) {
       if (task?.id === workstream?.id) return;
+      control?.leave();
       cancel();
       clearTimeout(wake);
       clearFrame();
@@ -231,6 +244,7 @@
       unauthorized = denied;
       if (!task) return;
       if (!online || denied) cancel();
+      if (!online || denied) control?.leave(!denied);
       if (denied) clearFrame();
       feedback = online ? localize('Reconnected. Tap Refresh for a new screenshot.') : '';
       render();
@@ -238,6 +252,7 @@
 
     function suspend() {
       if (!task) return;
+      control?.leave();
       cancel();
       clearTimeout(wake);
       clearFrame();

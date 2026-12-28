@@ -208,13 +208,12 @@ private func closeTerminalSurface(
 }
 
 private func completeClipboardRead(userdataBits: UInt, stateBits: UInt) -> Bool {
-    let pasteboard = NSPasteboard.general
-    guard let str = pasteboard.string(forType: .string) else { return false }
-
     let userdata = UnsafeMutableRawPointer(bitPattern: userdataBits)!
     let state = UnsafeMutableRawPointer(bitPattern: stateBits)!
     let surfaceView = Unmanaged<TerminalView>.fromOpaque(userdata).takeUnretainedValue()
-    guard let surface = surfaceView.surface else { return false }
+    guard MainActor.assumeIsolated({ surfaceView.inputSurface != nil }),
+          let surface = surfaceView.surface,
+          let str = NSPasteboard.general.string(forType: .string) else { return false }
     str.withCString { cstr in
         ghostty_surface_complete_clipboard_request(surface, cstr, state, true)
     }

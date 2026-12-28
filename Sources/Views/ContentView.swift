@@ -916,6 +916,9 @@ struct ContentView: View {
             sidebarColumn
         } detail: {
             detailView
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    CompanionBrowserControlBar(projects: projectList.items)
+                }
         }
     }
 
