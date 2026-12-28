@@ -158,7 +158,7 @@
 /* Notifications */
 "Mobile Push Notifications" = "Notificacions al mòbil";
 "Checking support…" = "Es comprova la compatibilitat…";
-"Receive lock-screen alerts when agents wait for input or finish a turn." = "Rep avisos a la pantalla de bloqueig quan els agents esperin una resposta o acabin un torn.";
+"Receive lock-screen alerts when agents need input or stop with an error." = "Rep avisos a la pantalla de bloqueig quan els agents necessitin una resposta o s’aturin per un error.";
 "Tap the" = "Toca el botó";
 "Share" = "Comparteix";
 "button in Safari." = "al Safari.";
@@ -169,6 +169,22 @@
 "Disable" = "Desactiva";
 "Send Test" = "Envia una prova";
 "Enable Push" = "Activa les notificacions";
+
+/* Continuity and inbox */
+"The agent stopped with an error. Check the latest output before replying." = "L’agent s’ha aturat per un error. Revisa l’última sortida abans de respondre.";
+"Waiting for a confirmed update from your Mac." = "S’espera que el Mac confirmi l’estat actual.";
+"Reconnect to your Mac to change this setting." = "Torna a connectar-te al Mac per canviar aquesta opció.";
+"This task changed. Check its latest status." = "La tasca ha canviat. Comprova’n l’estat actual.";
+"Your Mac did not confirm the change. Check the connection and try again." = "El Mac no ha confirmat el canvi. Comprova la connexió i torna-ho a provar.";
+"Mark as read" = "Marca com a llegida";
+"Mark as unread" = "Marca com a no llegida";
+"Mute on Mac and phone" = "Silencia al Mac i al mòbil";
+"Unmute on Mac and phone" = "Reactiva els avisos al Mac i al mòbil";
+"Selected on Mac" = "Seleccionada al Mac";
+"Muted" = "Silenciada";
+"Delivery unconfirmed" = "Lliurament sense confirmar";
+"Delivery unconfirmed. Check the terminal before retrying." = "El lliurament no s’ha confirmat. Comprova el terminal abans de tornar-ho a provar.";
+"Inbox options for {title}" = "Opcions de la safata per a «{title}»";
 
 /* State and connection */
 "Unnamed task" = "Tasca sense nom";
@@ -387,7 +403,7 @@
 "Could not check notifications" = "No s’han pogut comprovar les notificacions";
 "Check your connection to Dockyard on the Mac and try again." = "Comprova la connexió amb el Dockyard del Mac i torna-ho a provar.";
 "Turn on push notifications in Dockyard on your Mac under Settings → Mobile Companion." = "Activa les notificacions al Dockyard del Mac, a Configuració → Company mòbil.";
-"Get lock-screen alerts when agents need input, finish or stop with an error. Alerts include project and workstream names." = "Rep avisos a la pantalla de bloqueig quan els agents esperin una resposta, acabin o s’aturin per un error. Els avisos inclouen el nom del projecte i del flux de treball.";
+"Get lock-screen alerts when agents need input or stop with an error. Alerts include project and workstream names." = "Rep avisos a la pantalla de bloqueig quan els agents necessitin una resposta o s’aturin per un error. Els avisos inclouen el nom del projecte i del flux de treball.";
 "Could not finish disabling notifications. Check your connection and try again." = "No s’han pogut acabar de desactivar les notificacions. Comprova la connexió i torna-ho a provar.";
 "Test accepted by the push service. Check Notification Center on this device." = "El servei de notificacions ha acceptat la prova. Consulta el centre de notificacions del dispositiu.";
 "Subscription expired. Enable notifications again." = "La subscripció ha caducat. Torna a activar les notificacions.";
@@ -401,7 +417,7 @@
 "Notifications blocked on this device" = "Notificacions bloquejades al dispositiu";
 "Re-enable notifications for Dockyard in your device Settings → Notifications, then return here." = "Activa les notificacions del Dockyard a Configuració → Notificacions i torna aquí.";
 "Push active on this device" = "Notificacions actives";
-"Your Mac will push alerts here when a workstream needs input, finishes a turn, or stops with an error." = "El Mac t’avisarà quan un flux esperi una resposta, acabi un torn o s’aturi per un error.";
+"Your Mac will alert you when a workstream needs input or stops with an error. Finished turns stay in the inbox." = "El Mac t’avisarà quan un flux necessiti una resposta o s’aturi per un error. Els torns acabats es mostren a la safata.";
 "Paused in Dockyard Mac Settings" = "Notificacions en pausa al Mac";
 "Ready to enable" = "A punt per activar";
 "Enabling…" = "S’estan activant…";
