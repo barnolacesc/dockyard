@@ -126,15 +126,27 @@
 "Archive" = "Arxiva";
 
 /* Pairing and settings */
-"Pair with Dockyard Mac" = "Enllaça amb el Dockyard del Mac";
-"Enter the 6-digit code shown in Dockyard Mac → Mobile Companion, or scan the QR code." = "Introdueix el codi de 6 dígits de l’apartat Mobile Companion del Dockyard del Mac o escaneja el codi QR.";
-"6-Digit Pairing Code" = "Codi d’enllaç de 6 dígits";
-"Pair Device" = "Enllaça";
+"On your Mac, open Dockyard → Settings → Mobile Companion → Pair Phone. Scan the QR code or enter the current code below." = "Al Mac, obre el Dockyard i ves a Configuració → Company mòbil → Vincula el telèfon. Escaneja el codi QR o introdueix aquí el codi actual.";
+"The sixth digit submits the code. Each code works once and expires after 5 minutes." = "El codi s’envia en escriure el sisè dígit. És d’un sol ús i caduca al cap de 5 minuts.";
+"Help" = "Ajuda";
+"Connection help" = "Ajuda de connexió";
+"Keep your Mac awake with Dockyard open and Mobile Companion enabled. Check the address and port before trying again." = "Mantén el Mac despert, amb el Dockyard obert i el company mòbil activat. Comprova l’adreça i el port abans de tornar-ho a provar.";
+"Local Wi-Fi" = "Wi-Fi local";
+"Join the same private Wi-Fi network as your Mac. Select Local Wi-Fi on the Mac and scan its QR code." = "Connecta’t a la mateixa xarxa Wi-Fi privada que el Mac. Al Mac, tria Wi-Fi local i escaneja el codi QR.";
+"Tailscale" = "Tailscale";
+"Connect both devices to the same tailnet. Before leaving Wi-Fi, select Tailscale on your Mac and scan its QR code. Use that address when away." = "Connecta tots dos dispositius a la mateixa xarxa de Tailscale. Abans de sortir de la Wi-Fi, tria Tailscale al Mac i escaneja el codi QR. Fes servir aquesta adreça quan siguis fora.";
+"Custom URL" = "URL personalitzat";
+"Check that your private HTTPS proxy forwards the site root, /api/ and /ws (WebSocket) to the Companion port. Set Custom Base URL to the proxy address." = "Comprova que el servidor intermediari HTTPS privat redirigeixi l’arrel del lloc, /api/ i /ws (WebSocket) al port del company mòbil. A URL base personalitzat, indica l’adreça del servidor intermediari.";
+"After an address change, scan the new QR code and pair again if asked. If your Home Screen icon opens the old address, add the new page from Safari." = "Si l’adreça canvia, escaneja el codi QR nou i torna a vincular el telèfon si t’ho demana. Si la icona de la pantalla d’inici obre l’adreça antiga, afegeix-hi la pàgina nova des del Safari.";
+"Keep the link, code and token private." = "No comparteixis l’enllaç, el codi ni el testimoni.";
+"Pair with Dockyard Mac" = "Vincula el telèfon amb el Dockyard del Mac";
+"6-Digit Pairing Code" = "Codi de vinculació de 6 dígits";
+"Pair Device" = "Vincula";
 "Or paste full security token" = "O enganxa el testimoni de seguretat complet";
 "Security Token" = "Testimoni de seguretat";
 "Connect with Token" = "Connecta amb el testimoni";
 "Connection Status" = "Estat de la connexió";
-"Pair / Update Code" = "Enllaça o canvia el codi";
+"Pair / Update Code" = "Vincula o canvia el codi";
 "Refresh Now" = "Actualitza";
 
 /* Quick prompts */
@@ -208,8 +220,7 @@
 "{count}m ago" = "Fa {count} min";
 "{count}h ago" = "Fa {count} h";
 "{count}d ago" = "Fa {count} d";
-"Pair" = "Enllaça";
-"Enter the 6-digit pairing code shown in Dockyard on your Mac." = "Introdueix el codi d’enllaç de 6 dígits que mostra el Dockyard del Mac.";
+"Pair" = "Vincula";
 "Enter Code" = "Introdueix el codi";
 "Reconnecting" = "Reconnexió";
 "Stale" = "Desactualitzat";
@@ -376,17 +387,25 @@
 "Could not archive workstream." = "No s’ha pogut arxivar el flux de treball.";
 
 /* Connection status and pairing */
+"Connecting to your Mac…" = "S’està connectant amb el Mac…";
+"Keep Dockyard open on your Mac and turn on Mobile Companion in Settings." = "Mantén el Dockyard obert al Mac i activa el company mòbil a Configuració.";
+"Cannot reach your Mac." = "No s’ha pogut connectar amb el Mac.";
+"Pair this phone with your Mac." = "Vincula aquest telèfon amb el Mac.";
+"Status may be out of date. Refresh to check your connection." = "És possible que l’estat estigui desactualitzat. Actualitza’l per comprovar la connexió.";
+"Too many attempts. Wait {seconds} s, then enter the new code shown on your Mac." = "Massa intents. Espera {seconds} s i introdueix el codi nou que apareix al Mac.";
+"Too many attempts. Wait a moment, then check your Mac for a new code." = "Massa intents. Espera un moment i consulta el codi nou al Mac.";
+"Code incorrect or expired. Use the latest code or generate a new one on your Mac." = "El codi és incorrecte o ha caducat. Fes servir l’últim codi o genera’n un de nou al Mac.";
+"Could not reach Dockyard. Open Connection help to check your network and address." = "No s’ha pogut connectar amb el Dockyard. Obre l’ajuda de connexió per comprovar la xarxa i l’adreça.";
+"This token did not work. Copy the current token or use the pairing code." = "Aquest testimoni no funciona. Copia el testimoni actual o fes servir el codi de vinculació.";
+"Reply not sent. Reconnect to your Mac, then tap Retry." = "No s’ha enviat la resposta. Torna a connectar-te al Mac i toca «Torna-ho a provar».";
 "Enter all 6 digits shown in Dockyard on your Mac." = "Introdueix els 6 dígits que mostra el Dockyard del Mac.";
-"Pairing…" = "S’està enllaçant…";
-"Paired with Dockyard Mac" = "Enllaçat amb el Dockyard del Mac";
-"Code did not match or expired. Check Dockyard on your Mac." = "El codi no coincideix o ha caducat. Comprova’l al Dockyard del Mac.";
-"Could not reach your Mac. Check that both devices are on the same network." = "No s’ha pogut connectar amb el Mac. Comprova que els dos dispositius estiguin a la mateixa xarxa.";
+"Pairing…" = "S’està vinculant…";
+"Paired with Dockyard Mac" = "Telèfon vinculat al Dockyard del Mac";
 "Host" = "Ordinador";
 "Not connected" = "Sense connexió";
 "Link" = "Connexió";
 "Live WebSocket" = "WebSocket en directe";
 "Polling" = "Consulta periòdica";
-"Disconnected" = "Desconnectat";
 "Last confirmed" = "Última confirmació";
 "Never" = "Mai";
 "Tmux sessions" = "Sessions de tmux";
@@ -394,7 +413,7 @@
 "Disabled in Settings" = "Desactivades a Configuració";
 "Not installed" = "No instal·lat";
 "Unknown" = "Desconegut";
-"Enter a valid pairing token (letters, numbers, underscores or hyphens)." = "Introdueix un testimoni d’enllaç vàlid amb lletres, números, guions baixos o guions.";
+"Enter a valid pairing token (letters, numbers, underscores or hyphens)." = "Introdueix un testimoni de vinculació vàlid amb lletres, números, guions baixos o guions.";
 
 /* Push support and feedback */
 "Leave “Open as Web App” on if shown." = "Si apareix «Obre com a app web», deixa aquesta opció activada.";

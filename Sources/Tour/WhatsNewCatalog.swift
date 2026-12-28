@@ -113,6 +113,11 @@ enum WhatsNewCatalog {
                 tourFlowID: AttentionBrowserFlow.id
             ),
             WhatsNewEntry(
+                symbol: "wifi.exclamationmark",
+                titleKey: "Help when Companion loses its connection",
+                bodyKey: "Open connection help to check pairing, Tailscale or a custom address. If you lose the connection, Companion labels the last confirmed state and keeps your draft."
+            ),
+            WhatsNewEntry(
                 symbol: "textformat.size",
                 titleKey: "More readable mobile terminals",
                 bodyKey: "Open a terminal directly from the inbox, adjust text size and line wrapping, and use the arrow keys above the iPhone keyboard."

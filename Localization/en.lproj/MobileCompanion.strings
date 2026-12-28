@@ -126,8 +126,20 @@
 "Archive" = "Archive";
 
 /* Pairing and settings */
+"On your Mac, open Dockyard → Settings → Mobile Companion → Pair Phone. Scan the QR code or enter the current code below." = "On your Mac, open Dockyard → Settings → Mobile Companion → Pair Phone. Scan the QR code or enter the current code below.";
+"The sixth digit submits the code. Each code works once and expires after 5 minutes." = "The sixth digit submits the code. Each code works once and expires after 5 minutes.";
+"Help" = "Help";
+"Connection help" = "Connection help";
+"Keep your Mac awake with Dockyard open and Mobile Companion enabled. Check the address and port before trying again." = "Keep your Mac awake with Dockyard open and Mobile Companion enabled. Check the address and port before trying again.";
+"Local Wi-Fi" = "Local Wi-Fi";
+"Join the same private Wi-Fi network as your Mac. Select Local Wi-Fi on the Mac and scan its QR code." = "Join the same private Wi-Fi network as your Mac. Select Local Wi-Fi on the Mac and scan its QR code.";
+"Tailscale" = "Tailscale";
+"Connect both devices to the same tailnet. Before leaving Wi-Fi, select Tailscale on your Mac and scan its QR code. Use that address when away." = "Connect both devices to the same tailnet. Before leaving Wi-Fi, select Tailscale on your Mac and scan its QR code. Use that address when away.";
+"Custom URL" = "Custom URL";
+"Check that your private HTTPS proxy forwards the site root, /api/ and /ws (WebSocket) to the Companion port. Set Custom Base URL to the proxy address." = "Check that your private HTTPS proxy forwards the site root, /api/ and /ws (WebSocket) to the Companion port. Set Custom Base URL to the proxy address.";
+"After an address change, scan the new QR code and pair again if asked. If your Home Screen icon opens the old address, add the new page from Safari." = "After an address change, scan the new QR code and pair again if asked. If your Home Screen icon opens the old address, add the new page from Safari.";
+"Keep the link, code and token private." = "Keep the link, code and token private.";
 "Pair with Dockyard Mac" = "Pair with Dockyard Mac";
-"Enter the 6-digit code shown in Dockyard Mac → Mobile Companion, or scan the QR code." = "Enter the 6-digit code shown in Dockyard Mac → Mobile Companion, or scan the QR code.";
 "6-Digit Pairing Code" = "6-Digit Pairing Code";
 "Pair Device" = "Pair Device";
 "Or paste full security token" = "Or paste full security token";
@@ -209,7 +221,6 @@
 "{count}h ago" = "{count}h ago";
 "{count}d ago" = "{count}d ago";
 "Pair" = "Pair";
-"Enter the 6-digit pairing code shown in Dockyard on your Mac." = "Enter the 6-digit pairing code shown in Dockyard on your Mac.";
 "Enter Code" = "Enter Code";
 "Reconnecting" = "Reconnecting";
 "Stale" = "Stale";
@@ -376,17 +387,25 @@
 "Could not archive workstream." = "Could not archive workstream.";
 
 /* Connection status and pairing */
+"Connecting to your Mac…" = "Connecting to your Mac…";
+"Keep Dockyard open on your Mac and turn on Mobile Companion in Settings." = "Keep Dockyard open on your Mac and turn on Mobile Companion in Settings.";
+"Cannot reach your Mac." = "Cannot reach your Mac.";
+"Pair this phone with your Mac." = "Pair this phone with your Mac.";
+"Status may be out of date. Refresh to check your connection." = "Status may be out of date. Refresh to check your connection.";
+"Too many attempts. Wait {seconds} s, then enter the new code shown on your Mac." = "Too many attempts. Wait {seconds} s, then enter the new code shown on your Mac.";
+"Too many attempts. Wait a moment, then check your Mac for a new code." = "Too many attempts. Wait a moment, then check your Mac for a new code.";
+"Code incorrect or expired. Use the latest code or generate a new one on your Mac." = "Code incorrect or expired. Use the latest code or generate a new one on your Mac.";
+"Could not reach Dockyard. Open Connection help to check your network and address." = "Could not reach Dockyard. Open Connection help to check your network and address.";
+"This token did not work. Copy the current token or use the pairing code." = "This token did not work. Copy the current token or use the pairing code.";
+"Reply not sent. Reconnect to your Mac, then tap Retry." = "Reply not sent. Reconnect to your Mac, then tap Retry.";
 "Enter all 6 digits shown in Dockyard on your Mac." = "Enter all 6 digits shown in Dockyard on your Mac.";
 "Pairing…" = "Pairing…";
 "Paired with Dockyard Mac" = "Paired with Dockyard Mac";
-"Code did not match or expired. Check Dockyard on your Mac." = "Code did not match or expired. Check Dockyard on your Mac.";
-"Could not reach your Mac. Check that both devices are on the same network." = "Could not reach your Mac. Check that both devices are on the same network.";
 "Host" = "Host";
 "Not connected" = "Not connected";
 "Link" = "Link";
 "Live WebSocket" = "Live WebSocket";
 "Polling" = "Polling";
-"Disconnected" = "Disconnected";
 "Last confirmed" = "Last confirmed";
 "Never" = "Never";
 "Tmux sessions" = "Tmux sessions";

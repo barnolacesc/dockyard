@@ -1,4 +1,6 @@
 /* What's New — Mobile Companion */
+"Help when Companion loses its connection" = "Ajuda quan el Companion perd la connexió";
+"Open connection help to check pairing, Tailscale or a custom address. If you lose the connection, Companion labels the last confirmed state and keeps your draft." = "Obre l’ajuda de connexió per revisar la vinculació, Tailscale o una adreça personalitzada. Si es perd la connexió, el Company mòbil indica l’últim estat confirmat i conserva l’esborrany.";
 "More readable mobile terminals" = "Terminals més llegibles al mòbil";
 "Open a terminal directly from the inbox, adjust text size and line wrapping, and use the arrow keys above the iPhone keyboard." = "Obre el terminal des de la llista de tasques, ajusta la mida del text i els salts de línia i fes servir les fletxes que hi ha sobre el teclat de l’iPhone.";
 
