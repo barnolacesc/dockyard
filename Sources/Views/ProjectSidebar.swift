@@ -413,7 +413,6 @@ struct ProjectSidebar: View {
                     {
                         let workstream = projects[pIdx].workstreams[wIdx]
                         let agentState = agentStateStore.agentState(for: workstream.id)
-                        let activeSubagents = agentStateStore.activeSubagents(for: workstream.id)
                         let isChromeActive = agentStateStore.isChromeActive(for: workstream.id)
                         let isPathValid = appEnv.isPathValid(workstream.worktreePath)
                         let statusStyle = WorkstreamStatusStyle(agentState: agentState, isPathValid: isPathValid)
@@ -422,12 +421,16 @@ struct ProjectSidebar: View {
                         let resolvedCodingCLI = appEnv.toolStatus.resolvedCodingCLI(
                             storedValue: effectiveCodingCLIRaw(workstream: workstream.codingCLI, global: globalCodingCLIRaw)
                         )
+                        let activeSubagents = agentStateStore.activeSubagents(
+                            for: workstream.id, cli: resolvedCodingCLI, version: appEnv.toolStatus.version(for: resolvedCodingCLI)
+                        )
                         let openTabs = surfaceCache.openTabs(for: workstream.id)
                         SidebarWorkstreamRow(
                             name: workstream.name,
                             branchName: branch,
                             worktreePath: workstream.worktreePath,
                             agentState: agentState,
+                            mainAgentState: agentStateStore.mainAgentState(for: workstream.id),
                             activeSubagents: activeSubagents,
                             openTabs: openTabs,
                             isChromeActive: isChromeActive,
@@ -1917,6 +1920,7 @@ struct SidebarWorkstreamRow: View {
     var branchName: String?
     var worktreePath: String?
     var agentState: AgentState? = nil
+    var mainAgentState: AgentState?
     var activeSubagents: [AgentSubagentSnapshot] = []
     var openTabs: [SidebarWorkstreamTab] = []
     var isChromeActive: Bool = false
@@ -2267,18 +2271,20 @@ struct SidebarWorkstreamRow: View {
 
     private var agentFleet: some View {
         VStack(alignment: .leading, spacing: 3) {
-            if let agentState {
+            if let mainAgentState {
                 agentLine(
                     icon: .provider(codingCLI),
                     title: NSLocalizedString("Coding Agent", comment: "Main agent label in selected workstream"),
-                    state: agentState
+                    status: mainAgentState.sidebarLabel,
+                    isWorking: mainAgentState == .working
                 )
             }
             ForEach(activeSubagents.prefix(4), id: \.agentID) { subagent in
                 agentLine(
                     icon: .system("point.3.connected.trianglepath.dotted"),
-                    title: subagent.agentType,
-                    state: .working
+                    title: subagent.displayName,
+                    status: subagent.activityLabel,
+                    isWorking: !subagent.lastEventIsRequest
                 )
             }
             if activeSubagents.count > 4 {
@@ -2298,16 +2304,16 @@ struct SidebarWorkstreamRow: View {
         .padding(.leading, Self.textInset - 16)
     }
 
-    private func agentLine(icon: AgentRowIcon, title: String, state: AgentState) -> some View {
+    private func agentLine(icon: AgentRowIcon, title: String, status: String, isWorking: Bool) -> some View {
         HStack(spacing: 5) {
             switch icon {
             case let .provider(cli):
-                CodingCLIIcon(cli: cli, size: 9, useBrandColor: state == .working)
+                CodingCLIIcon(cli: cli, size: 9, useBrandColor: isWorking)
                     .frame(width: 11)
             case let .system(systemImage):
                 Image(systemName: systemImage)
                     .font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(state == .waiting ? DesignColor.statusWarning : DesignColor.statusSuccess)
+                    .foregroundStyle(isWorking ? DesignColor.statusSuccess : DesignColor.statusInfo)
                     .frame(width: 11)
             }
             if case .provider = icon {
@@ -2322,7 +2328,7 @@ struct SidebarWorkstreamRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .help(title)
             }
-            Text(state.sidebarLabel)
+            Text(verbatim: status)
                 .font(.system(size: 10))
                 .foregroundStyle(isSelected ? Color(nsColor: .selectedControlTextColor) : .secondary)
                 .fixedSize()

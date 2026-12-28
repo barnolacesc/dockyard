@@ -122,6 +122,11 @@ enum WhatsNewCatalog {
                 bodyKey: "See open terminals, editors, browsers, and agent browsers directly under each workstream in the sidebar, and click any tab to jump straight to it."
             ),
             WhatsNewEntry(
+                symbol: "person.2",
+                titleKey: "See what subagents are doing",
+                bodyKey: "Click the count on the Agent tab to see each active subagent’s role, latest event and time."
+            ),
+            WhatsNewEntry(
                 symbol: "sidebar.left",
                 titleKey: "More Room in the Sidebar",
                 bodyKey: "Projects start at the top of the sidebar. Hover over a project for actions or click a PR number to open it on GitHub. Attention and the sidebar width control are now at the bottom."

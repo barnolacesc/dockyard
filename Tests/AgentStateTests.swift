@@ -185,6 +185,7 @@ final class AgentStateTests: XCTestCase {
         let payload = Data("""
         {
           "toolCall": {
+            "id": "call-1",
             "name": "invoke_subagent",
             "args": {
               "Subagents": [
@@ -207,9 +208,9 @@ final class AgentStateTests: XCTestCase {
         let items = AgentSubagentHookInput.decodeAllValidated(from: payload)
         XCTAssertEqual(items.count, 2)
         XCTAssertEqual(items[0].agentType, "Codebase Researcher")
-        XCTAssertEqual(items[0].agentID, "research-1")
+        XCTAssertEqual(items[0].agentID, "call-1-1")
         XCTAssertEqual(items[1].agentType, "tester")
-        XCTAssertEqual(items[1].agentID, "tester-2")
+        XCTAssertEqual(items[1].agentID, "call-1-2")
 
         XCTAssertEqual(AgentSubagentHookInput.decodeValidated(from: payload), items[0])
     }
@@ -486,6 +487,197 @@ final class AgentStateTests: XCTestCase {
     }
 }
 
+final class AgentHookActionTests: XCTestCase {
+    private let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private let workstream = UUID()
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: directory)
+        super.tearDown()
+    }
+
+    private func receive(
+        _ json: String, state: AgentState? = nil, event: AgentSubagentEvent? = nil,
+        codex: Bool = false, offset: TimeInterval = 0
+    ) throws {
+        let action = AgentHookAction.resolve(
+            data: Data(json.utf8), requestedState: state, subagentEvent: event, codexSubagent: codex
+        )
+        try action.apply(for: workstream, pid: getpid(), now: now.addingTimeInterval(offset), directoryURL: directory)
+    }
+
+    private func child(_ id: String) throws -> AgentSubagentSnapshot? {
+        let url = try XCTUnwrap(AgentSubagentFiles.fileURL(for: workstream, agentID: id, directoryURL: directory))
+        return AgentSubagentFiles.load(from: url)
+    }
+
+    private var parent: AgentStateSnapshot? {
+        AgentStateFiles.load(from: AgentStateFiles.fileURL(for: workstream, directoryURL: directory))
+    }
+
+    func testLargestValidSubagentIdentifierSurvivesItsLifecycle() throws {
+        let id = String(repeating: "x", count: AgentSubagentHookInput.maximumFieldBytes)
+        let input = AgentSubagentHookInput(agentID: id, agentType: "worker")
+        try AgentHookAction.start([input], .codex).apply(for: workstream, pid: getpid(), now: now, directoryURL: directory)
+        XCTAssertEqual(try child(id)?.activity, .started)
+        try AgentHookAction.update(id, .working).apply(for: workstream, pid: getpid(), now: now.addingTimeInterval(1), directoryURL: directory)
+        XCTAssertEqual(try child(id)?.activity, .working)
+        try AgentHookAction.stop([id]).apply(for: workstream, pid: getpid(), directoryURL: directory)
+        XCTAssertNil(try child(id))
+    }
+
+    func testCodexChildHooksDoNotChangeWaitingParentOrPersistContent() throws {
+        try receive(#"{"hook_event_name":"PermissionRequest"}"#, state: .waiting)
+        let waiting = try XCTUnwrap(parent)
+        let start = #"{"hook_event_name":"SubagentStart","session_id":"root","turn_id":"turn","agent_id":"one","agent_type":"worker","transcript_path":"private-path"}"#
+        try receive(start, event: .start, codex: true)
+        try receive(start, event: .start, codex: true)
+        XCTAssertEqual(try child("one")?.source, .codex)
+        XCTAssertEqual(try child("one")?.activity, .started)
+        try receive(#"{"hook_event_name":"PermissionRequest","agent_id":"one","tool_input":{"command":"secret"}}"#, state: .waiting, offset: 1)
+        XCTAssertEqual(try child("one")?.activity, .requestedApproval)
+        try receive(#"{"hook_event_name":"UserPromptSubmit","agent_id":"one","prompt":"secret"}"#, state: .working, offset: 2)
+        let resumed = try XCTUnwrap(child("one"))
+        XCTAssertEqual(resumed.activity, .working)
+        XCTAssertEqual(resumed.updatedAt, now.addingTimeInterval(2))
+        XCTAssertEqual(resumed.agentType, "worker")
+        XCTAssertEqual(parent, waiting)
+
+        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            .filter(AgentSubagentFiles.isSubagentFile)
+        XCTAssertEqual(files.count, 1)
+        let raw = try String(contentsOf: XCTUnwrap(files.first), encoding: .utf8)
+        for field in ["secret", "private-path", "prompt", "session_id", "transcript", "turn_id", "tool_input"] {
+            XCTAssertFalse(raw.contains(field))
+        }
+
+        let stop = #"{"hook_event_name":"SubagentStop","agent_id":"one","agent_type":"worker","last_assistant_message":"secret"}"#
+        try receive(stop, event: .stop, codex: true, offset: 3)
+        try receive(stop, event: .stop, codex: true, offset: 4)
+        try receive(#"{"hook_event_name":"PermissionRequest","agent_id":"one"}"#, state: .waiting, offset: 5)
+        XCTAssertNil(try child("one"))
+        XCTAssertEqual(parent, waiting)
+    }
+
+    func testClaudeParallelChildrenHaveIndependentRequestsAndCleanup() throws {
+        try receive(#"{"hook_event_name":"UserPromptSubmit","agent_type":"custom-main"}"#, state: .working)
+        let working = try XCTUnwrap(parent)
+        for id in ["first", "second"] {
+            try receive(#"{"hook_event_name":"SubagentStart","agent_id":"\#(id)","agent_type":"Explore"}"#, event: .start)
+        }
+        try receive(#"{"hook_event_name":"Notification","notification_type":"elicitation_dialog","agent_id":"first"}"#, state: .waiting, offset: 1)
+        try receive(#"{"hook_event_name":"Notification","notification_type":"auth_success","agent_id":"first"}"#, state: .waiting, offset: 2)
+        XCTAssertEqual(try child("first")?.activity, .requestedInput)
+        XCTAssertEqual(try child("second")?.activity, .started)
+        XCTAssertEqual(try child("second")?.source, .claude)
+        try receive(#"{"hook_event_name":"SubagentStop","agent_id":"first"}"#, event: .stop)
+        XCTAssertNil(try child("first"))
+        XCTAssertNotNil(try child("second"))
+        XCTAssertEqual(parent, working)
+        try receive(#"{"hook_event_name":"Stop"}"#, state: .idle, offset: 3)
+        XCTAssertNil(try child("second"))
+        XCTAssertEqual(parent?.state, .idle)
+    }
+
+    func testAntigravityChildStopAndListNeverClearSiblingsOrWaitingParent() throws {
+        try receive(#"{"rootConversationId":"root","conversationId":"root"}"#, state: .waiting)
+        let waiting = try XCTUnwrap(parent)
+        let invoke = #"{"toolCall":{"name":"invoke_subagent","args":{"Subagents":[{"Role":"Read","conversationId":"a"},{"Role":"Read","conversationId":"b"}]}}}"#
+        try receive(invoke, event: .start)
+        try receive(invoke, state: .working) // The wildcard PostToolUse hook also fires.
+        XCTAssertEqual(try child("a")?.activity, .invoked)
+        XCTAssertEqual(try child("a")?.source, .agy)
+        try receive(#"{"rootConversationId":"root","conversationId":"a","hookEventName":"PreToolUse","toolCall":{"name":"ask_question"}}"#, state: .waiting)
+        XCTAssertEqual(try child("a")?.activity, .requestedInput)
+        try receive(#"{"rootConversationId":"root","conversationId":"a","hookEventName":"PostInvocation"}"#, state: .working)
+        XCTAssertEqual(try child("a")?.activity, .working)
+        try receive(#"{"rootConversationId":"root","conversationId":"a","fullyIdle":false}"#, state: .idle)
+        XCTAssertNotNil(try child("a"))
+        try receive(#"{"rootConversationId":"root","conversationId":"a","fullyIdle":true}"#, state: .idle)
+        XCTAssertNil(try child("a"))
+        try receive(#"{"toolCall":{"name":"manage_subagents","args":{"Action":"list","ConversationIds":["b"]}}}"#, event: .stop)
+        try receive(#"{"toolCall":{"name":"manage_subagents","args":{"Action":"kill","ConversationIds":["b"]}},"error":"failed"}"#, event: .stop)
+        try receive(#"{"rootConversationId":"root","conversationId":"a","toolCall":{"name":"manage_subagents","args":{"Action":"kill_all"}}}"#, event: .stop)
+        XCTAssertNotNil(try child("b"))
+        XCTAssertEqual(parent, waiting)
+        try receive(#"{"fullyIdle":false}"#, state: .idle)
+        XCTAssertEqual(parent?.state, .working)
+        XCTAssertNotNil(try child("b"))
+        try receive(#"{"fullyIdle":true}"#, state: .idle)
+        XCTAssertNil(try child("b"))
+        XCTAssertEqual(parent?.state, .idle)
+    }
+
+    func testAntigravityKillAndKillAllStayWithinTheWorkstream() throws {
+        let sibling = UUID()
+        let invoke = #"{"toolCall":{"name":"invoke_subagent","args":{"Subagents":[{"Role":"Read","conversationId":"a"},{"Role":"Read","conversationId":"b"}]}}}"#
+        try receive(invoke, event: .start)
+        try AgentHookAction.resolve(data: Data(invoke.utf8), requestedState: nil, subagentEvent: .start)
+            .apply(for: sibling, pid: getpid(), directoryURL: directory)
+
+        try receive(#"{"toolCall":{"name":"manage_subagents","args":{"Action":"kill","ConversationIds":["a"]}}}"#, event: .stop)
+        XCTAssertNil(try child("a"))
+        XCTAssertNotNil(try child("b"))
+        try receive(#"{"toolCall":{"name":"manage_subagents","args":{"Action":"kill_all"}}}"#, event: .stop)
+        XCTAssertNil(try child("b"))
+        XCTAssertNil(parent)
+        let siblingFile = try XCTUnwrap(AgentSubagentFiles.fileURL(for: sibling, agentID: "b", directoryURL: directory))
+        XCTAssertNotNil(AgentSubagentFiles.load(from: siblingFile))
+    }
+
+    func testStaleActivityAndStopsFromAnotherProcessCannotOverwriteChild() throws {
+        try receive(#"{"hook_event_name":"SubagentStart","agent_id":"one","agent_type":"Explore"}"#, event: .start)
+        let original = try XCTUnwrap(child("one"))
+        try receive(#"{"hook_event_name":"PermissionRequest","agent_id":"one"}"#, state: .waiting, offset: -2)
+        for action in [AgentHookAction.update("one", .working), .stop(["one"])] {
+            try action.apply(for: workstream, pid: getpid() + 1, now: now.addingTimeInterval(1), directoryURL: directory)
+        }
+        XCTAssertEqual(try child("one"), original)
+    }
+
+    func testConcurrentActivityCannotResurrectStoppedChild() throws {
+        try receive(#"{"hook_event_name":"SubagentStart","agent_id":"one","agent_type":"Explore"}"#, event: .start)
+        let actions = [AgentHookAction.update("one", .requestedApproval), .stop(["one"])]
+        let id = workstream
+        let stateDirectory = directory
+        let timestamp = now.addingTimeInterval(1)
+        DispatchQueue.concurrentPerform(iterations: actions.count) { index in
+            do {
+                try actions[index].apply(for: id, pid: getpid(), now: timestamp, directoryURL: stateDirectory)
+            } catch {
+                XCTFail("Concurrent hook failed: \(error)")
+            }
+        }
+        XCTAssertNil(try child("one"))
+        XCTAssertNil(parent)
+    }
+
+    func testMalformedOrUnidentifiedHooksCannotCreateOrClearAgentState() throws {
+        try receive(#"{"hook_event_name":"SubagentStart","agent_id":"known","agent_type":"Plan"}"#, event: .start)
+        for payload in [
+            "", "{", #"{"hook_event_name":"UserPromptSubmit","agent_id":"new","agent_type":"X"}"#,
+            #"{"hook_event_name":"SubagentStart","agent_id":"*","agent_type":"X"}"#,
+            #"{"hook_event_name":"SubagentStart","session_id":"parent","agent_id":"parent","agent_type":"X"}"#,
+            #"{"hook_event_name":"SubagentStart","agent_id":"new","agent_type":"  "}"#,
+            #"{"toolCall":{"name":"invoke_subagent","args":{"Role":"Research"}}}"#,
+            #"{"toolCall":{"name":"invoke_subagent","args":{"Role":"Research"}},"result":"unrelated 11111111-2222-3333-4444-555555555555"}"#,
+        ] {
+            XCTAssertEqual(AgentHookAction.resolve(data: Data(payload.utf8), requestedState: nil, subagentEvent: .start), .ignore)
+        }
+        for payload in [
+            "{", #"{"hook_event_name":"SubagentStop"}"#, #"{"agent_id":null}"#,
+            #"{"agent_id":"*"}"#, #"{"agent_id":"unknown"}"#, #"{"rootConversationId":"incomplete"}"#,
+        ] {
+            try receive(payload, state: .idle)
+        }
+        try receive(#"{"hook_event_name":"SubagentStop","agent_id":"*"}"#, event: .stop)
+        try receive(#"{"toolCall":{"name":"manage_subagents","args":{"Action":"kill","ConversationIds":["*"]}}}"#, event: .stop)
+        XCTAssertNil(parent)
+        XCTAssertNotNil(try child("known"))
+    }
+}
+
 @MainActor
 final class AgentStateStoreTests: XCTestCase {
     private var tempDir: URL!
@@ -642,8 +834,43 @@ final class AgentStateStoreTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
 
         XCTAssertEqual(store.agentState(for: id), .working)
+        XCTAssertEqual(store.mainAgentState(for: id), .idle)
         XCTAssertEqual(store.activeSubagentCount(for: id), 2)
         XCTAssertEqual(store.activeSubagents(for: id).map(\.agentID), ["agent-one", "agent-two"])
+        XCTAssertEqual(store.activeSubagents(for: id, cli: .claude, version: nil).count, 2)
+        XCTAssertTrue(store.activeSubagents(for: id, cli: .codex, version: "0.180.0").isEmpty)
+    }
+
+    func testAgentTabUpdatesWithoutCountChangeAndHidesUnsupportedClients() throws {
+        let id = UUID()
+        let store = AgentStateStore(directoryURL: tempDir)
+        XCTAssertTrue(waitUntil { store.hasCompletedInitialScan })
+        XCTAssertNil(store.agentState(for: id))
+        XCTAssertTrue(store.activeSubagents(for: id, cli: .codex, version: "0.180.0").isEmpty)
+
+        let start = AgentHookAction.start([AgentSubagentHookInput(agentID: "child", agentType: "worker")], .codex)
+        try start.apply(for: id, pid: getpid(), directoryURL: tempDir)
+        store.refresh()
+        XCTAssertTrue(waitUntil { store.activeSubagents(for: id, cli: .codex, version: "0.180.0").count == 1 })
+        XCTAssertNil(store.mainAgentState(for: id))
+        XCTAssertEqual(store.agentState(for: id), .working)
+        for cli in [CodingCLI.claude, .agy, .opencode, .pi] {
+            XCTAssertTrue(store.activeSubagents(for: id, cli: cli, version: "0.180.0").isEmpty)
+        }
+        XCTAssertTrue(store.activeSubagents(for: id, cli: .codex, version: nil).isEmpty)
+
+        try AgentHookAction.update("child", .requestedApproval).apply(for: id, pid: getpid(), directoryURL: tempDir)
+        store.refresh()
+        XCTAssertTrue(waitUntil {
+            store.activeSubagents(for: id, cli: .codex, version: "0.180.0").first?.activity == .requestedApproval
+        })
+        XCTAssertEqual(store.activeSubagentCount(for: id), 1)
+        XCTAssertNil(store.mainAgentState(for: id))
+
+        try AgentHookAction.stop(["child"]).apply(for: id, pid: getpid(), directoryURL: tempDir)
+        store.refresh()
+        XCTAssertTrue(waitUntil { store.activeSubagentCount(for: id) == 0 })
+        XCTAssertNil(store.agentState(for: id))
     }
 
     func testWaitingMainAgentRemainsActionableWhileSubagentRuns() throws {
@@ -670,6 +897,16 @@ final class AgentStateStoreTests: XCTestCase {
 
         XCTAssertEqual(store.agentState(for: id), .idle)
         XCTAssertEqual(store.activeSubagentCount(for: id), 0)
+    }
+
+    func testSubagentFromAnotherLiveProcessDoesNotAttachToNewParent() throws {
+        let id = UUID()
+        try writeSnapshot(.idle, pid: getppid(), for: id)
+        try writeSubagent(workstreamID: id, agentID: "previous", pid: getpid())
+        let store = AgentStateStore(directoryURL: tempDir)
+        XCTAssertTrue(waitUntil { store.hasCompletedInitialScan })
+        XCTAssertEqual(store.agentState(for: id), .idle)
+        XCTAssertTrue(store.activeSubagents(for: id).isEmpty)
     }
 
     func testWatcherReattachesAfterDirectoryReplacement() throws {

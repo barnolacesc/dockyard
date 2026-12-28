@@ -107,6 +107,7 @@ enum CodexSession {
     {
         guard data.count <= AgentSubagentHookInput.maximumInputBytes,
               let input = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              input["agent_id"] == nil,
               let rawID = input["session_id"] as? String, let threadID = UUID(uuidString: rawID),
               let cwd = input["cwd"] as? String,
               canonicalDirectory(cwd) == canonicalDirectory(workingDirectory),

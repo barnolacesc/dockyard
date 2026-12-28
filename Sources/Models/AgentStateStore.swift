@@ -20,7 +20,7 @@ final class AgentStateStore: ObservableObject, @unchecked Sendable {
     @Published private(set) var chromeActiveWorkstreamIDs = Set<UUID>()
     @Published private(set) var activeSubagentCounts: [UUID: Int] = [:]
     @Published private(set) var activeSubagentsByWorkstreamID: [UUID: [AgentSubagentSnapshot]] = [:]
-    private(set) var snapshots: [UUID: AgentStateSnapshot] = [:]
+    @Published private(set) var snapshots: [UUID: AgentStateSnapshot] = [:]
     private(set) var decayedWorkstreamIDs = Set<UUID>()
     private(set) var hasCompletedInitialScan = false
 
@@ -135,6 +135,15 @@ final class AgentStateStore: ObservableObject, @unchecked Sendable {
         states[workstreamID]
     }
 
+    /// The workstream can be working solely because a child is active.
+    /// A parent row needs independent, fresh evidence.
+    func mainAgentState(for workstreamID: UUID, now: Date = Date()) -> AgentState? {
+        guard let snapshot = snapshots[workstreamID],
+              Self.decayedState(snapshot, now: now) == snapshot.state
+        else { return nil }
+        return snapshot.state
+    }
+
     func stateUpdatedAt(for workstreamID: UUID) -> Date? {
         stateUpdatedAt[workstreamID]
     }
@@ -149,6 +158,19 @@ final class AgentStateStore: ObservableObject, @unchecked Sendable {
 
     func activeSubagents(for workstreamID: UUID) -> [AgentSubagentSnapshot] {
         activeSubagentsByWorkstreamID[workstreamID, default: []]
+    }
+
+    func activeSubagents(for workstreamID: UUID, cli: CodingCLI, version: String?) -> [AgentSubagentSnapshot] {
+        guard let active = activeSubagentsByWorkstreamID[workstreamID],
+              let source = cli.capabilities.subagentHookSource(forVersion: version)
+        else { return [] }
+        return active.filter { snapshot in
+            // Only Claude and Antigravity produced legacy snapshots.
+            snapshot.source.map { $0 == source } ?? (source != .codex)
+        }.sorted {
+            // Surface requests even in the sidebar's four-row preview.
+            $0.lastEventIsRequest && !$1.lastEventIsRequest
+        }
     }
 
     /// Synchronous rescan of the directory. Tests call this directly so they
@@ -167,7 +189,9 @@ final class AgentStateStore: ObservableObject, @unchecked Sendable {
             let didChangeStates = self.states != next.states
                 || self.snapshots != next.snapshots
                 || self.decayedWorkstreamIDs != next.decayedWorkstreamIDs
-            self.snapshots = next.snapshots
+            if snapshots != next.snapshots {
+                snapshots = next.snapshots
+            }
             self.decayedWorkstreamIDs = next.decayedWorkstreamIDs
             if self.states != next.states {
                 self.states = next.states
@@ -217,7 +241,6 @@ final class AgentStateStore: ObservableObject, @unchecked Sendable {
                 else {
                     continue
                 }
-                result.activeSubagentCounts[snapshot.workstreamID, default: 0] += 1
                 result.activeSubagentsByWorkstreamID[snapshot.workstreamID, default: []].append(snapshot)
                 continue
             }
@@ -235,26 +258,27 @@ final class AgentStateStore: ObservableObject, @unchecked Sendable {
                 result.chromeActiveWorkstreamIDs.insert(id)
             }
         }
-        for (workstreamID, count) in result.activeSubagentCounts where count > 0 {
-            if result.states[workstreamID] != .waiting {
-                result.states[workstreamID] = .working
-                result.decayedWorkstreamIDs.remove(workstreamID)
-            }
-            if let newestSubagent = result.activeSubagentsByWorkstreamID[workstreamID]?.map(\.updatedAt).max() {
-                if let existing = result.stateUpdatedAt[workstreamID] {
-                    result.stateUpdatedAt[workstreamID] = max(existing, newestSubagent)
-                } else {
-                    result.stateUpdatedAt[workstreamID] = newestSubagent
-                }
-            }
-        }
-        for workstreamID in result.activeSubagentsByWorkstreamID.keys {
-            result.activeSubagentsByWorkstreamID[workstreamID]?.sort {
+        for (workstreamID, children) in result.activeSubagentsByWorkstreamID {
+            // A previous launch may still be alive when the workstream is
+            // reopened. Only group hooks written by the same client process.
+            let parentPID = result.snapshots[workstreamID]?.pid
+            let current = children.filter { parentPID == nil || $0.pid == parentPID }.sorted {
                 if $0.agentType == $1.agentType {
                     return $0.agentID < $1.agentID
                 }
                 return $0.agentType < $1.agentType
             }
+            guard let newest = current.map(\.updatedAt).max() else {
+                result.activeSubagentsByWorkstreamID.removeValue(forKey: workstreamID)
+                continue
+            }
+            result.activeSubagentsByWorkstreamID[workstreamID] = current
+            result.activeSubagentCounts[workstreamID] = current.count
+            if result.states[workstreamID] != .waiting {
+                result.states[workstreamID] = .working
+                result.decayedWorkstreamIDs.remove(workstreamID)
+            }
+            result.stateUpdatedAt[workstreamID] = max(result.stateUpdatedAt[workstreamID] ?? newest, newest)
         }
         return result
     }
