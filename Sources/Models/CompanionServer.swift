@@ -555,17 +555,17 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
         let server = HTTPServer(port: UInt16(targetPort))
         self.server = server
 
-        Self.configureRoutes(on: server)
-
         serverTask = Task { [server] in
             do {
-                try await server.run()
+                try await Self.runConfiguredServer(server)
             } catch {
                 if !(error is CancellationError) {
                     NSLog("[Dockyard] Companion server error: \(error.localizedDescription)")
                 }
             }
             DispatchQueue.main.async {
+                // A stopped listener may finish after a replacement has started.
+                guard CompanionServer.shared.server === server else { return }
                 Self.revokeBrowserControl()
                 CompanionServer.shared.isRunning = false
             }
@@ -605,8 +605,10 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
 
     // MARK: - Route Configuration
 
-    static func configureRoutes(on server: HTTPServer) {
-        Task {
+    /// A reconnect can be the first request. Listening before the last route
+    /// is installed makes a valid request look like an unknown endpoint.
+    static func runConfiguredServer(_ server: HTTPServer) async throws {
+        func configureRoutes() async {
             // Static PWA Files
             await server.appendRoute("GET /") { request in
                 handleIndexHTML(request)
@@ -942,6 +944,11 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
                 return try await wsHTTPHandler.handleRequest(request)
             }
         }
+
+        try Task.checkCancellation()
+        await configureRoutes()
+        try Task.checkCancellation()
+        try await server.run()
     }
 
     // MARK: - Handlers
