@@ -239,6 +239,112 @@ enum SourceUpdateBuildMode {
     }
 }
 
+/// The sidebar keeps its action even when the corresponding notice is deferred.
+enum SourceUpdate: Equatable {
+    case release(String)
+    case commits(Int)
+    case readyToRestart
+
+    /// Also used as the VoiceOver value of the sidebar controls after Later.
+    var summary: String {
+        switch self {
+        case let .release(tag):
+            String(format: NSLocalizedString("Release %@ Available", comment: "Source update version"), tag)
+        case .commits(1):
+            NSLocalizedString("1 new commit on main.", comment: "Source update count")
+        case let .commits(count):
+            String(format: NSLocalizedString("%ld new commits on main.", comment: "Source update count"), count)
+        case .readyToRestart:
+            NSLocalizedString("Update Ready", comment: "Source update installed and awaiting restart")
+        }
+    }
+}
+
+struct SourceUpdateState {
+    private let defaults: UserDefaults
+    private let appCommit: String
+    private let previouslyDeferredCommits: String?
+    private static let deferredReleaseKey = "dockyard.deferredSourceRelease"
+    private static let deferredCommitsKey = "dockyard.deferredSourceCommits"
+
+    private(set) var current: SourceUpdate?
+    private(set) var isInstalling = false
+    private var deferredRelease: String?
+    private var deferredMainThisSession = false
+    private var deferredRestart = false
+
+    init(defaults: UserDefaults, appCommit: String) {
+        self.defaults = defaults
+        self.appCommit = appCommit
+        deferredRelease = defaults.string(forKey: Self.deferredReleaseKey)
+        previouslyDeferredCommits = defaults.string(forKey: Self.deferredCommitsKey)
+    }
+
+    var notice: SourceUpdate? {
+        guard !isInstalling, let current else { return nil }
+        switch current {
+        case let .release(tag):
+            return deferredRelease == tag ? nil : current
+        case let .commits(count):
+            let deferred = deferredMainThisSession || previouslyDeferredCommits == "\(appCommit):\(count)"
+            return deferred ? nil : current
+        case .readyToRestart:
+            return deferredRestart ? nil : current
+        }
+    }
+
+    var canInstall: Bool {
+        current != nil && current != .readyToRestart && !isInstalling
+    }
+
+    mutating func checked(releaseTag: String?, commitsAhead: Int) {
+        guard !isInstalling, current != .readyToRestart else { return }
+        if let releaseTag {
+            current = .release(releaseTag)
+        } else if commitsAhead > 0 {
+            current = .commits(commitsAhead)
+        } else {
+            current = nil
+        }
+    }
+
+    mutating func dismiss() {
+        guard let notice else { return }
+        switch notice {
+        case let .release(tag):
+            deferredRelease = tag
+            defaults.set(tag, forKey: Self.deferredReleaseKey)
+        case let .commits(count):
+            // A busy main branch should not produce a new prompt on every poll.
+            deferredMainThisSession = true
+            defaults.set("\(appCommit):\(count)", forKey: Self.deferredCommitsKey)
+        case .readyToRestart:
+            // The installed bundle takes effect on the next launch.
+            deferredRestart = true
+        }
+    }
+
+    mutating func beginInstall() -> Bool {
+        guard canInstall else { return false }
+        isInstalling = true
+        return true
+    }
+
+    mutating func finishInstall(succeeded: Bool) {
+        guard isInstalling else { return }
+        isInstalling = false
+        if succeeded {
+            current = .readyToRestart
+            defaults.set(appCommit, forKey: WhatsNewGate.pendingSourceUpdateCommitKey)
+        } else if case let .release(tag) = current {
+            // After a failure, keep retry in the sidebar without repeating the notice.
+            deferredRelease = tag
+        } else {
+            deferredMainThisSession = true
+        }
+    }
+}
+
 /// Confirm only when a running terminal job or an unverified agent could be interrupted.
 struct UpdateRestartImpact: Equatable {
     var activeAgents: Set<UUID> = []
@@ -302,19 +408,42 @@ final class AppUpdater: ObservableObject {
         return .releases
     }
 
-    @Published var commitsAhead: Int = 0
-    @Published var availableReleaseTag: String? = nil
+    @Published private var update = SourceUpdateState(defaults: .standard, appCommit: AppCommit.hash)
     @Published var isChecking: Bool = false
-    @Published private(set) var isUpdating = false
-    @Published private(set) var isUpdateReady = false
     @Published private(set) var isPreparingRestart = false
-    /// Set once per session when an update is first detected, so the UI can surface a
-    /// one-time prompt instead of silently showing a small button.
-    @Published var shouldPromptUpdate: Bool = false
-    @Published var shouldPromptUpdateReady: Bool = false
+
+    var notice: SourceUpdate? {
+        update.notice
+    }
+
+    var updateSummary: String {
+        update.current?.summary ?? ""
+    }
+
+    var isUpdating: Bool {
+        update.isInstalling
+    }
+
+    var isUpdateReady: Bool {
+        update.current == .readyToRestart
+    }
 
     var hasUpdate: Bool {
-        availableReleaseTag != nil || commitsAhead > 0
+        update.canInstall
+    }
+
+    var commitsAhead: Int {
+        guard case let .commits(count) = update.current else { return 0 }
+        return count
+    }
+
+    var availableReleaseTag: String? {
+        guard case let .release(tag) = update.current else { return nil }
+        return tag
+    }
+
+    func dismissNotice() {
+        update.dismiss()
     }
 
     var isSourceBuild: Bool {
@@ -324,7 +453,6 @@ final class AppUpdater: ObservableObject {
         return FileManager.default.fileExists(atPath: gitPath)
     }
 
-    private var hasPromptedThisSession = false
     private var updateTask: Task<Void, Never>?
     private var activeCheckTask: Task<Void, Never>?
     private var currentCheckID = UUID()
@@ -352,7 +480,8 @@ final class AppUpdater: ObservableObject {
     func setChannel(_ channel: UpdateChannel) {
         UserDefaults.standard.set(channel.rawValue, forKey: Self.channelStorageKey)
         UserDefaults.standard.set(channel == .mainCommits, forKey: "dockyard.bleedingEdge")
-        hasPromptedThisSession = false
+        // Never offer the previous channel's target while checking the new one.
+        update.checked(releaseTag: nil, commitsAhead: 0)
         if isChecking {
             hasPendingChannelCheck = true
             activeCheckTask?.cancel()
@@ -411,23 +540,13 @@ final class AppUpdater: ObservableObject {
             }
 
             guard !Task.isCancelled, self.currentCheckID == checkID else { return }
-            self.commitsAhead = count ?? 0
-            self.availableReleaseTag = tag
-
-            let hasNewUpdate = (tag != nil) || ((count ?? 0) > 0)
-            if !hasNewUpdate {
-                self.shouldPromptUpdate = false
-            } else if !self.hasPromptedThisSession {
-                self.hasPromptedThisSession = true
-                self.shouldPromptUpdate = true
-            }
+            self.update.checked(releaseTag: tag, commitsAhead: count ?? 0)
         }
     }
 
     func applyUpdate() {
-        guard !isUpdating, !isUpdateReady else { return }
-        isUpdating = true
-        shouldPromptUpdate = false
+        guard update.beginInstall() else { return }
+        activeCheckTask?.cancel()
         let path = AppCommit.sourcePath
         // Keep the running process alive until the replacement bundle is completely ready.
         // Killing and reopening from inside the worker races Launch Services and prevents the
@@ -481,17 +600,8 @@ final class AppUpdater: ObservableObject {
                     return false
                 }
             }.value
-            isUpdating = false
-            if succeeded {
-                commitsAhead = 0
-                availableReleaseTag = nil
-                isUpdateReady = true
-                shouldPromptUpdateReady = true
-                UserDefaults.standard.set(
-                    AppCommit.hash,
-                    forKey: WhatsNewGate.pendingSourceUpdateCommitKey
-                )
-            } else {
+            update.finishInstall(succeeded: succeeded)
+            if !succeeded {
                 let alert = NSAlert()
                 alert.messageText = NSLocalizedString("Update failed", comment: "Source update failure title")
                 alert.informativeText = String(

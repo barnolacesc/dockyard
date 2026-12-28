@@ -655,7 +655,8 @@ struct ProjectSidebar: View {
                 .frame(minHeight: 30)
             }
             .pressable()
-            .accessibilityLabel(restart ? action : updateTitle)
+            .accessibilityLabel(restart ? Text("Restart to Apply") : Text("Install in Background"))
+            .accessibilityValue(appUpdater.updateSummary)
             .help(updateHelp)
         } else {
             SidebarBottomButton(icon: "arrow.clockwise") {
