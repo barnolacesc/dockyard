@@ -107,7 +107,9 @@ JavaScript or external resources.
 
 1. Open that page in the workstream’s Agent Browser. On the phone, type a
    draft in the same task and switch to **Browser**. Check the source and port.
-2. Request control. Confirm the Mac still has control and phone input is
+2. Request control. With a long workstream name, narrow the Mac window and
+   check that every digit of the port, the six-character code and both actions
+   remain visible. Confirm the agent still has control and phone input is
    unavailable until the matching request is approved on the Mac.
 3. After approval, refresh and tap the disclosure using **Choose a point**.
    One action should be consumed. Refresh again and check that **Opened** is
