@@ -65,7 +65,7 @@ async function mobilePage(browser) {
     const request = route.request();
     const url = new URL(request.url());
     const resource = url.pathname;
-    if (['/', '/app.js', '/app.css'].includes(resource)) {
+    if (['/', '/app.js', '/continuity.js', '/app.css'].includes(resource)) {
       const file = resource === '/' ? 'index.html' : resource.slice(1);
       return route.fulfill({ path: path.join(web, file) });
     }
@@ -540,7 +540,10 @@ mobileTest('dictation belongs to one draft, even if Safari returns a late result
   await page.tap('#mic-btn');
   assert.ok(await page.isEnabled('#send-btn'));
   await page.tap('#mic-btn');
+  await page.waitForSelector('#mic-btn[aria-pressed="true"]');
   await page.tap('#back-inbox-btn');
+  // WebKit can return from tap before history.back() has delivered hashchange.
+  await page.waitForSelector('.inbox-card');
   assert.ok(await page.evaluate(() => currentDictation.aborted));
   await page.locator('.inbox-terminal').last().tap();
   await page.evaluate(() => currentDictation.transcribe('This belongs to a different workstream'));
@@ -824,4 +827,234 @@ mobileTest('a notification opens its task on launch, on resume and after reconne
   await page.tap('#back-inbox-btn');
   await page.waitForSelector('#view-home');
   assert.equal(new URL(page.url()).hash, '');
+});
+
+mobileTest('Mac handoff happens once and reconnect, relaunch and Back respect the phone choice', async (page, fixture) => {
+  fixture.status.activeWorkstreamId = secondId;
+  await page.reload();
+  await page.waitForSelector('#panel-terminal');
+  assert.equal(await page.innerText('#current-ws-name'), 'Another task');
+  await page.tap('#tab-overview');
+  await page.fill('#prompt-input', 'Still drafting\nnext line');
+  fixture.status.activeWorkstreamId = id;
+  let online = false;
+  await page.route('**/api/status', route => route.fulfill(online ? { json: fixture.status } : { status: 503 }));
+  await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+  await page.waitForSelector('#connection-banner.offline');
+  assert.match(await page.innerText('#connection-banner-text'), /Last confirmed/);
+  online = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.waitForSelector('#connection-banner', { state: 'hidden' });
+  assert.equal(await page.inputValue('#prompt-input'), 'Still drafting\nnext line');
+  await page.goto('http://companion.test/?home-screen=1');
+  await page.waitForSelector('#panel-overview');
+  assert.equal(await page.innerText('#current-ws-name'), 'Another task');
+  assert.equal(await page.inputValue('#prompt-input'), 'Still drafting\nnext line');
+  await page.tap('#back-inbox-btn');
+  await page.tap('[data-filter="working"]');
+  await page.reload();
+  await page.waitForSelector('.inbox-card');
+  assert.equal(await page.getAttribute('[data-filter="working"]', 'aria-selected'), 'true');
+  assert.match(await page.innerText('.inbox-card[data-workstream-id="' + id + '"]'), /Selected on Mac/);
+  assert.deepEqual(fixture.inputs, []);
+});
+
+mobileTest('waking with an open socket keeps decisions disabled until the Mac confirms the task', async (page, fixture) => {
+  Object.assign(fixture.status.projects[0].workstreams[0], {
+    agentState: 'waiting', capabilities: { supportsLivePermissionControl: true }
+  });
+  await page.reload();
+  await page.locator('.inbox-card').first().tap();
+  await page.waitForSelector('#btn-approve:enabled');
+  await page.fill('#prompt-input', 'Pending review');
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/status', async route => {
+    await gate;
+    await route.fulfill({ json: fixture.status });
+  });
+  fixture.status.activeWorkstreamId = secondId;
+  await page.evaluate(() => {
+    const now = Date.now;
+    Date.now = () => now() + 30000;
+    const event = new Event('pageshow');
+    Object.defineProperty(event, 'persisted', { value: true });
+    window.dispatchEvent(event);
+  });
+  await page.waitForSelector('#connection-pill.stale');
+  assert.match(await page.innerText('#connection-banner-text'), /last confirmed/);
+  assert.ok(await page.isDisabled('#btn-approve'));
+  release();
+  await page.waitForSelector('#btn-approve:enabled');
+  assert.equal(new URL(page.url()).hash, '#task/' + id);
+  assert.equal(await page.inputValue('#prompt-input'), 'Pending review');
+  assert.deepEqual(fixture.inputs, []);
+});
+
+mobileTest('a queued notification wins after reconnect without moving the draft or falling back to another task', async (page, fixture) => {
+  await installPushFixture(page, fixture);
+  await page.locator('.inbox-card').first().tap();
+  await page.fill('#prompt-input', 'Draft for the first task');
+  let online = false;
+  await page.route('**/api/status', route => route.fulfill(online ? { json: fixture.status } : { status: 503 }));
+  await page.evaluate(workstreamId => {
+    window.dispatchEvent(new Event('offline'));
+    navigator.serviceWorker.dispatchEvent(new MessageEvent('message', {
+      data: { type: 'dockyard_open_workstream', workstreamId }
+    }));
+  }, secondId.toUpperCase());
+  await page.waitForSelector('#connection-banner.offline');
+  assert.equal(new URL(page.url()).hash, '#task/' + secondId);
+  fixture.status.activeWorkstreamId = id;
+  online = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.waitForSelector('#panel-terminal');
+  assert.equal(await page.innerText('#current-ws-name'), 'Another task');
+  assert.equal(await page.inputValue('#prompt-input'), '');
+  await page.fill('#prompt-input', 'Draft for second');
+  fixture.status.projects[0].workstreams.pop();
+  await page.goto('https://companion.test/?removed=1#task-' + secondId);
+  await page.waitForSelector('.inbox-card');
+  assert.equal(new URL(page.url()).hash, '');
+  assert.ok(await page.isHidden('#view-task'));
+  await page.locator('.inbox-card').first().tap();
+  assert.equal(await page.inputValue('#prompt-input'), 'Draft for the first task');
+  assert.equal(await page.evaluate(key => localStorage.getItem('dockyard_draft_v1_' + key), secondId), 'Draft for second');
+  assert.deepEqual(fixture.inputs, []);
+});
+
+mobileTest('read and mute persist via the Mac and a manual unread survives reload and heartbeats', async (page, fixture) => {
+  const task = fixture.status.projects[0].workstreams[0];
+  task.agentState = 'waiting';
+  task.inbox = { turn: 'waiting:1', unread: true, muted: false, failed: false };
+  const changes = [];
+  await page.route('**/workstreams/*/inbox', route => {
+    const request = route.request();
+    const change = request.postDataJSON();
+    changes.push([request.method(), new URL(request.url()).pathname, change]);
+    Object.assign(task.inbox, change);
+    return route.fulfill({ json: task.inbox });
+  });
+  await page.reload();
+  await page.tap('.inbox-options');
+  await page.getByRole('button', { name: 'Mute on Mac and phone', exact: true }).tap();
+  await page.waitForSelector('.inbox-flags');
+  await page.getByRole('button', { name: 'Mark as read', exact: true }).tap();
+  await page.waitForSelector('.unread-indicator', { state: 'hidden' });
+  await page.reload();
+  await page.waitForSelector('.inbox-flags');
+  assert.match(await page.innerText('.inbox-flags'), /Muted/);
+  assert.equal(await page.locator('.unread-indicator').count(), 0);
+  await page.locator('.inbox-card').first().tap();
+  await page.tap('#tab-overview');
+  await page.getByRole('button', { name: 'Mark as unread', exact: true }).tap();
+  await page.getByRole('button', { name: 'Mark as read', exact: true }).waitFor();
+  await page.reload();
+  await page.waitForSelector('#panel-overview');
+  await page.waitForResponse('**/api/status');
+  assert.ok(await page.getByRole('button', { name: 'Mark as read', exact: true }).isVisible());
+  task.inbox.muted = false;
+  await page.getByRole('button', { name: 'Mute on Mac and phone', exact: true }).waitFor();
+  await page.tap('#back-inbox-btn');
+  await page.waitForSelector('.unread-indicator');
+  assert.equal(await page.locator('.inbox-flags').count(), 0);
+  const url = '/api/workstreams/' + id + '/inbox';
+  assert.deepEqual(changes, [
+    ['PUT', url, { muted: true }],
+    ['PUT', url, { unread: false, turn: 'waiting:1' }],
+    ['PUT', url, { unread: true, turn: 'waiting:1' }]
+  ]);
+  assert.deepEqual(fixture.inputs, []);
+});
+
+mobileTest('a stale or unsuccessful read and mute are never reported as confirmed', async (page, fixture) => {
+  const task = fixture.status.projects[0].workstreams[0];
+  task.inbox = { turn: 'waiting:1', unread: true, muted: false };
+  task.agentState = 'waiting';
+  await page.route('**/workstreams/*/inbox', route => {
+    task.inbox.turn = 'waiting:2';
+    const status = 'muted' in route.request().postDataJSON() ? 503 : 409;
+    return route.fulfill({ status, json: task.inbox });
+  });
+  await page.reload();
+  await page.tap('.inbox-options');
+  await page.getByRole('button', { name: 'Mark as read', exact: true }).tap();
+  await page.waitForFunction(() => document.getElementById('usage-toast')?.textContent.includes('task changed'));
+  await page.getByRole('button', { name: 'Mute on Mac and phone', exact: true }).tap();
+  await page.waitForFunction(() => document.getElementById('usage-toast')?.textContent.includes('not confirm'));
+  assert.ok(await page.isVisible('.unread-indicator'));
+  assert.ok(await page.getByRole('button', { name: 'Mute on Mac and phone', exact: true }).isVisible());
+  assert.deepEqual(fixture.inputs, []);
+});
+
+mobileTest('a notification during a send isolates pending state, drafts and delivery by workstream', async (page, fixture) => {
+  await installPushFixture(page, fixture);
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route('**/workstreams/' + id + '/input', async route => {
+    fixture.inputs.push(route.request().postDataJSON());
+    await gate;
+    await route.fulfill({ json: { delivered: true } });
+  });
+  await page.locator('.inbox-card').first().tap();
+  await page.fill('#prompt-input', 'Message for the first task');
+  await Promise.all([page.waitForRequest('**/input'), page.tap('#send-btn')]);
+  await page.waitForSelector('#composer-status-banner.pending');
+  await page.evaluate(workstreamId => {
+    navigator.serviceWorker.dispatchEvent(new MessageEvent('message', {
+      data: { type: 'dockyard_open_workstream', workstreamId }
+    }));
+  }, secondId);
+  await page.waitForFunction(() => document.getElementById('current-ws-name').textContent === 'Another task');
+  await page.fill('#prompt-input', 'New draft');
+  assert.ok(await page.isEnabled('#send-btn'));
+  assert.ok(await page.isHidden('#composer-status-banner'));
+  release();
+  await page.waitForFunction(key => localStorage.getItem('dockyard_draft_v1_' + key) === null, id);
+  assert.equal(await page.inputValue('#prompt-input'), 'New draft');
+  assert.equal(new URL(page.url()).hash, '#task/' + secondId);
+  assert.deepEqual(fixture.inputs.map(input => input.text), ['Message for the first task']);
+});
+
+mobileTest('retrying a late failure sends the original message and preserves the next draft', async (page, fixture) => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route('**/input', async route => {
+    fixture.inputs.push(route.request().postDataJSON());
+    await gate;
+    await route.fulfill({ status: 409, json: { delivered: false } });
+  }, { times: 1 });
+  await page.locator('.inbox-card').first().tap();
+  await page.fill('#prompt-input', 'Original message');
+  await Promise.all([page.waitForRequest('**/input'), page.tap('#send-btn')]);
+  await page.waitForSelector('#composer-status-banner.pending');
+  await page.fill('#prompt-input', 'New draft');
+  release();
+  await page.waitForSelector('#composer-retry-btn');
+  await Promise.all([page.waitForResponse('**/input'), page.tap('#composer-retry-btn')]);
+  await page.waitForSelector('#send-btn[aria-busy="false"]');
+  assert.equal(fixture.inputs.length, 2);
+  assert.equal(fixture.inputs[0].text, 'Original message');
+  assert.deepEqual(fixture.inputs[1], fixture.inputs[0]);
+  assert.equal(await page.inputValue('#prompt-input'), 'New draft');
+  assert.equal(await page.evaluate(key => localStorage.getItem('dockyard_draft_v1_' + key), id), 'New draft');
+});
+
+mobileTest('a pending reply after reload stays unconfirmed until explicitly retried with its original ID', async (page, fixture) => {
+  await page.locator('.inbox-card').first().tap();
+  await page.fill('#prompt-input', 'Check this');
+  await page.evaluate(key => sessionStorage.setItem('dockyard_reply_outbox_v1', JSON.stringify({
+    [key]: [{
+      label: 'Check this', status: 'pending', clientMessageId: 'original-1',
+      retryPayload: { type: 'input', text: 'Check this' }
+    }]
+  })), id);
+  await page.reload();
+  await page.waitForSelector('#composer-status-banner');
+  assert.match(await page.innerText('#composer-status-text'), /unconfirmed/);
+  assert.equal(await page.inputValue('#prompt-input'), 'Check this');
+  assert.deepEqual(fixture.inputs, []);
+  await Promise.all([page.waitForResponse('**/input'), page.tap('#send-btn')]);
+  assert.deepEqual(fixture.inputs, [{ text: 'Check this', pressEnter: true, clientMessageId: 'original-1' }]);
+  await page.waitForSelector('#composer-status-banner', { state: 'hidden' });
 });

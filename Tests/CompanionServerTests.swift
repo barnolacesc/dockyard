@@ -618,6 +618,10 @@ final class CompanionServerTests: XCTestCase {
             XCTAssertEqual(http.value(forHTTPHeaderField: "Cache-Control"), "no-cache")
             XCTAssertTrue(String(decoding: script, as: UTF8.self).contains("notificationclick"))
             XCTAssertFalse(String(decoding: script, as: UTF8.self).contains(token))
+            let (continuity, client) = try await URLSession.shared.data(from: baseURL.appendingPathComponent("continuity.js"))
+            XCTAssertEqual(client.mimeType, "application/javascript")
+            XCTAssertTrue(String(decoding: continuity, as: UTF8.self).contains("DockyardContinuity"))
+            XCTAssertFalse(String(decoding: continuity, as: UTF8.self).contains(token))
         }
     }
 
@@ -1158,11 +1162,14 @@ final class CompanionServerTests: XCTestCase {
             defaultAgentRaw: "claude",
             defaultBypass: false,
             modelUsage: [],
+            activeWorkstreamID: codexWS.id,
+            inbox: [claudeWS.id: .init(turn: "waiting:1", unread: false, muted: true, failed: false)],
             now: now
         )
 
         let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         XCTAssertEqual(json["type"] as? String, "snapshot")
+        XCTAssertEqual(json["activeWorkstreamId"] as? String, codexWS.id.uuidString.lowercased())
         XCTAssertNotNil(json["generatedAt"] as? String)
 
         let host = try XCTUnwrap(json["host"] as? [String: Any])
@@ -1182,6 +1189,10 @@ final class CompanionServerTests: XCTestCase {
 
         // 1. Claude waiting with verified subagent and task description
         let claudeJSON = try XCTUnwrap(byID[claudeWS.id.uuidString.lowercased()])
+        let inbox = try XCTUnwrap(claudeJSON["inbox"] as? [String: Any])
+        XCTAssertEqual(inbox["turn"] as? String, "waiting:1")
+        XCTAssertEqual(inbox["unread"] as? Bool, false)
+        XCTAssertEqual(inbox["muted"] as? Bool, true)
         XCTAssertEqual(claudeJSON["agentState"] as? String, "waiting")
         XCTAssertEqual(claudeJSON["hasLiveAgent"] as? Bool, true)
         XCTAssertEqual(claudeJSON["tmuxActive"] as? Bool, true)

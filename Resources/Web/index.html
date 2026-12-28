@@ -12,7 +12,7 @@
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-  <link rel="stylesheet" href="/app.css?v=10">
+  <link rel="stylesheet" href="/app.css?v=11">
 </head>
 <body>
   <div id="app" data-view="home">
@@ -171,6 +171,8 @@
             <div id="task-meta-chips" class="meta-chip-row">
               <!-- Provider, branch, ports -->
             </div>
+
+            <div id="task-inbox-controls" class="inbox-controls" hidden></div>
 
             <button id="btn-focus-reply" class="btn-soft-primary" type="button" hidden>Write a reply</button>
 
@@ -583,7 +585,7 @@
             <span id="push-status-dot" class="push-status-dot" aria-hidden="true"></span>
             <div class="push-status-copy">
               <div id="push-status-title" class="push-status-title">Checking support…</div>
-              <div id="push-status-subtitle" class="push-status-subtitle">Receive lock-screen alerts when agents wait for input or finish a turn.</div>
+              <div id="push-status-subtitle" class="push-status-subtitle">Receive lock-screen alerts when agents need input or stop with an error.</div>
             </div>
           </div>
 
@@ -608,6 +610,7 @@
     <div id="live-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
   </div>
 
-  <script src="/app.js?v=10"></script>
+  <script src="/continuity.js"></script>
+  <script src="/app.js?v=11"></script>
 </body>
 </html>

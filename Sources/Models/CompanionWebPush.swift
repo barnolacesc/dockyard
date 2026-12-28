@@ -589,8 +589,13 @@ final class CompanionWebPushService: ObservableObject {
         workstreamID: UUID?,
         kind: DesktopNotificationKind
     ) async {
-        guard defaults.bool(forKey: CompanionServer.enabledStorageKey),
-              CompanionWebPushStore.isEnabled(defaults: defaults) else { return }
+        // The notifier schedules delivery asynchronously. Recheck mute in case
+        // the workstream was silenced before this task got to run.
+        guard let workstreamID, kind == .waiting || kind == .error,
+              defaults.bool(forKey: CompanionServer.enabledStorageKey),
+              CompanionWebPushStore.isEnabled(defaults: defaults),
+              !DesktopNotificationPreferences.mutedWorkstreamIDs(in: defaults).contains(workstreamID)
+        else { return }
         let subs = subscriptionsForDelivery()
         guard !subs.isEmpty else { return }
         let message = WebPushMessage(title: title, body: body, workstreamID: workstreamID, kind: kind)

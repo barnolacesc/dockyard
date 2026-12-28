@@ -1085,6 +1085,12 @@
 "Push service returned HTTP %d." = "El servei de notificacions ha retornat el codi HTTP %d.";
 "Could not send the notification. Check your connection and try again." = "No s’ha pogut enviar l’avís. Comprova la connexió i torna-ho a provar.";
 "Push service accepted %d of %d test notifications. Check the devices." = "El servei ha acceptat %d de %d notificacions de prova. Comprova els dispositius.";
+"Pick up a task on your phone" = "Reprèn una tasca al mòbil";
+"Reopen your last view in Mobile Companion, mark a task as read or unread, and mute alerts for just that workstream." = "Recupera l’última vista del Company mòbil, marca una tasca com a llegida o no llegida i silencia els avisos només d’aquell flux de treball.";
+"Continue in the same workstream" = "Continua al mateix flux de treball";
+"Select a workstream on the Mac. The first time you open Mobile Companion, it can pick up that task. Later visits restore your last view on the phone." = "Selecciona un flux de treball al Mac. La primera vegada que obris el Company mòbil, podràs reprendre aquesta tasca. Després recuperaràs l’última vista del mòbil.";
+"Decide which alerts you want" = "Tria quins avisos vols rebre";
+"Open Commands on your phone to mute a workstream on both devices or mark it as read. Reading a request leaves it waiting for your answer." = "Obre «Ordres» al mòbil per silenciar un flux de treball als dos dispositius o marcar-lo com a llegit. Quan llegeixes una sol·licitud, continua pendent de resposta.";
 "Workstream alerts on iPhone" = "Avisos dels fluxos de treball a l’iPhone";
 "Add the HTTPS Companion to your Home Screen and tap the bell to enable alerts. Tap a notification to open its workstream." = "Obre el company mòbil per HTTPS, afegeix-lo a la pantalla d’inici i toca la campana per activar els avisos. Toca un avís per obrir el flux de treball corresponent.";
 "Send push notifications to paired phones" = "Envia notificacions push als telèfons emparellats";

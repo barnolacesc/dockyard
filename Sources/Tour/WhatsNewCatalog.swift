@@ -91,6 +91,12 @@ enum WhatsNewCatalog {
                 bodyKey: "Turn on Tmux Mode before opening a Coding Agent, project terminal or floating tab. Dockyard reconnects to these sessions after an update, even when the floating terminal is minimized."
             ),
             WhatsNewEntry(
+                symbol: "bell.slash",
+                titleKey: "Pick up a task on your phone",
+                bodyKey: "Reopen your last view in Mobile Companion, mark a task as read or unread, and mute alerts for just that workstream.",
+                tourFlowID: CompanionContinuityFlow.id
+            ),
+            WhatsNewEntry(
                 symbol: "iphone.radiowaves.left.and.right",
                 titleKey: "Workstream alerts on iPhone",
                 bodyKey: "Add the HTTPS Companion to your Home Screen and tap the bell to enable alerts. Tap a notification to open its workstream."

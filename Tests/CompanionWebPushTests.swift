@@ -394,6 +394,15 @@ final class CompanionWebPushTests: XCTestCase {
         XCTAssertTrue(captured.all().isEmpty)
 
         CompanionWebPushStore.setEnabled(true, defaults: defaults)
+        for kind in [DesktopNotificationKind.completed, .terminal, .test] {
+            await service.sendWorkstreamPush(title: "Dockyard", body: body, workstreamID: id, kind: kind)
+        }
+        await service.sendWorkstreamPush(title: "Dockyard", body: body, workstreamID: nil, kind: .waiting)
+        DesktopNotificationPreferences.saveMutedWorkstreamIDs([id], in: defaults)
+        await send()
+        await service.sendWorkstreamPush(title: "Dockyard", body: body, workstreamID: id, kind: .error)
+        XCTAssertTrue(captured.all().isEmpty, "A muted or routine event must not reach the sender")
+        DesktopNotificationPreferences.saveMutedWorkstreamIDs([], in: defaults)
         await send()
         let req = try XCTUnwrap(captured.all().first)
         XCTAssertEqual(req.httpMethod, "POST")

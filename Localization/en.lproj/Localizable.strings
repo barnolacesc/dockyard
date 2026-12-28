@@ -1085,6 +1085,12 @@
 "Push service returned HTTP %d." = "Push service returned HTTP %d.";
 "Could not send the notification. Check your connection and try again." = "Could not send the notification. Check your connection and try again.";
 "Push service accepted %d of %d test notifications. Check the devices." = "Push service accepted %d of %d test notifications. Check the devices.";
+"Pick up a task on your phone" = "Pick up a task on your phone";
+"Reopen your last view in Mobile Companion, mark a task as read or unread, and mute alerts for just that workstream." = "Reopen your last view in Mobile Companion, mark a task as read or unread, and mute alerts for just that workstream.";
+"Continue in the same workstream" = "Continue in the same workstream";
+"Select a workstream on the Mac. The first time you open Mobile Companion, it can pick up that task. Later visits restore your last view on the phone." = "Select a workstream on the Mac. The first time you open Mobile Companion, it can pick up that task. Later visits restore your last view on the phone.";
+"Decide which alerts you want" = "Decide which alerts you want";
+"Open Commands on your phone to mute a workstream on both devices or mark it as read. Reading a request leaves it waiting for your answer." = "Open Commands on your phone to mute a workstream on both devices or mark it as read. Reading a request leaves it waiting for your answer.";
 "Workstream alerts on iPhone" = "Workstream alerts on iPhone";
 "Add the HTTPS Companion to your Home Screen and tap the bell to enable alerts. Tap a notification to open its workstream." = "Add the HTTPS Companion to your Home Screen and tap the bell to enable alerts. Tap a notification to open its workstream.";
 "Send push notifications to paired phones" = "Send push notifications to paired phones";
