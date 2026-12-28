@@ -44,6 +44,20 @@ final class FilePersistenceTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), ["snapshot.json"])
     }
 
+    func testStateDirectorySymlinkLeavesTargetUntouched() throws {
+        let target = root.appendingPathComponent("other", isDirectory: true)
+        let directory = root.appendingPathComponent("state", isDirectory: true)
+        let manager = FileManager.default
+        try manager.createDirectory(at: target, withIntermediateDirectories: true)
+        try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: target.path)
+        try manager.createSymbolicLink(at: directory, withDestinationURL: target)
+
+        XCTAssertThrowsError(try FilePersistence.writeAtomically(Data(), to: directory.appendingPathComponent("snapshot.json")))
+
+        XCTAssertEqual(try permissions(of: target), 0o755)
+        XCTAssertEqual(try manager.contentsOfDirectory(atPath: target.path), [])
+    }
+
     private func permissions(of url: URL) throws -> Int {
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
         return try XCTUnwrap(attributes[.posixPermissions] as? NSNumber).intValue
