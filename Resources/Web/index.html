@@ -13,9 +13,11 @@
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-  <link rel="stylesheet" href="/app.css?v=12">
-  <script defer src="/continuity.js?v=12"></script>
-  <script defer src="/app.js?v=12"></script>
+  <link rel="stylesheet" href="/app.css?v=13">
+  <link rel="stylesheet" href="/browser-preview.css?v=13">
+  <script defer src="/continuity.js?v=13"></script>
+  <script defer src="/browser-preview.js?v=13"></script>
+  <script defer src="/app.js?v=13"></script>
 </head>
 <body>
   <div id="app" data-view="home">
@@ -79,6 +81,9 @@
           </button>
           <button id="tab-overview" class="segment-btn" type="button" role="tab" tabindex="-1" aria-selected="false" aria-controls="panel-overview" data-tab="overview">
             Commands
+          </button>
+          <button id="tab-browser" class="segment-btn" type="button" role="tab" tabindex="-1" aria-selected="false" aria-controls="panel-browser" data-tab="browser" aria-label="Agent Browser" hidden>
+            Browser
           </button>
         </div>
         <button id="terminal-settings-btn" class="task-secondary-btn" type="button" aria-label="Terminal display" aria-expanded="false" aria-controls="terminal-settings" hidden>Aa</button>
@@ -291,6 +296,33 @@
           </svg>
           <span>Latest</span>
         </button>
+      </div>
+
+      <div id="panel-browser" class="task-overview" role="tabpanel" aria-labelledby="tab-browser" hidden>
+        <div class="overview-inner">
+          <article class="surface-card" aria-labelledby="browser-heading">
+            <div class="card-section-header">
+              <div>
+                <h2 class="card-section-title" id="browser-heading">Agent Browser</h2>
+                <p class="card-section-meta">Chromium · Read-only</p>
+              </div>
+              <button id="browser-refresh" type="button" aria-label="Refresh screenshot">Refresh</button>
+            </div>
+            <p id="browser-message" role="status"></p>
+            <figure id="browser-frame" hidden>
+              <img id="browser-image" alt="Screenshot of the agent’s browser" draggable="false">
+              <figcaption class="card-section-meta">
+                <span id="browser-source" dir="auto"></span>
+                <time id="browser-time"></time>
+              </figcaption>
+            </figure>
+            <p class="command-caption">Your Browser tabs (WKWebView) stay on your Mac.</p>
+          </article>
+          <article id="browser-history" class="surface-card" aria-labelledby="browser-history-heading" hidden>
+            <h2 id="browser-history-heading" class="card-section-title">Navigation</h2>
+            <ol id="browser-milestones"></ol>
+          </article>
+        </div>
       </div>
 
       <!-- Unified Bottom Reply Composer -->

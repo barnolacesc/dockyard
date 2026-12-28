@@ -123,6 +123,12 @@ enum WhatsNewCatalog {
                 bodyKey: "Open a terminal directly from the inbox, adjust text size and line wrapping, and use the arrow keys above the iPhone keyboard."
             ),
             WhatsNewEntry(
+                symbol: "globe",
+                titleKey: "View the agent’s browser on your phone",
+                bodyKey: "Open a task in Mobile Companion to see a timestamped screenshot of the agent’s local site and recent navigation. Your regular browser tabs stay private.",
+                tourFlowID: CompanionBrowserFlow.id
+            ),
+            WhatsNewEntry(
                 symbol: "terminal",
                 titleKey: "Terminal and model choices on iPhone",
                 bodyKey: "Open a workstream in Terminal, check its latest commands or choose an agent and model when creating a workstream."

@@ -64,6 +64,43 @@
 "Your recent replies" = "Your recent replies";
 "This phone" = "This phone";
 
+/* Agent Browser preview */
+"Browser" = "Browser";
+"Agent Browser" = "Agent Browser";
+"Chromium · Read-only" = "Chromium · Read-only";
+"Refresh screenshot" = "Refresh screenshot";
+"Screenshot of the agent’s browser" = "Screenshot of the agent’s browser";
+"Your Browser tabs (WKWebView) stay on your Mac." = "Your Browser tabs (WKWebView) stay on your Mac.";
+"Navigation" = "Navigation";
+"Opened the preview" = "Opened the preview";
+"Followed a link" = "Followed a link";
+"Submitted a form" = "Submitted a form";
+"Reloaded the page" = "Reloaded the page";
+"Navigated to a page" = "Navigated to a page";
+"Current page" = "Current page";
+"{name} · Port {port}" = "{name} · Port {port}";
+"Terminal Browser is unavailable on your Mac." = "Terminal Browser is unavailable on your Mac.";
+"Open Agent Browser in this workstream on your Mac, then tap Refresh." = "Open Agent Browser in this workstream on your Mac, then tap Refresh.";
+"Only your private Browser is open. Open Agent Browser on your Mac to share a preview." = "Only your private Browser is open. Open Agent Browser on your Mac to share a preview.";
+"More than one Agent Browser is open. Keep only the one you want to share in this workstream." = "More than one Agent Browser is open. Keep only the one you want to share in this workstream.";
+"Could not verify the original Agent Browser tab. Select it on your Mac and try again." = "Could not verify the original Agent Browser tab. Select it on your Mac and try again.";
+"Return the agent’s tab to this workstream’s local site to share a screenshot." = "Return the agent’s tab to this workstream’s local site to share a screenshot.";
+"The page changed during capture. Tap Refresh to try again." = "The page changed during capture. Tap Refresh to try again.";
+"The page is loading. Tap Refresh when it finishes." = "The page is loading. Tap Refresh when it finishes.";
+"The screenshot timed out. Tap Refresh to try again." = "The screenshot timed out. Tap Refresh to try again.";
+"Could not load a screenshot. Tap Refresh to try again." = "Could not load a screenshot. Tap Refresh to try again.";
+"The screenshot is too large. Make the Agent Browser smaller and try again." = "The screenshot is too large. Make the Agent Browser smaller and try again.";
+"Please wait a moment before refreshing." = "Please wait a moment before refreshing.";
+"Screenshot expired. Tap Refresh for a new one." = "Screenshot expired. Tap Refresh for a new one.";
+"Old screenshot · {time}" = "Old screenshot · {time}";
+"Captured at {time}" = "Captured at {time}";
+"Pair again to see the agent’s browser." = "Pair again to see the agent’s browser.";
+"Offline. You can refresh after reconnecting." = "Offline. You can refresh after reconnecting.";
+"Getting a screenshot…" = "Getting a screenshot…";
+"Tap Refresh for a current screenshot." = "Tap Refresh for a current screenshot.";
+"Reconnected. Tap Refresh for a new screenshot." = "Reconnected. Tap Refresh for a new screenshot.";
+"Preview paused. Tap Refresh for a new screenshot." = "Preview paused. Tap Refresh for a new screenshot.";
+
 /* Terminal and composer */
 "Open terminal" = "Open terminal";
 "Terminal display" = "Terminal display";

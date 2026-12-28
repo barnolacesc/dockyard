@@ -1164,7 +1164,10 @@ struct TerminalContainerView: View {
                     workingDirectory: workingDirectory,
                     command: terminalBrowserLaunchCommand(path: terminalBrowserPath, url: browserDefaultURL),
                     isFocused: true,
-                    environmentVars: terminalEnvVars
+                    environmentVars: terminalEnvVars.merging([
+                        ProjectTerminal.surfaceIDEnvVar: id.uuidString,
+                        "TERMINAL_BROWSER_NO_MERGE": "1",
+                    ]) { _, marker in marker }
                 )
             } else {
                 VStack(spacing: 16) {
@@ -3973,6 +3976,14 @@ final class TerminalSurfaceCache: ObservableObject {
             testSurfaceIDs.insert(id)
         }
     #endif
+
+    func isLiveBrowserSurface(_ id: UUID, in workstreamID: UUID) -> Bool {
+        guard let view = surfaces[id], view.workstreamID == workstreamID,
+              let params = surfaceParams[id], params.workstreamID == workstreamID,
+              params.environmentVars[ProjectTerminal.surfaceIDEnvVar] == id.uuidString,
+              let surface = view.surface else { return false }
+        return !ghostty_surface_process_exited(surface)
+    }
 
     /// Returns true if a terminal view is tracked in the cache for the given ID.
     func isSurfaceCached(for id: UUID) -> Bool {

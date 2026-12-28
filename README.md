@@ -146,6 +146,10 @@ Install it explicitly with `brew install terminal-browser`. The agent is
 instructed to avoid unrelated browser instances and to clear Terminal Browser's
 visible automation indicator when it finishes.
 
+On a paired phone, open a task and tap **Browser** for a [read-only preview](docs/companion-browser-preview.md)
+of the agent’s original local tab. Tap **Refresh** for another screenshot. Regular
+WKWebView tabs stay on the Mac.
+
 ### Command-Line Interface (`dy`)
 
 Dockyard bundles a `dy` CLI (`Contents/Helpers/dy-cli` via a unified `/usr/local/bin/dy` launcher) for both humans and local coordinator agents. Install or migrate it from **Settings > Environment** or by running `dy --install`.

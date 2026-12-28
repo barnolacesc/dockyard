@@ -4,6 +4,14 @@
 "More readable mobile terminals" = "Terminals més llegibles al mòbil";
 "Open a terminal directly from the inbox, adjust text size and line wrapping, and use the arrow keys above the iPhone keyboard." = "Obre el terminal des de la llista de tasques, ajusta la mida del text i els salts de línia i fes servir les fletxes que hi ha sobre el teclat de l’iPhone.";
 
+"View the agent’s browser on your phone" = "Consulta el navegador de l’agent al mòbil";
+"Open a task in Mobile Companion to see a timestamped screenshot of the agent’s local site and recent navigation. Your regular browser tabs stay private." = "Obre una tasca al Company mòbil per veure una captura del web local de l’agent, l’hora de la captura i la navegació recent. Les pestanyes del navegador personal continuen sent privades.";
+"Open one Agent Browser on your Mac" = "Obre un sol navegador de l’agent al Mac";
+"Start your local site, then choose New Agent Browser in this workstream. Keep the original Chromium tab selected." = "Engega el web local i tria «Navegador nou de l’agent» en aquest flux de treball. Mantén seleccionada la pestanya original de Chromium.";
+"Check the same task on your phone" = "Consulta la mateixa tasca al mòbil";
+"In Mobile Companion, tap Browser to request a screenshot. Tap Refresh for a new one. Your regular Browser tabs stay on the Mac." = "Al Company mòbil, toca «Navegador» per demanar una captura. Toca «Actualitza» per obtenir-ne una de nova. Les pestanyes del navegador personal es queden al Mac.";
+"Check the capture time" = "Comprova l’hora de la captura";
+"Recent navigation appears below the image. If the connection drops, reconnect and refresh before relying on the preview." = "La navegació recent apareix sota la imatge. Si es perd la connexió, torna a connectar-te i actualitza la captura abans de fer-la servir.";
 "Terminal and model choices on iPhone" = "Terminal i tria de model a l’iPhone";
 "Open a workstream in Terminal, check its latest commands or choose an agent and model when creating a workstream." = "Obre un flux de treball al terminal, consulta’n les últimes ordres o tria l’agent i el model quan en creïs un de nou.";
 "Choose a valid Coding Agent and model." = "Tria un agent de codi i un model vàlids.";

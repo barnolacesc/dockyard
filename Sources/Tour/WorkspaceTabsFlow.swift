@@ -51,6 +51,8 @@ enum TourFlowCatalog {
             AttentionBrowserFlow.make()
         case GettingStartedFlow.id:
             GettingStartedFlow.make()
+        case CompanionBrowserFlow.id:
+            CompanionBrowserFlow.make()
         case WorkspaceTabsFlow.id:
             WorkspaceTabsFlow.make()
         case PowerFeaturesFlow.id:

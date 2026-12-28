@@ -317,6 +317,10 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
     private var cancellables = Set<AnyCancellable>()
     @MainActor private weak var attachedAppEnvironment: AppEnvironment?
 
+    static let browserPreview = CompanionBrowserPreview { id in
+        try BrowserBridge.agentBrowserSource(for: id, executable: shared.attachedAppEnvironment?.toolStatus.terminalBrowser.path)
+    }
+
     @MainActor
     func attachAppEnvironment(_ environment: AppEnvironment) {
         attachedAppEnvironment = environment
@@ -618,6 +622,12 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
             await server.appendRoute("GET /app.css") { _ in
                 serveStaticFile(named: "app", extension: "css", contentType: "text/css; charset=utf-8")
             }
+            await server.appendRoute("GET /browser-preview.js") { _ in
+                serveStaticFile(named: "browser-preview", extension: "js", contentType: "application/javascript; charset=utf-8")
+            }
+            await server.appendRoute("GET /browser-preview.css") { _ in
+                serveStaticFile(named: "browser-preview", extension: "css", contentType: "text/css; charset=utf-8")
+            }
             await server.appendRoute("GET /icon-512.png") { _ in
                 serveStaticFile(named: "icon-512", extension: "png", contentType: "image/png")
             }
@@ -703,6 +713,10 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
 
             await server.appendRoute("PUT /api/workstreams/:id/inbox") { request in
                 await handleWorkstreamInbox(request: request)
+            }
+
+            await server.appendRoute("GET /api/workstreams/:id/browser-preview") { request in
+                await handleBrowserPreview(request: request)
             }
 
             await server.appendRoute("POST /api/workstreams/:id/input") { request in
@@ -1528,7 +1542,7 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
         return try? Data(contentsOf: candidate)
     }
 
-    private static func isAuthorized(_ request: HTTPRequest, token: String = currentToken()) -> Bool {
+    static func isAuthorized(_ request: HTTPRequest, token: String = currentToken()) -> Bool {
         if let q = request.query["token"], q == token { return true }
         if let auth = request.headers[.authorization], auth == "Bearer \(token)" { return true }
         if let cookie = request.headers[.cookie], cookie.contains("dockyard_token=\(token)") { return true }
@@ -1640,7 +1654,7 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
 
     private static let idempotencyHeader = HTTPHeader("X-Idempotency-Key")
 
-    private static func extractWorkstreamID(from request: HTTPRequest, suffix: String) -> UUID? {
+    static func extractWorkstreamID(from request: HTTPRequest, suffix: String) -> UUID? {
         if let routeID = request.routeParameters["id"], let uuid = UUID(uuidString: routeID) {
             return uuid
         }
