@@ -1,5 +1,5 @@
-// ABOUTME: Verifies update-check subprocess output is drained and retained within a fixed bound.
-// ABOUTME: Preserves the git count command while failing closed on malformed process results.
+// ABOUTME: Covers source update notices, guarded restarts and workspace restoration.
+// ABOUTME: Verifies bounded output collection and parsing for update checks.
 
 @testable import Dockyard
 import Foundation
@@ -41,6 +41,193 @@ private final class UpdateCheckProcessDouble: UpdateCheckProcess, @unchecked Sen
 }
 
 final class AppUpdaterTests: XCTestCase {
+    private func isolatedDefaults() throws -> UserDefaults {
+        let suite = "AppUpdaterTests-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        return defaults
+    }
+
+    func testLaterKeepsReleaseInSidebarWithoutNaggingOnPollChannelReturnOrRelaunch() throws {
+        let defaults = try isolatedDefaults()
+        var state = SourceUpdateState(defaults: defaults, appCommit: "aaaaaaa")
+        state.checked(releaseTag: "v1.2.3", commitsAhead: 0)
+        XCTAssertEqual(state.notice, .release("v1.2.3"))
+        state.dismiss()
+        XCTAssertNil(state.notice)
+        XCTAssertTrue(state.canInstall)
+        state.checked(releaseTag: "v1.2.3", commitsAhead: 0)
+        XCTAssertNil(state.notice)
+
+        state.checked(releaseTag: nil, commitsAhead: 2)
+        XCTAssertEqual(state.notice, .commits(2))
+        state.checked(releaseTag: nil, commitsAhead: 0)
+        XCTAssertNil(state.current)
+        state.checked(releaseTag: "v1.2.3", commitsAhead: 0)
+        XCTAssertNil(state.notice)
+
+        var relaunched = SourceUpdateState(defaults: defaults, appCommit: "aaaaaaa")
+        relaunched.checked(releaseTag: "v1.2.3", commitsAhead: 0)
+        XCTAssertEqual(relaunched.current, .release("v1.2.3"))
+        XCTAssertNil(relaunched.notice)
+        relaunched.checked(releaseTag: "v1.2.4", commitsAhead: 0)
+        XCTAssertEqual(relaunched.notice, .release("v1.2.4"))
+    }
+
+    func testLaterOnMainQuietlyRefreshesTheSidebarAndScopesDismissalToTheRunningBuild() throws {
+        let defaults = try isolatedDefaults()
+        var state = SourceUpdateState(defaults: defaults, appCommit: "aaaaaaa")
+        state.checked(releaseTag: nil, commitsAhead: 1)
+        state.dismiss()
+        state.checked(releaseTag: nil, commitsAhead: 3)
+        XCTAssertNil(state.notice)
+        XCTAssertEqual(state.current, .commits(3))
+        XCTAssertTrue(state.canInstall)
+
+        var relaunched = SourceUpdateState(defaults: defaults, appCommit: "aaaaaaa")
+        relaunched.checked(releaseTag: nil, commitsAhead: 1)
+        XCTAssertNil(relaunched.notice)
+        relaunched.checked(releaseTag: nil, commitsAhead: 3)
+        XCTAssertEqual(relaunched.notice, .commits(3))
+
+        var updated = SourceUpdateState(defaults: defaults, appCommit: "bbbbbbb")
+        updated.checked(releaseTag: nil, commitsAhead: 1)
+        XCTAssertEqual(updated.notice, .commits(1))
+    }
+
+    func testInstallAfterLaterIgnoresStaleChecksAndDefersRestartIndependently() throws {
+        let defaults = try isolatedDefaults()
+        var state = SourceUpdateState(defaults: defaults, appCommit: "aaaaaaa")
+        XCTAssertFalse(state.beginInstall())
+        state.checked(releaseTag: "v1.2.3", commitsAhead: 0)
+        state.dismiss()
+        XCTAssertTrue(state.beginInstall())
+        XCTAssertFalse(state.beginInstall())
+        XCTAssertNil(state.notice)
+        state.checked(releaseTag: nil, commitsAhead: 2)
+        XCTAssertEqual(state.current, .release("v1.2.3"))
+        XCTAssertNil(defaults.string(forKey: WhatsNewGate.pendingSourceUpdateCommitKey))
+
+        state.finishInstall(succeeded: true)
+        XCTAssertEqual(state.notice, .readyToRestart)
+        XCTAssertFalse(state.beginInstall())
+        state.dismiss()
+        state.checked(releaseTag: nil, commitsAhead: 2)
+        state.finishInstall(succeeded: true)
+        XCTAssertNil(state.notice)
+        XCTAssertEqual(state.current, .readyToRestart)
+        let pending = defaults.string(forKey: WhatsNewGate.pendingSourceUpdateCommitKey)
+        XCTAssertEqual(pending, "aaaaaaa")
+        XCTAssertFalse(WhatsNewGate.sourceUpdateWasApplied(pendingCommit: pending, currentCommit: "aaaaaaa"))
+        XCTAssertTrue(WhatsNewGate.sourceUpdateWasApplied(pendingCommit: pending, currentCommit: "bbbbbbb"))
+    }
+
+    func testFailedInstallAllowsRetryWithoutRepeatedNoticesOrPrematureWhatsNew() throws {
+        let defaults = try isolatedDefaults()
+        for tag in ["v1.2.3", nil] {
+            var state = SourceUpdateState(defaults: defaults, appCommit: "aaaaaaa")
+            state.checked(releaseTag: tag, commitsAhead: tag == nil ? 1 : 0)
+            XCTAssertTrue(state.beginInstall())
+            state.finishInstall(succeeded: false)
+            state.checked(releaseTag: tag, commitsAhead: tag == nil ? 1 : 0)
+            XCTAssertNil(state.notice)
+            XCTAssertNil(defaults.string(forKey: WhatsNewGate.pendingSourceUpdateCommitKey))
+            XCTAssertTrue(state.beginInstall())
+        }
+    }
+
+    @MainActor
+    func testAcceptedRestartRestoresWorkstreamTabsAndMatchesTheSameLiveAgent() throws {
+        let defaults = try isolatedDefaults()
+        let workstream = Workstream(name: "docs", worktreePath: "/repo/docs", codingCLI: "codex")
+        let project = Project(name: "Example", directory: "/repo", workstreams: [workstream])
+        let terminal = UUID(), browser = UUID(), agentBrowser = UUID()
+        let tabs = WorkspaceTabSnapshot(
+            tabs: [.agent, .browser(browser), .terminal(terminal), .agentBrowser(agentBrowser)],
+            terminalCount: 1, browserCount: 2, activeTab: .terminal(terminal),
+            browserURLs: [browser: "https://example.org/docs"]
+        )
+        SidebarSelection.workstream(workstream.id).save(defaults: defaults)
+        WorkspaceTabSnapshotStore.save(tabs, for: workstream.id, defaults: defaults)
+
+        let name = TmuxSession.codexSessionName(workstreamID: workstream.id)
+        let sessions = LiveAgentSession.parse("\(name)\t$1\t0\t123\t%0\t\(workstream.id)\t/repo\t/repo/docs\tcodex")
+        func plan(_ projects: [Project]) -> [AgentReconnection] {
+            AgentReconnection.plan(
+                projects: projects, sessions: sessions, tools: ToolStatus(), globalCLI: "codex",
+                directoryExists: { $0 == "/repo/docs" }
+            )
+        }
+        let before = plan([project])
+        XCTAssertEqual(before.map(\.session.workstreamID), [workstream.id])
+        let impact = UpdateRestartImpact(activeAgents: [workstream.id], tmuxAgents: [workstream.id])
+        UpdateRestart().request(
+            impact: impact, verified: Set(before.map(\.session.workstreamID)),
+            confirm: {
+                XCTFail("Verified agent should reconnect")
+                return false
+            },
+            terminate: { ProjectStore.save([project], defaults: defaults) }
+        )
+
+        let projects = ProjectStore.load(defaults: defaults)
+        let selected = try XCTUnwrap(SidebarSelection.loadSaved(defaults: defaults)?.workstreamID)
+        XCTAssertEqual(projects.first?.workstreams.first?.id, selected)
+        let restored = startupWorkspaceTabState(
+            snapshot: nil, persistedSnapshot: WorkspaceTabSnapshotStore.load(for: selected, defaults: defaults)
+        )
+        XCTAssertEqual(restored.tabs, tabs.tabs)
+        XCTAssertEqual(restored.activeTab, .terminal(terminal))
+        XCTAssertEqual(restored.browserURLs, tabs.browserURLs)
+        XCTAssertEqual(plan(projects), before)
+        XCTAssertTrue(impact.needsConfirmation(verified: []))
+    }
+
+    @MainActor
+    func testUpdateRestoresProjectAndMinimizedPanelWithTheSameTerminalIdentities() throws {
+        let defaults = try isolatedDefaults()
+        let project = Project(name: "Example", directory: "/repo")
+        SidebarSelection.project(project.id).save(defaults: defaults)
+        ProjectTerminalTabs(defaults: defaults).select(.terminal, for: project.id)
+        let panel = GlobalTerminalState(userDefaults: defaults, workingDirectory: "/repo")
+        let first = panel.addNewTab()
+        let second = panel.addNewTab()
+        panel.selectTab(first)
+        panel.minimize()
+
+        let root = ProjectTerminal.surfaceID(for: project.id)
+        let inventory = [root, first, second].enumerated().map { index, id in
+            "\(TerminalSession.name(for: id))\t\(id)\t$\(index)\t%\(index)\t\(100 + index)\t0"
+        }.joined(separator: "\n")
+        let sessions = TerminalSession.parse(inventory)
+        let selected = try XCTUnwrap(SidebarSelection.loadSaved(defaults: defaults)?.projectID)
+        let projectTabs = ProjectTerminalTabs(defaults: defaults)
+        let restored = GlobalTerminalState(userDefaults: defaults, workingDirectory: "/repo")
+        XCTAssertEqual(projectTabs.tabs[selected], .terminal)
+        XCTAssertTrue(restored.isOpen)
+        XCTAssertTrue(restored.isMinimized)
+        XCTAssertEqual(restored.tabs, [first, second])
+        XCTAssertEqual(restored.activeTabID, first)
+        let ids = [ProjectTerminal.surfaceID(for: selected)] + restored.tabs
+        XCTAssertEqual(ids.compactMap { sessions[$0]?.panePID }, [100, 101, 102])
+    }
+
+    @MainActor
+    func testBusyTerminalCanCancelRestartEvenWhenAllAgentsAreVerified() {
+        let id = UUID()
+        let impact = UpdateRestartImpact(activeAgents: [id], tmuxAgents: [id], hasOtherTerminalJobs: true)
+        var asked = false
+        UpdateRestart().request(
+            impact: impact, verified: [id],
+            confirm: {
+                asked = true
+                return false
+            },
+            terminate: { XCTFail("A cancelled restart must not terminate the app") }
+        )
+        XCTAssertTrue(asked)
+    }
+
     @MainActor
     func testVerifiedAgentsRestartWithoutASecondQuitDialog() {
         let agents: Set<UUID> = [UUID(), UUID()]

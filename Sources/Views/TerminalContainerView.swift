@@ -435,24 +435,24 @@ enum WorkspaceTabSnapshotStore {
         return result
     }
 
-    static func load(for workstreamID: UUID) -> WorkspaceTabSnapshot? {
-        guard let data = UserDefaults.standard.data(forKey: userDefaultsKey),
+    static func load(for workstreamID: UUID, defaults: UserDefaults = .standard) -> WorkspaceTabSnapshot? {
+        guard let data = defaults.data(forKey: userDefaultsKey),
               data.count <= maximumRestoreBytes,
               let saved = decodeSnapshots(from: data)
         else { return nil }
         return saved[workstreamID.uuidString]
     }
 
-    static func save(_ snapshot: WorkspaceTabSnapshot, for workstreamID: UUID) {
+    static func save(_ snapshot: WorkspaceTabSnapshot, for workstreamID: UUID, defaults: UserDefaults = .standard) {
         var saved: [String: WorkspaceTabSnapshot] = [:]
-        if let data = UserDefaults.standard.data(forKey: userDefaultsKey),
+        if let data = defaults.data(forKey: userDefaultsKey),
            let existing = decodeSnapshots(from: data)
         {
             saved = existing
         }
         saved[workstreamID.uuidString] = snapshot
         guard let data = try? JSONEncoder().encode(saved) else { return }
-        UserDefaults.standard.set(data, forKey: userDefaultsKey)
+        defaults.set(data, forKey: userDefaultsKey)
     }
 
     static func remove(for workstreamID: UUID) {
@@ -1212,6 +1212,7 @@ struct TerminalContainerView: View {
                         },
                         onDismiss: { dismissScriptApprovalNotice() }
                     )
+                    .preference(key: ScriptApprovalNoticeVisibleKey.self, value: true)
                     .padding(16)
                     .transition(reduceMotion ? .identity : .move(edge: .bottom).combined(with: .opacity))
                 }
