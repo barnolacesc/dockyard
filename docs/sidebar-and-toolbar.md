@@ -56,6 +56,33 @@ A valid worktree shows the branch with the PR title or task description, falling
 | `±N` next to the branch | Number of uncommitted changes. |
 | Pin in a status badge | The workstream stage was set manually. |
 
+## Subagents on the Agent tab
+
+Click the count to see all active subagents in the current workstream. The
+sidebar shows up to four. The identifier distinguishes concurrent subagents
+with the same role. The time is when Dockyard received the latest event.
+An input or approval request describes that event, which may already have
+been answered. The view keeps no message text or activity history.
+
+- [Claude Code](https://code.claude.com/docs/en/hooks#subagentstart) and
+  [Codex](https://developers.openai.com/codex/hooks/#subagentstart) report
+  starts and stops by `agent_id`. Dockyard enables the additional Codex hooks
+  for detected stable versions from 0.180.0, whose local command schemas
+  include both events. Unknown and earlier versions keep the main hooks.
+  Child requests and prompt submissions cannot replace the main session.
+- [Antigravity CLI](https://antigravity.google/docs/hooks/?tab=cli) reports
+  successful `invoke_subagent` calls. Without a returned child ID, the row
+  uses the tool call ID and the position in a batch. It can only show the
+  invocation until a matching stop, `kill_all` or a fully idle parent stop.
+  Only identified child events can update individual rows.
+- OpenCode and Pi have no subagent hooks in Dockyard. A missing hook or
+  an unidentifiable invocation produces no new row.
+
+The workstream stays active while a live child is reported. A waiting parent
+keeps priority. The separate Coding Agent row uses only the parent's own
+fresh status. A child stop removes its own row, a fully idle parent stop
+clears the workstream, and the status store ignores dead processes.
+
 ## Top-right toolbar
 
 `TerminalContainerView.swift:837-863` adds a `ToolbarItemGroup(placement: .primaryAction)` whenever a workstream tab is the active tab. Two items appear there.

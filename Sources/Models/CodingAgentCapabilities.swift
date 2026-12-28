@@ -1,6 +1,8 @@
 // ABOUTME: Declares the versioned, truthful capability contract for each Coding Agent CLI.
 // ABOUTME: Keeps launch, persistence, state, and permission UI gates from drifting apart.
 
+import Foundation
+
 enum CodingAgentCommandStrategy: Equatable {
     case claude
     case codex
@@ -29,6 +31,24 @@ struct CodingAgentCapabilities: Equatable {
     let supportsLivePermissionControl: Bool
     let supportsAutoRenameBranch: Bool
     let supportsAgentTeams: Bool
+
+    /// Only the desktop launcher knows which Codex binary it detected. Keep
+    /// the unconditional, version-independent reporting contract separate.
+    func subagentHookSource(forVersion version: String?) -> AgentSubagentSource? {
+        switch stateReportingStrategy {
+        case .claudeHooks: return .claude
+        case .agyHooks: return .agy
+        case .unavailable: return nil
+        case .codexHooks:
+            // 0.180.0 has both command-input schemas, including agent_id
+            // on child UserPromptSubmit and PermissionRequest events.
+            guard let version,
+                  version.wholeMatch(of: /[0-9]+\.[0-9]+\.[0-9]+/) != nil,
+                  version.compare("0.180.0", options: .numeric) != .orderedAscending
+            else { return nil }
+            return .codex
+        }
+    }
 }
 
 extension CodingCLI {

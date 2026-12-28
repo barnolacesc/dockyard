@@ -32,20 +32,11 @@ struct AgentStateHookMetadata: Equatable {
     let shouldSkipStateUpdate: Bool
 
     static func parse(data: Data?, requestedState: AgentState?) -> AgentStateHookMetadata {
-        let defaultRemoveSubagents = (requestedState == .idle)
-        guard let data,
-              !data.isEmpty,
-              data.count <= AgentSubagentHookInput.maximumInputBytes,
-              let jsonObject = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else {
-            return AgentStateHookMetadata(
-                reason: nil,
-                effectiveState: requestedState,
-                shouldRemoveSubagents: defaultRemoveSubagents,
-                shouldSkipStateUpdate: false
-            )
-        }
+        let fields = data.flatMap(AgentSubagentHookInput.fields) ?? [:]
+        return parse(fields: fields, requestedState: requestedState)
+    }
 
+    static func parse(fields jsonObject: [String: Any], requestedState: AgentState?) -> AgentStateHookMetadata {
         switch requestedState {
         case .idle:
             let fullyIdle = (jsonObject["fullyIdle"] as? Bool) ?? true
@@ -178,9 +169,9 @@ struct AgentStateSnapshot: Codable, Equatable {
     }
 }
 
-/// The bounded lifecycle payload Claude Code sends to SubagentStart and
-/// SubagentStop command hooks. No transcript or assistant content is retained.
-struct AgentSubagentHookInput: Codable, Equatable {
+/// A lifecycle hook can identify an agent, or just an invocation (Antigravity).
+/// Only retain its bounded identifier and role.
+struct AgentSubagentHookInput: Equatable {
     // SubagentStop can include the final assistant message. Keep the payload
     // bounded without rejecting normal long-form agent results.
     static let maximumInputBytes = 1024 * 1024
@@ -189,35 +180,33 @@ struct AgentSubagentHookInput: Codable, Equatable {
     let agentID: String
     let agentType: String
 
-    private enum CodingKeys: String, CodingKey {
-        case agentID = "agent_id"
-        case agentType = "agent_type"
-    }
-
     static func decodeValidated(from data: Data) -> AgentSubagentHookInput? {
         decodeAllValidated(from: data).first
     }
 
     static func decodeAllValidated(from data: Data) -> [AgentSubagentHookInput] {
-        guard !data.isEmpty, data.count <= maximumInputBytes else { return [] }
+        guard let fields = fields(from: data) else { return [] }
+        return decodeAllValidated(fields: fields)
+    }
 
-        // 1. Direct format (Claude Code: {"agent_id": "...", "agent_type": "..."})
-        if let input = try? JSONDecoder().decode(AgentSubagentHookInput.self, from: data),
-           isValidField(input.agentID),
-           isValidField(input.agentType)
-        {
-            return [input]
-        }
+    static func fields(from data: Data) -> [String: Any]? {
+        guard !data.isEmpty, data.count <= maximumInputBytes else { return nil }
+        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    }
 
-        // 2. Tool-call format (Antigravity CLI: {"toolCall": ...})
-        guard let jsonObject = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+    static func decodeAllValidated(fields jsonObject: [String: Any]) -> [AgentSubagentHookInput] {
+        if let error = jsonObject["error"], !(error is NSNull), error as? String != "" {
             return []
         }
 
-        if let error = jsonObject["error"] as? String, !error.isEmpty {
-            return []
+        if let id = jsonObject["agent_id"] as? String {
+            guard isValidID(id),
+                  let type = jsonObject["agent_type"] as? String, isValidField(type)
+            else { return [] }
+            return [AgentSubagentHookInput(agentID: id, agentType: type)]
         }
 
+        // Antigravity PostToolUse
         if let toolCall = jsonObject["toolCall"] as? [String: Any],
            let name = toolCall["name"] as? String,
            let args = toolCall["args"] as? [String: Any]
@@ -232,7 +221,7 @@ struct AgentSubagentHookInput: Codable, Equatable {
                         subagentsList = [args]
                     }
                 }
-                let toolCallID = (toolCall["id"] as? String).flatMap { isValidField($0) ? $0 : nil }
+                let toolCallID = (toolCall["id"] as? String).flatMap { isValidID($0) ? $0 : nil }
                 let returnedIDs = extractConversationIDs(from: jsonObject)
                 var results: [AgentSubagentHookInput] = []
                 for (index, subagent) in subagentsList.enumerated() {
@@ -244,7 +233,8 @@ struct AgentSubagentHookInput: Codable, Equatable {
                     let resolvedType = role ?? typeName ?? "Subagent"
                     guard isValidField(resolvedType) else { continue }
 
-                    let returnedID = index < returnedIDs.count ? returnedIDs[index] : nil
+                    // A partial result cannot be mapped to roles by position.
+                    let returnedID = returnedIDs.count == subagentsList.count ? returnedIDs[index] : nil
                     let explicitID = (subagent["agentID"] as? String)
                         ?? (subagent["agentId"] as? String)
                         ?? (subagent["agent_id"] as? String)
@@ -253,9 +243,11 @@ struct AgentSubagentHookInput: Codable, Equatable {
                     let callFallbackID = toolCallID
                         .map { subagentsList.count == 1 ? $0 : "\($0)-\(index + 1)" }
                         .flatMap { isValidField($0) ? $0 : nil }
-                    let fallbackID = callFallbackID ?? "\(typeName ?? "subagent")-\(index + 1)"
-                    let idField = explicitID ?? convID ?? returnedID ?? fallbackID
-                    guard isValidField(idField) else { continue }
+                    guard let idField = explicitID ?? convID ?? returnedID ?? callFallbackID,
+                          isValidID(idField),
+                          idField != jsonObject["conversationId"] as? String,
+                          idField != jsonObject["rootConversationId"] as? String
+                    else { continue }
 
                     results.append(AgentSubagentHookInput(agentID: idField, agentType: resolvedType))
                 }
@@ -265,9 +257,9 @@ struct AgentSubagentHookInput: Codable, Equatable {
                 if action == "kill_all" {
                     return [AgentSubagentHookInput(agentID: "*", agentType: "all")]
                 }
-                if let ids = (args["ConversationIds"] as? [String]) ?? (args["conversationIds"] as? [String]) {
+                if action == "kill", let ids = (args["ConversationIds"] as? [String]) ?? (args["conversationIds"] as? [String]) {
                     return ids.compactMap { id in
-                        isValidField(id) ? AgentSubagentHookInput(agentID: id, agentType: "Subagent") : nil
+                        isValidID(id) ? AgentSubagentHookInput(agentID: id, agentType: "Subagent") : nil
                     }
                 }
             }
@@ -290,12 +282,12 @@ struct AgentSubagentHookInput: Codable, Equatable {
                     return fromJSON
                 }
             }
-            let pattern = #"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"#
+            let pattern = #"(?i)\bconversation ID:\s*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b"#
             if let regex = try? NSRegularExpression(pattern: pattern) {
                 let range = NSRange(str.startIndex..<str.endIndex, in: str)
                 let matches = regex.matches(in: str, range: range)
                 let uuids = matches.compactMap { match -> String? in
-                    guard let r = Range(match.range, in: str) else { return nil }
+                    guard let r = Range(match.range(at: 1), in: str) else { return nil }
                     let matched = String(str[r])
                     return isValidField(matched) ? matched : nil
                 }
@@ -327,23 +319,178 @@ struct AgentSubagentHookInput: Codable, Equatable {
         return []
     }
 
-    private static func isValidField(_ value: String) -> Bool {
+    static func isValidID(_ value: String) -> Bool {
+        value != "*" && isValidField(value)
+    }
+
+    static func isValidField(_ value: String) -> Bool {
         let bytes = value.utf8.count
-        guard bytes > 0, bytes <= maximumFieldBytes else { return false }
+        guard bytes > 0, bytes <= maximumFieldBytes,
+              !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return false }
         return value.unicodeScalars.allSatisfy {
-            !CharacterSet.controlCharacters.contains($0)
+            !CharacterSet.controlCharacters.contains($0) && !CharacterSet.newlines.contains($0)
         }
     }
 }
 
-/// One active Claude Code subagent. Separate files avoid lost updates when
-/// multiple lifecycle hooks run concurrently.
+enum AgentSubagentSource: String, Codable {
+    case claude, codex, agy
+}
+
+/// The last observed event. A request does not prove that the user hasn't
+/// already answered it, and an invocation is not a progress estimate.
+enum AgentSubagentActivity: String, Codable {
+    case started, invoked, working, requestedApproval, requestedInput
+}
+
+enum AgentSubagentEvent: String {
+    case start, stop
+}
+
+/// Resolve the actor before applying a state change or recording a Codex
+/// session. A child hook can share the parent's session_id and directory.
+enum AgentHookAction: Equatable {
+    case main(AgentStateHookMetadata)
+    case start([AgentSubagentHookInput], AgentSubagentSource)
+    case update(String, AgentSubagentActivity)
+    case stop([String])
+    case stopAll
+    case ignore
+
+    static func resolve(
+        data: Data,
+        requestedState: AgentState?,
+        subagentEvent: AgentSubagentEvent? = nil,
+        codexSubagent: Bool = false
+    ) -> AgentHookAction {
+        // A legacy invocation without stdin can still set the main state.
+        // Never reinterpret malformed or oversized input as a parent event.
+        guard let fields = data.isEmpty ? [:] : AgentSubagentHookInput.fields(from: data) else { return .ignore }
+        let event = fields["hook_event_name"] as? String
+        let metadata = AgentStateHookMetadata.parse(fields: fields, requestedState: requestedState)
+        if metadata.shouldSkipStateUpdate { return .ignore }
+
+        if fields["agent_id"] != nil || event == "SubagentStart" || event == "SubagentStop" {
+            guard let id = fields["agent_id"] as? String,
+                  AgentSubagentHookInput.isValidID(id),
+                  id != fields["session_id"] as? String
+            else { return .ignore }
+            switch (subagentEvent, event) {
+            case (.start, "SubagentStart"):
+                let inputs = AgentSubagentHookInput.decodeAllValidated(fields: fields)
+                guard !inputs.isEmpty else { return .ignore }
+                return .start(inputs, codexSubagent ? .codex : .claude)
+            case (.stop, "SubagentStop"):
+                // Stop is keyed by ID even if the client omits the role.
+                return .stop([id])
+            case (nil, "PermissionRequest") where requestedState == .waiting:
+                return .update(id, .requestedApproval)
+            case (nil, "Notification") where requestedState == .waiting:
+                switch metadata.reason {
+                case AgentStateReason.permissionPrompt: return .update(id, .requestedApproval)
+                case AgentStateReason.elicitationDialog, AgentStateReason.idlePrompt: return .update(id, .requestedInput)
+                default: return .ignore
+                }
+            case (nil, "UserPromptSubmit") where requestedState == .working:
+                return .update(id, .working)
+            default:
+                return .ignore
+            }
+        }
+
+        // Antigravity emits the same invocation/tool/Stop hooks in children.
+        // A nested invocation must never clear the entire workstream.
+        if let root = fields["rootConversationId"] {
+            guard let rootID = root as? String, AgentSubagentHookInput.isValidID(rootID),
+                  let id = fields["conversationId"] as? String, AgentSubagentHookInput.isValidID(id)
+            else { return .ignore }
+            if id != rootID {
+                guard subagentEvent == nil else { return .ignore }
+                switch requestedState {
+                case .idle: return metadata.shouldRemoveSubagents ? .stop([id]) : .ignore
+                case .waiting: return .update(id, .requestedInput)
+                case .working: return .update(id, .working)
+                case nil: return .ignore
+                }
+            }
+        }
+
+        let tool = fields["toolCall"] as? [String: Any]
+        let name = tool?["name"] as? String
+        if let subagentEvent {
+            guard !codexSubagent,
+                  name == (subagentEvent == .start ? "invoke_subagent" : "manage_subagents")
+            else { return .ignore }
+            let inputs = AgentSubagentHookInput.decodeAllValidated(fields: fields)
+            guard !inputs.isEmpty else { return .ignore }
+            if subagentEvent == .start { return .start(inputs, .agy) }
+            return inputs.first?.agentID == "*" ? .stopAll : .stop(inputs.map(\.agentID))
+        }
+        // The Antigravity PostToolUse wildcard also matches the lifecycle
+        // hooks above. Its second invocation must not replace a waiting parent.
+        if name == "invoke_subagent" || name == "manage_subagents" { return .ignore }
+        return .main(metadata)
+    }
+
+    func apply(
+        for workstreamID: UUID,
+        pid: Int32,
+        chromeActive: Bool? = nil,
+        now: Date = Date(),
+        directoryURL: URL = AgentStateFiles.directoryURL
+    ) throws {
+        switch self {
+        case .ignore: return
+        case let .main(metadata):
+            let url = AgentStateFiles.fileURL(for: workstreamID, directoryURL: directoryURL)
+            let existing = AgentStateFiles.load(from: url)
+            let snapshot = AgentStateSnapshot(
+                state: metadata.effectiveState ?? existing?.state ?? .idle,
+                updatedAt: now,
+                pid: pid,
+                chromeActive: chromeActive ?? existing?.chromeActive ?? false,
+                reason: metadata.effectiveState == nil ? existing?.reason : metadata.reason
+            )
+            try AgentStateFiles.write(snapshot, for: workstreamID, directoryURL: directoryURL)
+            if metadata.shouldRemoveSubagents {
+                AgentSubagentFiles.removeAll(for: workstreamID, directoryURL: directoryURL)
+            }
+        case let .start(inputs, source):
+            for input in inputs {
+                let snapshot = AgentSubagentSnapshot(
+                    workstreamID: workstreamID, agentID: input.agentID, agentType: input.agentType,
+                    updatedAt: now, pid: pid, source: source, activity: source == .agy ? .invoked : .started
+                )
+                try AgentSubagentFiles.write(snapshot, directoryURL: directoryURL)
+            }
+        case let .update(id, activity):
+            try AgentSubagentFiles.update(
+                activity, for: workstreamID, agentID: id, pid: pid, now: now, directoryURL: directoryURL
+            )
+        case let .stop(ids):
+            for id in ids {
+                try AgentSubagentFiles.remove(workstreamID: workstreamID, agentID: id, pid: pid, directoryURL: directoryURL)
+            }
+        case .stopAll:
+            AgentSubagentFiles.removeAll(for: workstreamID, directoryURL: directoryURL)
+        }
+    }
+}
+
+/// One active subagent per file. Older files only recorded its start.
 struct AgentSubagentSnapshot: Codable, Equatable {
     let workstreamID: UUID
     let agentID: String
     let agentType: String
-    let updatedAt: Date
+    var updatedAt: Date
     let pid: Int32
+    var source: AgentSubagentSource?
+    var activity: AgentSubagentActivity?
+
+    var lastEventIsRequest: Bool {
+        activity == .requestedApproval || activity == .requestedInput
+    }
 }
 
 enum AgentSubagentFiles {
@@ -358,11 +505,7 @@ enum AgentSubagentFiles {
         agentID: String,
         directoryURL: URL = AgentStateFiles.directoryURL
     ) -> URL? {
-        guard agentID.utf8.count > 0,
-              agentID.utf8.count <= AgentSubagentHookInput.maximumFieldBytes
-        else {
-            return nil
-        }
+        guard AgentSubagentHookInput.isValidID(agentID) else { return nil }
         let encodedID = Data(agentID.utf8)
             .base64EncodedString()
             .replacingOccurrences(of: "+", with: "-")
@@ -376,6 +519,8 @@ enum AgentSubagentFiles {
         guard isSubagentFile(url),
               let data = AgentStateFiles.readBoundedSnapshotData(from: url),
               let snapshot = try? decoder.decode(AgentSubagentSnapshot.self, from: data),
+              snapshot.pid > 1,
+              AgentSubagentHookInput.isValidField(snapshot.agentType),
               let canonicalURL = fileURL(
                   for: snapshot.workstreamID,
                   agentID: snapshot.agentID,
@@ -403,9 +548,34 @@ enum AgentSubagentFiles {
         try FilePersistence.writeAtomically(data, to: url)
     }
 
+    static func update(
+        _ activity: AgentSubagentActivity,
+        for workstreamID: UUID,
+        agentID: String,
+        pid: Int32,
+        now: Date,
+        directoryURL: URL
+    ) throws {
+        guard let url = fileURL(for: workstreamID, agentID: agentID, directoryURL: directoryURL),
+              var snapshot = load(from: url), snapshot.pid == pid, snapshot.updatedAt <= now
+        else { return }
+        snapshot.activity = activity
+        snapshot.updatedAt = now
+
+        // A Stop can unlink the row after our read. Swap only if both files
+        // still exist, so a late activity hook can never recreate a row.
+        let temporary = directoryURL.appendingPathComponent(".\(UUID().uuidString).tmp")
+        try FilePersistence.writeAtomically(encoder.encode(snapshot), to: temporary)
+        defer { unlink(temporary.path) }
+        if renamex_np(temporary.path, url.path, UInt32(RENAME_SWAP)) != 0, errno != ENOENT {
+            throw CocoaError(.fileWriteUnknown)
+        }
+    }
+
     static func remove(
         workstreamID: UUID,
         agentID: String,
+        pid: Int32? = nil,
         directoryURL: URL = AgentStateFiles.directoryURL
     ) throws {
         guard let url = fileURL(
@@ -415,8 +585,10 @@ enum AgentSubagentFiles {
         ) else {
             throw CocoaError(.fileWriteInvalidFileName)
         }
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
-        try FileManager.default.removeItem(at: url)
+        if let pid, load(from: url)?.pid != pid { return }
+        if unlink(url.path) != 0, errno != ENOENT {
+            throw CocoaError(.fileWriteUnknown)
+        }
     }
 
     static func removeAll(
@@ -459,7 +631,7 @@ enum AgentStateFiles {
         AppConstants.cacheDirectory.appendingPathComponent("agent-state", isDirectory: true)
     }
 
-    static func fileURL(for workstreamID: UUID) -> URL {
+    static func fileURL(for workstreamID: UUID, directoryURL: URL = AgentStateFiles.directoryURL) -> URL {
         directoryURL.appendingPathComponent("\(workstreamID.uuidString.lowercased()).json")
     }
 
@@ -483,9 +655,13 @@ enum AgentStateFiles {
         return snapshot
     }
 
-    static func write(_ snapshot: AgentStateSnapshot, for workstreamID: UUID) throws {
+    static func write(
+        _ snapshot: AgentStateSnapshot,
+        for workstreamID: UUID,
+        directoryURL: URL = AgentStateFiles.directoryURL
+    ) throws {
         let data = try encoder.encode(snapshot)
-        try FilePersistence.writeAtomically(data, to: fileURL(for: workstreamID))
+        try FilePersistence.writeAtomically(data, to: fileURL(for: workstreamID, directoryURL: directoryURL))
     }
 
     static func remove(for workstreamID: UUID) {

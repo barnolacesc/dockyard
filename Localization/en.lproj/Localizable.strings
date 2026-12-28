@@ -34,6 +34,8 @@
 "Collapse" = "Collapse";
 "expanded" = "expanded";
 "collapsed" = "collapsed";
+"See what subagents are doing" = "See what subagents are doing";
+"Click the count on the Agent tab to see each active subagent’s role, latest event and time." = "Click the count on the Agent tab to see each active subagent’s role, latest event and time.";
 "More Room in the Sidebar" = "More Room in the Sidebar";
 "Worktree not found" = "Worktree not found";
 "Projects start at the top of the sidebar. Hover over a project for actions or click a PR number to open it on GitHub. Attention and the sidebar width control are now at the bottom." = "Projects start at the top of the sidebar. Hover over a project for actions or click a PR number to open it on GitHub. Attention and the sidebar width control are now at the bottom.";
@@ -868,6 +870,14 @@
 "Starting new session..." = "Starting new session...";
 
 /* Subagents */
+"Show subagent status" = "Show subagent status";
+"Last event" = "Last event";
+"Subagent" = "Subagent";
+"Active" = "Active";
+"Started" = "Started";
+"Invoked" = "Invoked";
+"Requested approval" = "Requested approval";
+"Requested input" = "Requested input";
 "1 active subagent" = "1 active subagent";
 "%d active subagents" = "%d active subagents";
 "Subagents in Sidebar and Tabs" = "Subagents in Sidebar and Tabs";

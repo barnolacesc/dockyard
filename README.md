@@ -80,7 +80,7 @@ that the CLI itself supports resume after that session exits.
 | Dockyard tmux persistence | Yes | Yes | Yes | Yes | Yes |
 | CLI session resume after tmux exits | Yes | Yes | No | No | No |
 | Dockyard agent-status hooks | Yes | Yes | No | Yes | No |
-| Active subagent status | Aggregated | No | No | Aggregated | No |
+| Subagent details on the Agent tab | Yes | 0.180.0+ | No | Yes | No |
 | Dangerous permission bypass | Yes | Yes | No | No | No |
 | Automatic branch rename | Yes | Yes | Yes | No | No |
 | Agent Teams | Yes | No | No | No | No |
@@ -95,11 +95,14 @@ OpenCode support uses its per-launch configuration to supply Dockyard's
 auto-rename instructions; it does not change the project's own OpenCode files.
 Dockyard otherwise starts the detected `opencode` executable directly and can
 keep that process alive through tmux, but it does not add OpenCode-specific
-resume, hook, or permission-bypass flags. Claude Code and Antigravity CLI lifecycle hooks let Dockyard keep
-the workstream status active while one or more subagents run, displaying active subagents in the sidebar and on the Agent tab. Individual
-subagent identities, transcripts, and status timelines are not shown, and no
-other CLI currently claims subagent reporting. Broader status work remains
-tracked in [issue #54](https://github.com/barnolacesc/dockyard/issues/54).
+resume, hook, or permission-bypass flags.
+
+Click the **subagent count on the Agent tab** to see each active subagent's
+role, hook identifier, latest reported event and time. A question bubble
+marks a request for input or approval as the latest event. It can remain
+visible until another hook arrives. When no subagents have been reported,
+the count stays hidden. Dockyard uses [lifecycle hooks](docs/sidebar-and-toolbar.md#subagents-on-the-agent-tab)
+for this view and never opens conversation transcripts.
 
 ### iPhone notifications
 

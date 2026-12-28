@@ -24,7 +24,9 @@ enum FilePersistence {
             ofItemAtPath: directory.path
         )
 
-        let tempURL = directory.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
+        // A valid 128-byte subagent ID already takes 223 bytes in its filename.
+        // Keep the staging name independent so it always fits within NAME_MAX.
+        let tempURL = directory.appendingPathComponent(".\(UUID().uuidString).tmp")
         do {
             try data.write(to: tempURL)
             _ = try FileManager.default.replaceItemAt(url, withItemAt: tempURL)
