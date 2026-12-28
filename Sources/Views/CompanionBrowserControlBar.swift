@@ -37,50 +37,73 @@ struct CompanionBrowserControlBar: View {
 
     private var requests: some View {
         ForEach(control.notices.values.sorted { $0.expiresAt < $1.expiresAt }) { notice in
-            HStack(spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "iphone")
                     .font(.title2)
                     .foregroundStyle(Color.accentColor)
-                VStack(alignment: .leading, spacing: 4) {
-                    if notice.remaining == nil {
-                        Text("Phone requesting control · Agent in control").font(.headline)
-                    } else {
-                        Text("Phone in control of Agent Browser").font(.headline)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        details(notice)
+                            .frame(minWidth: 320, idealWidth: 380, maxWidth: .infinity, alignment: .leading)
+                        actions(notice).fixedSize()
                     }
-                    Text(verbatim: name(for: notice.workstreamID) + " · localhost:\(notice.port) · " + notice.code)
-                        .font(.system(.subheadline, design: .monospaced))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .help(name(for: notice.workstreamID))
-                    if let remaining = notice.remaining {
-                        TimelineView(.periodic(from: .now, by: 1)) { _ in
-                            let seconds = max(0, ContinuousClock.now.duration(to: notice.expiresAt).components.seconds)
-                            Text(String(
-                                format: NSLocalizedString("%lld actions left · %lld s", comment: "Phone browser limits"),
-                                Int64(remaining), seconds
-                            ))
-                            .monospacedDigit()
-                        }
-                    } else {
-                        Text("Match the code on the phone. Allow scrolling and limited taps for up to 2 minutes or 20 actions.")
-                            .fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 10) {
+                        details(notice)
+                        actions(notice).frame(maxWidth: .infinity, alignment: .trailing)
                     }
-                    Text("External tools can still interact with this tab.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-                if notice.remaining == nil {
-                    Button("Deny") { decide(.deny, notice) }
-                    Button("Allow control") { decide(.approve, notice) }
-                        .buttonStyle(.borderedProminent)
-                } else {
-                    Button("Return to agent") { decide(.reclaim, notice) }
-                        .buttonStyle(.borderedProminent)
                 }
             }
             .padding(12)
             Divider()
+        }
+    }
+
+    private func details(_ notice: CompanionBrowserControl.Notice) -> some View {
+        let name = name(for: notice.workstreamID)
+        return VStack(alignment: .leading, spacing: 4) {
+            if notice.remaining == nil {
+                Text("Phone requesting control · Agent in control").font(.headline)
+            } else {
+                Text("Phone in control of Agent Browser").font(.headline)
+            }
+            Text(verbatim: name)
+                .font(.subheadline)
+                .lineLimit(2)
+                .truncationMode(.middle)
+                .help(name)
+            // These are the values the user must compare before granting control.
+            Text(verbatim: "localhost:\(notice.port) · \(notice.code)")
+                .font(.system(.subheadline, design: .monospaced).weight(.medium))
+                .fixedSize(horizontal: true, vertical: false)
+            if let remaining = notice.remaining {
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    let seconds = max(0, ContinuousClock.now.duration(to: notice.expiresAt).components.seconds)
+                    Text(String(
+                        format: NSLocalizedString("%lld actions left · %lld s", comment: "Phone browser limits"),
+                        Int64(remaining), seconds
+                    ))
+                    .monospacedDigit()
+                }
+            } else {
+                Text("Match the code on the phone. Allow scrolling and limited taps for up to 2 minutes or 20 actions.")
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text("External tools can still interact with this tab.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func actions(_ notice: CompanionBrowserControl.Notice) -> some View {
+        HStack(spacing: 12) {
+            if notice.remaining == nil {
+                Button("Deny") { decide(.deny, notice) }
+                Button("Allow control") { decide(.approve, notice) }
+                    .buttonStyle(.borderedProminent)
+            } else {
+                Button("Return to agent") { decide(.reclaim, notice) }
+                    .buttonStyle(.borderedProminent)
+            }
         }
     }
 
