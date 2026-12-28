@@ -270,10 +270,14 @@ test('#296 the phone measurement fixture is self-contained, synthetic and discon
     const page = fixtureHTML(name, 'ca');
     assert.match(page, /<html lang="ca">/);
     assert.match(page, /connect-src 'none'/);
-    assert.doesNotMatch(page, /<(?:script|link) [^>]*(?:src|href)=/);
-    const scripts = [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)];
-    assert.equal(scripts.length, 1);
-    assert.doesNotThrow(() => new vm.Script(scripts[0][1]));
+    const lower = page.toLowerCase();
+    assert.equal(lower.includes('<link '), false);
+    assert.equal(lower.split('<script').length, 2);
+    assert.equal(lower.split('</script').length, 2);
+    const start = page.indexOf('<script>');
+    const end = page.indexOf('</script>');
+    assert.ok(start >= 0 && end > start);
+    assert.doesNotThrow(() => new vm.Script(page.slice(start + '<script>'.length, end)));
     assert.ok(page.indexOf('window.fetch = async') < page.indexOf('function apiFetch('));
     assert.match(page, /window.WebSocket = class/);
     assert.match(page, /Object.defineProperty\(navigator, 'serviceWorker'/);

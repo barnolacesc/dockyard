@@ -142,6 +142,8 @@ mobileTest('#296 loading, failed first contact, empty inbox and lost connection 
   }
   await page.keyboard.press('Escape');
   await page.waitForSelector('#connection-help-btn:focus');
+  // Pause automatic polling so only the manual reconnect can consume the next response.
+  await page.evaluate(() => window.dispatchEvent(new Event('offline')));
   response = { json: { projects: [] } };
   await page.tap('#btn-reconnect');
   await page.waitForSelector('#home-empty-state');

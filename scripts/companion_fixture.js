@@ -143,18 +143,31 @@ function fixtureHTML(name, language = 'en', fromMain = false) {
   const read = file => sourceFile('Resources/Web/' + file, fromMain);
   const args = [profiles[name], syntheticStatus(), language === 'ca' ? mobileStrings(language, fromMain) : null];
   const setup = '(' + installFixture.toString() + ')(...' + JSON.stringify(args).replaceAll('<', '\\u003c') + ');';
-  const html = read('index.html');
-  // Bundle the exact scripts and styles used by each revision in document order.
-  // Limit reads to flat, local web assets even when comparing a different revision.
-  const scripts = [...html.matchAll(/<script\b[^>]*\bsrc="\/([\w-]+\.js)(?:\?[^"]*)?"/g)].map(match => read(match[1]));
-  const styles = [...html.matchAll(/<link\b[^>]*\bhref="\/([\w-]+\.css)(?:\?[^"]*)?"/g)].map(match => read(match[1]));
-  if (!scripts.length || !styles.length) throw new Error('Missing local Companion resources');
+  // The checked-in template keeps each resource on a line of its own.
+  // Read only flat, local web assets, preserving the order of each revision.
+  const scripts = [], styles = [];
+  const html = read('index.html').split('\n').filter(line => {
+    const tag = line.trim();
+    const lower = tag.toLowerCase();
+    if (lower.startsWith('<link ')) {
+      const match = tag.match(/\bhref="\/([\w-]+\.css)(?:\?[^"]*)?"/i);
+      if (match) styles.push(read(match[1]));
+      return false;
+    }
+    if (!lower.startsWith('<script ')) return true;
+    const match = tag.match(/\bsrc="\/([\w-]+\.js)(?:\?[^"]*)?"/i);
+    if (!match || !lower.endsWith('></script>')) throw new Error('Unsupported script in the Companion template');
+    scripts.push(read(match[1]));
+    return false;
+  }).join('\n');
+  if (!scripts.length || !styles.length || html.toLowerCase().includes('<script')) {
+    throw new Error('Unexpected resources in the Companion template');
+  }
   const script = [setup, ...scripts].join(';\n').replace(/<\/script/gi, '<\\/script');
   const policy = "default-src 'none'; connect-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'";
   return html
     .replace('<html lang="en">', '<html lang="' + language + '">')
     .replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="' + policy + '">')
-    .replace(/^\s*<(?:link\b[^>]*|script\b[^>]*><\/script)>/gm, '')
     .replace('</head>', () => '<style>' + styles.join('\n') + '</style></head>')
     .replace('</body>', () => '<script>' + script + '</script></body>');
 }
