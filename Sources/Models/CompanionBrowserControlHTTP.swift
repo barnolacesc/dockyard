@@ -21,8 +21,8 @@ extension BrowserBridge {
     }
 }
 
-struct BrowserControlPayload: Decodable, Sendable {
-    enum Action: String, Decodable, Sendable {
+struct BrowserControlPayload: Decodable {
+    enum Action: String, Decodable {
         case request, status, handBack, scrollUp, scrollDown, tap
     }
 
@@ -132,13 +132,12 @@ extension CompanionServer {
             }
             return try HTTPResponse(statusCode: .ok, headers: headers, body: JSONEncoder().encode(response))
         } catch {
-            let reason: CompanionBrowserControl.Rejection
-            if let rejection = error as? CompanionBrowserControl.Rejection {
-                reason = rejection
+            let reason: CompanionBrowserControl.Rejection = if let rejection = error as? CompanionBrowserControl.Rejection {
+                rejection
             } else if error is CompanionBrowserControl.Machine.Rejection {
-                reason = .staleCommand
+                .staleCommand
             } else {
-                reason = .failed
+                .failed
             }
             let body = (try? JSONEncoder().encode(["reason": reason.rawValue])) ?? Data()
             return HTTPResponse(statusCode: .conflict, headers: headers, body: body)

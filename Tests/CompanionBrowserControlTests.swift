@@ -24,7 +24,9 @@ final class CompanionBrowserControlTests: XCTestCase {
         var beforeDispatch: (() async throws -> Void)?
         var dispatched: [AgentBrowserInput.Kind] = []
         var acknowledge = true
-        var now: ContinuousClock.Instant { .now + elapsed }
+        var now: ContinuousClock.Instant {
+            .now + elapsed
+        }
 
         init() {
             auth = CompanionServer.browserAuthorization(token)
@@ -46,7 +48,7 @@ final class CompanionBrowserControlTests: XCTestCase {
                 return target
             },
             prepare: { [unowned self] _, _, operation in
-                try await self.prepare(operation.kind)
+                try await prepare(operation.kind)
             },
             source: { [unowned self] id in
                 guard online, id == self.id else { throw BrowserPreviewError.notOpen }
@@ -397,6 +399,10 @@ final class CompanionBrowserControlTests: XCTestCase {
         _ = try await f.grant()
         f.control.previewFailed(.changed, in: f.id, started: started, auth: f.auth)
         XCTAssertEqual(f.control.owner(in: f.id), .user)
+        // Navigation can be in flight before the destination is known.
+        f.control.previewFailed(.loading, in: f.id, started: f.now, auth: f.auth)
+        XCTAssertEqual(f.control.owner(in: f.id), .agent)
+        XCTAssertTrue(f.control.notices.isEmpty)
     }
 
     private func reject(

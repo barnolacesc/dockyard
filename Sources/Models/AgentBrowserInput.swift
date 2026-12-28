@@ -5,11 +5,11 @@ import CryptoKit
 import Foundation
 
 enum AgentBrowserInput {
-    enum Kind: String, Sendable {
+    enum Kind: String {
         case scrollUp, scrollDown, tap
     }
 
-    struct Operation: Sendable {
+    struct Operation {
         let kind: Kind
         let x: Double?
         let y: Double?
@@ -121,7 +121,7 @@ enum AgentBrowserInput {
             else { throw Failure.unsafe }
             // CDP input uses CSS pixels. Accept only an exact 1x or Retina 2x mapping.
             let ratio = Double(proof.width) / view.clientWidth
-            guard (ratio == 1 || ratio == 2), Double(proof.height) == view.clientHeight * ratio
+            guard ratio == 1 || ratio == 2, Double(proof.height) == view.clientHeight * ratio
             else { throw Failure.unsafe }
             return view
         }
@@ -170,7 +170,8 @@ enum AgentBrowserInput {
             try Task.checkCancellation()
             let data = try await read(message)
             guard data.count <= (id == 6 ? AgentBrowserCapture.maximumMessageBytes : 128 * 1024),
-                  let reply = try? JSONDecoder().decode(Reply<T>.self, from: data), reply.id == id else {
+                  let reply = try? JSONDecoder().decode(Reply<T>.self, from: data), reply.id == id
+            else {
                 throw Failure.failed
             }
             return reply.result
@@ -214,7 +215,8 @@ enum AgentBrowserInput {
             guard let x = operation.x, let y = operation.y, (0 ..< 1).contains(x), (0 ..< 1).contains(y)
             else { throw Failure.unsafe }
             let column = Int(x * viewport.clientWidth), row = Int(y * viewport.clientHeight)
-            tap = (column, row, try await button(at: column, row, in: root.id, id: 4))
+            let node = try await button(at: column, row, in: root.id, id: 4)
+            tap = (column, row, node)
             message = """
             {"id":\(inputID),"method":"Input.synthesizeTapGesture","params":{"x":\(column),"y":\(row),\
             "tapCount":1,"gestureSourceType":"mouse"}}

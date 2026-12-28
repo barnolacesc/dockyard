@@ -5,7 +5,7 @@ import Combine
 import CryptoKit
 import Foundation
 
-struct BrowserControlAuthorization: Equatable, Sendable {
+struct BrowserControlAuthorization: Equatable {
     private let credential: Data
     private let generation: UUID
 
@@ -30,13 +30,24 @@ final class CompanionBrowserControl: ObservableObject {
         let expiresAt: Instant
         let remaining: Int?
 
-        var id: UUID { request.id }
-        var workstreamID: UUID { request.session.browser.workstreamID }
-        var code: String { String(id.uuidString.prefix(6)) }
-        var owner: Machine.Owner { remaining == nil ? .agent : .user }
+        var id: UUID {
+            request.id
+        }
+
+        var workstreamID: UUID {
+            request.session.browser.workstreamID
+        }
+
+        var code: String {
+            String(id.uuidString.prefix(6))
+        }
+
+        var owner: Machine.Owner {
+            remaining == nil ? .agent : .user
+        }
     }
 
-    struct Binding: Sendable {
+    struct Binding {
         let phase: String
         let frameID: UUID?
         var usableMilliseconds: Int?
@@ -88,7 +99,9 @@ final class CompanionBrowserControl: ObservableObject {
             lastSeen = now
         }
 
-        var id: UUID { target.source.workstreamID }
+        var id: UUID {
+            target.source.workstreamID
+        }
     }
 
     private struct Outcome {
@@ -140,14 +153,16 @@ final class CompanionBrowserControl: ObservableObject {
               frame.frame.port == target.client.previewPort,
               AgentBrowserSource.localPort(proof.entry.url) == target.client.previewPort,
               target.destination == AgentBrowserTarget.destinationID(proof.entry.url),
-              (try? source(id)) == target.source else {
+              (try? source(id)) == target.source
+        else {
             previewFailed(.changed, in: id, started: started, auth: auth)
             return nil
         }
 
         if let existing = records[id], started < existing.started { return nil }
         if let previous = records[id], previous.target != target || previous.document != proof.entry ||
-            previous.authorization != auth {
+            previous.authorization != auth
+        {
             end(previous, reason: "changed")
         }
         let record: Record
@@ -168,7 +183,8 @@ final class CompanionBrowserControl: ObservableObject {
         guard let state = try? current(record, auth: auth) else { return nil }
         let phase = phaseName(state)
         guard !record.processing, record.request?.clientID == client, phase != "pending",
-              record.inputSince.map({ started >= $0 }) ?? true else {
+              record.inputSince.map({ started >= $0 }) ?? true
+        else {
             return Binding(phase: phase, frameID: nil)
         }
         let receipt = Receipt(
@@ -337,7 +353,9 @@ final class CompanionBrowserControl: ObservableObject {
     }
 
     func invalidateAll() {
-        for record in Array(records.values) { end(record, reason: "revoked") }
+        for record in Array(records.values) {
+            end(record, reason: "revoked")
+        }
         outcomes.removeAll()
     }
 

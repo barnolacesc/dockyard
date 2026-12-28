@@ -162,8 +162,8 @@ struct AgentBrowserTarget: Equatable {
     let tabID: Int
     let targetID: String
 
-    // Detect navigation even if the same tab, port and process remain active.
-    // The registry URL itself should never be part of a status response or log.
+    /// Detect navigation even if the same tab, port and process remain active.
+    /// The registry URL itself should never be part of a status response or log.
     private(set) var destination: Data?
 
     static func destinationID(_ url: String) -> Data {

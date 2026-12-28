@@ -47,7 +47,7 @@ actor CompanionBrowserPreview {
     }
 
     /// Only Frame is encodable. Keep the target and original image proof on the Mac.
-    struct VerifiedFrame: Sendable {
+    struct VerifiedFrame {
         let frame: Frame
         let target: AgentBrowserTarget
         let proof: AgentBrowserCapture.Proof?
@@ -138,7 +138,8 @@ extension CompanionServer {
                let binding = await control.bind(
                    verified, started: started, client: request.headers[browserClientHeader].flatMap(UUID.init(uuidString:)),
                    auth: auth
-               ) {
+               )
+            {
                 headers[HTTPHeader("X-Dockyard-Browser-Phase")] = binding.phase
                 headers[HTTPHeader("X-Dockyard-Browser-Frame")] = binding.frameID?.uuidString
                 headers[HTTPHeader("X-Dockyard-Browser-Valid-Ms")] = binding.usableMilliseconds.map(String.init)

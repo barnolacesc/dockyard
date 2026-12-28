@@ -123,6 +123,12 @@ enum WhatsNewCatalog {
                 bodyKey: "Open a terminal directly from the inbox, adjust text size and line wrapping, and use the arrow keys above the iPhone keyboard."
             ),
             WhatsNewEntry(
+                symbol: "hand.tap",
+                titleKey: "Request browser control from your phone",
+                bodyKey: "Request control of a local Agent Browser on your phone. Approve on the Mac, then scroll or tap supported controls and hand the browser back.",
+                tourFlowID: CompanionHandoffFlow.id
+            ),
+            WhatsNewEntry(
                 symbol: "globe",
                 titleKey: "View the agent’s browser on your phone",
                 bodyKey: "Open a task in Mobile Companion to see a timestamped screenshot of the agent’s local site and recent navigation. Your regular browser tabs stay private.",

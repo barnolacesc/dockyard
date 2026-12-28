@@ -10,6 +10,7 @@ final class CompanionTourTests: XCTestCase {
         let entries = WhatsNewCatalog.releases.flatMap(\.entries)
             .filter { $0.tourFlowID?.hasPrefix("companion-") == true }
         XCTAssertTrue(entries.contains { $0.tourFlowID == CompanionBrowserFlow.id })
+        XCTAssertTrue(entries.contains { $0.tourFlowID == CompanionHandoffFlow.id })
 
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         for code in ["en", "ca"] {

@@ -46,7 +46,7 @@ struct AgentBrowserCapture {
 
     /// Ephemeral evidence for matching the original pixels and history entry.
     /// Neither the unscaled image nor this value is sent to the phone.
-    struct Proof: Equatable, Sendable {
+    struct Proof: Equatable {
         let entry: AgentBrowserHistory.Entry
         let digest: Data
         let width: Int
@@ -145,7 +145,8 @@ struct AgentBrowserCapture {
         if let source = CGImageSourceCreateWithData(shot.data as CFData, nil),
            let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
            let width = properties[kCGImagePropertyPixelWidth] as? Int,
-           let height = properties[kCGImagePropertyPixelHeight] as? Int {
+           let height = properties[kCGImagePropertyPixelHeight] as? Int
+        {
             result.proof = Proof(
                 entry: before.entries[before.currentIndex], digest: Data(SHA256.hash(data: shot.data)),
                 width: width, height: height
