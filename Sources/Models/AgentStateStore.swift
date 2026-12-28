@@ -13,7 +13,6 @@ struct AgentStateUpdate: Equatable {
 
 final class AgentStateStore: ObservableObject, @unchecked Sendable {
     static let shared = AgentStateStore()
-    private static let privateDirectoryPermissions = 0o700
 
     @Published private(set) var states: [UUID: AgentState] = [:]
     @Published private(set) var stateUpdatedAt: [UUID: Date] = [:]
@@ -58,7 +57,7 @@ final class AgentStateStore: ObservableObject, @unchecked Sendable {
         guard prepareStateDirectory() else { return }
 
         let directoryPath = directoryURL.path
-        let descriptor = open(directoryPath, O_EVTONLY)
+        let descriptor = open(directoryPath, O_EVTONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW)
         guard descriptor >= 0 else { return }
 
         let source = DispatchSource.makeFileSystemObjectSource(
@@ -83,16 +82,7 @@ final class AgentStateStore: ObservableObject, @unchecked Sendable {
 
     private func prepareStateDirectory() -> Bool {
         do {
-            try FileManager.default.createDirectory(
-                at: directoryURL,
-                withIntermediateDirectories: true,
-                attributes: [.posixPermissions: Self.privateDirectoryPermissions]
-            )
-            // Existing directories retain their previous mode after createDirectory.
-            try FileManager.default.setAttributes(
-                [.posixPermissions: Self.privateDirectoryPermissions],
-                ofItemAtPath: directoryURL.path
-            )
+            try FilePersistence.preparePrivateDirectory(at: directoryURL)
             return true
         } catch {
             return false
