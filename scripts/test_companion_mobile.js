@@ -258,6 +258,11 @@ mobileTest('#296 a rejected fallback token stays masked and cannot replace a wor
   await page.goto('http://companion.test/?keep=1&token=original#inbox');
   await page.waitForSelector('.inbox-card');
   assert.equal(page.url(), 'http://companion.test/?keep=1#inbox');
+  await page.locator('.inbox-card').first().tap();
+  await page.waitForSelector('#back-inbox-btn');
+  await page.tap('#back-inbox-btn');
+  await page.waitForSelector('.inbox-card');
+  assert.equal(page.url(), 'http://companion.test/?keep=1#inbox');
   await page.tap('#connection-pill');
   await page.tap('#connection-token-btn');
   await page.tap('#token-fallback-details summary');

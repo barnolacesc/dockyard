@@ -1411,11 +1411,15 @@
     }, '', '#task/' + id);
   }
 
+  function isInboxLocation() {
+    return !window.location.hash || window.location.hash === '#inbox';
+  }
+
   function restoreDestination() {
     const target = continuity.resolve(state.macWorkstreamId);
     if (!target) return false;
     if (target.view === 'home') {
-      if (state.view === 'home' && !window.location.hash) {
+      if (state.view === 'home' && isInboxLocation()) {
         continuity.remember('home', null, null, state.homeFilter);
         return false;
       }
@@ -1477,7 +1481,7 @@
     els.homeTitleWrap.hidden = false;
     els.taskTitleWrap.hidden = true;
 
-    if (updateHash && window.location.hash) {
+    if (updateHash && !isInboxLocation()) {
       history.replaceState(null, '', window.location.pathname + window.location.search);
     }
 
@@ -1495,7 +1499,7 @@
       return;
     }
 
-    const fromInbox = state.view === 'home' && !window.location.hash;
+    const fromInbox = state.view === 'home' && isInboxLocation();
     const switchingTask = state.selectedWorkstreamId !== found.workstream.id;
     if (switchingTask || state.view !== 'task') dismissTaskControls();
     state.selectedWorkstreamId = found.workstream.id;
