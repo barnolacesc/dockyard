@@ -90,6 +90,21 @@ final class CodexSessionTests: XCTestCase {
         XCTAssertNil(CodexSession.load(for: workstreamID, workingDirectory: directory.path, directory: directory))
     }
 
+    func testSubagentCannotReplaceParentThreadOrAcknowledgeItsInitialPrompt() throws {
+        try record()
+        let prompt = "identical prompt"
+        let child = try JSONSerialization.data(withJSONObject: [
+            "hook_event_name": "UserPromptSubmit", "session_id": UUID().uuidString,
+            "agent_id": "child", "agent_type": "worker", "cwd": worktree.path, "prompt": prompt,
+        ])
+        XCTAssertThrowsError(try CodexSession.recordHook(
+            child, for: workstreamID, workingDirectory: worktree.path,
+            environment: ["DOCKYARD_CODEX_INITIAL_PROMPT": prompt], directory: directory
+        ))
+        XCTAssertEqual(CodexSession.load(for: workstreamID, workingDirectory: worktree.path, directory: directory)?.threadID, threadID)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: AgentInitialPrompt.receiptURL(for: workstreamID, directory: directory).path))
+    }
+
     func testSeedReceiptRequiresMatchingPromptAndThread() throws {
         let prompt = "Seed \"this\" task\nonly once"
         let env = ["DOCKYARD_CODEX_INITIAL_PROMPT": prompt]

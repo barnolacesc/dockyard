@@ -4,6 +4,35 @@
 import XCTest
 
 final class AgentHooksTests: XCTestCase {
+    func testCodexSubagentOverridesAreVersionGatedAndNeverRecordTheParentSession() throws {
+        let id = UUID()
+        func invocation(version: String?) throws -> AgentHookInvocation {
+            try XCTUnwrap(AgentHooks.hookInvocation(
+                for: .codex,
+                workstreamID: id,
+                helperPath: "/Applications/Dockyard Debug.app/Contents/Helpers/dy-agent-state",
+                workingDirectory: "/tmp/example",
+                cliVersion: version
+            ))
+        }
+
+        let legacy = try invocation(version: nil)
+        XCTAssertEqual(try invocation(version: "0.179.0"), legacy)
+        XCTAssertFalse(legacy.commandConfigOverrides.contains { $0.contains("Subagent") })
+
+        let current = try invocation(version: "0.180.0")
+        XCTAssertEqual(current.commandFlags, legacy.commandFlags)
+        XCTAssertEqual(current.commandConfigOverrides.filter { !$0.contains("Subagent") }, legacy.commandConfigOverrides)
+        let helper = try XCTUnwrap(current.sessionHelperPath)
+        for (hook, event) in [("SubagentStart", "start"), ("SubagentStop", "stop")] {
+            let override = try XCTUnwrap(current.commandConfigOverrides.first { $0.hasPrefix("hooks.\(hook)=") })
+            XCTAssertTrue(override.contains("'\(helper)' --workstream-id \(id.uuidString.lowercased())"))
+            XCTAssertTrue(override.contains("--subagent-event \(event) --codex-subagent"))
+            XCTAssertFalse(override.contains("--codex-record"))
+            XCTAssertFalse(override.contains("--state"))
+        }
+    }
+
     func testCodexWorkingDirectoryEnablesSessionAssociationHooks() throws {
         let id = UUID()
         let invocation = try XCTUnwrap(AgentHooks.hookInvocation(

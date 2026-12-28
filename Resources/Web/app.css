@@ -66,6 +66,8 @@ button:focus-visible,
 a:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
+summary:focus-visible,
+[role="tabpanel"]:focus-visible,
 select:focus-visible {
   outline: 2px solid var(--color-blue);
   outline-offset: 2px;
@@ -121,6 +123,13 @@ select:focus-visible {
 
 .keyboard-visible .prompt-input {
   max-height: 86px;
+}
+
+/* A multiline delivery error and an open keyboard can consume the whole
+   terminal on a short phone. Keep both Retry and the draft reachable. */
+.keyboard-visible .task-view:has(.composer-status-banner:not([hidden])) {
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 /* The status bar and header share an opaque surface, above every scroll view. */
@@ -433,6 +442,12 @@ select:focus-visible {
   flex-shrink: 0;
 }
 
+.banner-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .banner-action-btn {
   background: rgba(255, 255, 255, 0.1);
   border: none;
@@ -440,6 +455,7 @@ select:focus-visible {
   font-size: 12px;
   font-weight: 600;
   padding: 6px 12px;
+  min-width: 44px;
   min-height: 44px;
   border-radius: 8px;
   cursor: pointer;
@@ -448,12 +464,24 @@ select:focus-visible {
   transition-duration: 150ms;
 }
 
+#connection-help-btn {
+  background: transparent;
+  padding-inline: 5px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .banner-action-btn:active {
   background: rgba(255, 255, 255, 0.18);
   transform: scale(0.96);
 }
 
 /* Inbox */
+#home-startup {
+  margin: 32px auto;
+  text-align: center;
+}
+
 .home-view,
 .task-overview {
   flex: 1;
@@ -478,6 +506,10 @@ select:focus-visible {
   z-index: 1;
   padding: 10px 0 4px;
   background: var(--bg-main);
+}
+
+.home-view {
+  scroll-padding-top: 68px;
 }
 
 .filter-pills {
@@ -568,8 +600,44 @@ select:focus-visible {
     padding-inline: 3px;
   }
 
+  .connection-banner {
+    gap: 6px;
+    padding-inline: 10px;
+    font-size: 13px;
+  }
+
+  .banner-action-btn {
+    padding-inline: 8px;
+  }
+
   .new-task-btn {
     padding-inline: 10px;
+  }
+}
+
+@media (max-width: 359px) {
+  .new-task-btn {
+    min-width: 44px;
+    justify-content: center;
+  }
+
+  .new-task-btn span {
+    display: none;
+  }
+
+  .filter-pill {
+    white-space: normal;
+    flex-wrap: wrap;
+    gap: 2px 4px;
+  }
+
+  .connection-banner {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  .banner-actions {
+    margin-left: auto;
   }
 }
 
@@ -627,6 +695,7 @@ select:focus-visible {
 
 .inbox-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   position: relative;
   padding-right: 10px;
@@ -721,6 +790,13 @@ select:focus-visible {
 .inbox-review.pending { color: #f8d878; }
 .inbox-review.passed { color: #70dc8b; }
 
+.inbox-flags {
+  color: var(--color-blue);
+  font-size: 13px;
+  text-wrap: pretty;
+}
+
+.inbox-options,
 .inbox-terminal {
   display: grid;
   place-items: center;
@@ -734,10 +810,45 @@ select:focus-visible {
   transition: background-color 150ms ease, color 150ms ease, transform 150ms ease;
 }
 
+.inbox-options[aria-expanded="true"],
+.inbox-options:active,
 .inbox-terminal:active {
   color: #fff;
   background: rgba(88, 166, 255, 0.2);
   transform: scale(0.96);
+}
+
+.inbox-controls {
+  display: flex;
+  gap: 8px;
+}
+
+.inbox-row .inbox-controls { flex-basis: 100%; padding: 0 6px 12px 16px; }
+
+.inbox-controls button {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  border: none;
+  border-radius: 10px;
+  padding: 6px 8px;
+  background: var(--bg-card-elevated);
+  color: #a6ceff;
+  font-size: 14px;
+  font-weight: 600;
+  text-wrap: balance;
+  cursor: pointer;
+  transition: background-color 150ms ease, transform 150ms ease;
+}
+
+.inbox-controls button:active {
+  background: rgba(88, 166, 255, 0.2);
+  transform: scale(0.96);
+}
+
+.inbox-controls[aria-busy="true"] button {
+  color: var(--text-muted);
+  cursor: progress;
 }
 
 /* Status Pills */
@@ -2109,6 +2220,12 @@ select:focus-visible {
   text-wrap: pretty;
 }
 
+.composer-status-banner.pending {
+  color: #a6ceff;
+  background: var(--bg-card-elevated);
+  box-shadow: none;
+}
+
 .composer-status-actions {
   display: flex;
   align-items: center;
@@ -2743,6 +2860,60 @@ select:focus-visible {
   animation: modal-pop 190ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+/* Keep the most common recovery actions within thumb reach. The body
+   scrolls independently when the keyboard or expanded help takes space. */
+@media (max-width: 600px) {
+  #token-modal, #connection-modal {
+    align-items: flex-end;
+  }
+}
+
+:is(#token-modal, #connection-modal) .modal-body > * {
+  flex-shrink: 0;
+}
+
+:is(#token-modal, #connection-modal) .modal-btn {
+  flex: 1 1 auto;
+  padding-block: 8px;
+}
+
+.pair-hint {
+  color: var(--text-muted);
+  font-size: 14px;
+  text-wrap: pretty;
+}
+
+.connection-help {
+  background: var(--bg-sidebar);
+  border-radius: 12px;
+  padding-inline: 12px;
+  overflow-wrap: anywhere;
+}
+
+.connection-help summary {
+  min-height: 44px;
+  padding-block: 12px;
+  font-weight: 600;
+  color: var(--color-blue);
+  cursor: pointer;
+}
+
+.connection-help p, .connection-help li {
+  color: var(--text-muted);
+  line-height: 1.5;
+  text-wrap: pretty;
+  padding-bottom: 12px;
+}
+
+.connection-help ul {
+  padding-left: 18px;
+}
+
+.connection-help strong {
+  display: block;
+  color: var(--text-main);
+}
+
 @keyframes modal-pop {
   from {
     opacity: 0;
@@ -2895,7 +3066,7 @@ select.modal-input {
 }
 
 .pair-code-input::placeholder {
-  color: rgba(255, 255, 255, 0.22);
+  color: var(--text-dim);
   font-weight: 500;
 }
 
@@ -3094,10 +3265,13 @@ select.modal-input {
 /* Reduced Motion */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
+    animation: none !important;
     transition-duration: 0s !important;
     scroll-behavior: auto !important;
+  }
+
+  button:active {
+    transform: none !important;
   }
 }
 

@@ -435,24 +435,24 @@ enum WorkspaceTabSnapshotStore {
         return result
     }
 
-    static func load(for workstreamID: UUID) -> WorkspaceTabSnapshot? {
-        guard let data = UserDefaults.standard.data(forKey: userDefaultsKey),
+    static func load(for workstreamID: UUID, defaults: UserDefaults = .standard) -> WorkspaceTabSnapshot? {
+        guard let data = defaults.data(forKey: userDefaultsKey),
               data.count <= maximumRestoreBytes,
               let saved = decodeSnapshots(from: data)
         else { return nil }
         return saved[workstreamID.uuidString]
     }
 
-    static func save(_ snapshot: WorkspaceTabSnapshot, for workstreamID: UUID) {
+    static func save(_ snapshot: WorkspaceTabSnapshot, for workstreamID: UUID, defaults: UserDefaults = .standard) {
         var saved: [String: WorkspaceTabSnapshot] = [:]
-        if let data = UserDefaults.standard.data(forKey: userDefaultsKey),
+        if let data = defaults.data(forKey: userDefaultsKey),
            let existing = decodeSnapshots(from: data)
         {
             saved = existing
         }
         saved[workstreamID.uuidString] = snapshot
         guard let data = try? JSONEncoder().encode(saved) else { return }
-        UserDefaults.standard.set(data, forKey: userDefaultsKey)
+        defaults.set(data, forKey: userDefaultsKey)
     }
 
     static func remove(for workstreamID: UUID) {
@@ -813,7 +813,8 @@ struct TerminalContainerView: View {
                     for: selectedCodingCLI,
                     workstreamID: workstreamID,
                     helperPath: helperPath,
-                    workingDirectory: workingDirectory
+                    workingDirectory: workingDirectory,
+                    cliVersion: appEnv.toolStatus.version(for: selectedCodingCLI)
                 )
             } catch {
                 // Falling back to no hooks is acceptable; indicator stays unknown.
@@ -1031,7 +1032,9 @@ struct TerminalContainerView: View {
     @ViewBuilder
     private func tabButton(for tab: WorkspaceTab) -> some View {
         let shortcut = tabShortcut(tab) ?? closeableTabShortcut(tab)
-        let subagentCount = tab == .agent ? agentStateStore.activeSubagentCount(for: workstreamID) : 0
+        let subagents = tab == .agent ? agentStateStore.activeSubagents(
+            for: workstreamID, cli: selectedCodingCLI, version: appEnv.toolStatus.version(for: selectedCodingCLI)
+        ) : []
         let button = WorkspaceTabButton(
             tab: tab,
             label: tabLabel(tab),
@@ -1041,7 +1044,7 @@ struct TerminalContainerView: View {
             isActive: activeTab == tab,
             isUnread: unreadTabs.contains(tab),
             isChromeActive: tab == .agent && agentStateStore.isChromeActive(for: workstreamID),
-            subagentCount: subagentCount,
+            subagents: subagents,
             onSelect: { activeTab = tab },
             onClose: tab.isCloseable ? { closeTab(tab) } : nil
         )
@@ -1215,6 +1218,7 @@ struct TerminalContainerView: View {
                         },
                         onDismiss: { dismissScriptApprovalNotice() }
                     )
+                    .preference(key: ScriptApprovalNoticeVisibleKey.self, value: true)
                     .padding(16)
                     .transition(reduceMotion ? .identity : .move(edge: .bottom).combined(with: .opacity))
                 }
@@ -1996,13 +2000,26 @@ private struct WorkspaceTabButton: View {
     let isActive: Bool
     var isUnread: Bool = false
     var isChromeActive: Bool = false
-    var subagentCount: Int = 0
+    var subagents: [AgentSubagentSnapshot] = []
     let onSelect: () -> Void
     var onClose: (() -> Void)?
 
     @State private var isHovering = false
 
     var body: some View {
+        HStack(spacing: 0) {
+            tabButton
+            if let first = subagents.first {
+                SubagentStatusButton(subagents: subagents, onSelect: onSelect)
+                    .id(first.workstreamID)
+            }
+        }
+        .background(isActive ? Color.accentColor.opacity(0.15) : (isHovering ? Color.primary.opacity(0.05) : .clear))
+        .clipShape(RoundedRectangle(cornerRadius: DesignRadius.md, style: .continuous))
+        .onHover { isHovering = $0 }
+    }
+
+    private var tabButton: some View {
         Button(action: onSelect) {
             HStack(spacing: 4) {
                 if isUnread && !isActive {
@@ -2029,25 +2046,6 @@ private struct WorkspaceTabButton: View {
                         .font(.system(size: 12, weight: isActive ? .semibold : .regular))
                         .lineLimit(1)
                 }
-                if subagentCount > 0 {
-                    let subagentAccessibility = subagentCount == 1
-                        ? NSLocalizedString("1 active subagent", comment: "")
-                        : String(format: NSLocalizedString("%d active subagents", comment: ""), subagentCount)
-                    HStack(spacing: 2) {
-                        Image(systemName: "point.3.connected.trianglepath.dotted")
-                            .font(.system(size: 8, weight: .medium))
-                        Text("\(subagentCount)")
-                            .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                            .tabularNumbers()
-                    }
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 1)
-                    .background(DesignColor.statusSuccess.opacity(0.14))
-                    .foregroundStyle(DesignColor.statusSuccess)
-                    .clipShape(RoundedRectangle(cornerRadius: DesignRadius.xs, style: .continuous))
-                    .help(subagentAccessibility)
-                    .accessibilityLabel(subagentAccessibility)
-                }
                 if let shortcut {
                     (Text(Image(systemName: "command")) + Text(shortcut))
                         .font(.system(size: 9))
@@ -2065,16 +2063,131 @@ private struct WorkspaceTabButton: View {
                         .accessibilityLabel("Close tab")
                 }
             }
-            .padding(.horizontal, DesignSpacing.md)
+            .padding(.leading, DesignSpacing.md)
+            .padding(.trailing, subagents.isEmpty ? DesignSpacing.md : 0)
             .padding(.vertical, DesignSpacing.xs)
             .frame(minHeight: 40)
-            .background(isActive ? Color.accentColor.opacity(0.15) : (isHovering ? Color.primary.opacity(0.05) : .clear))
-            .clipShape(RoundedRectangle(cornerRadius: DesignRadius.md, style: .continuous))
             .foregroundStyle(isActive ? .primary : .secondary)
             .contentShape(Rectangle())
         }
         .pressable()
-        .onHover { isHovering = $0 }
+    }
+}
+
+extension AgentSubagentSnapshot {
+    var displayName: String {
+        agentType == "Subagent" ? NSLocalizedString("Subagent", comment: "Unnamed subagent") : agentType
+    }
+
+    var activityLabel: String {
+        switch activity {
+        case .started: NSLocalizedString("Started", comment: "Subagent start hook")
+        case .invoked: NSLocalizedString("Invoked", comment: "Subagent invocation hook")
+        case .working: NSLocalizedString("Working", comment: "Subagent activity hook")
+        case .requestedApproval: NSLocalizedString("Requested approval", comment: "Last subagent event")
+        case .requestedInput: NSLocalizedString("Requested input", comment: "Last subagent event")
+        case nil: NSLocalizedString("Active", comment: "Legacy subagent snapshot")
+        }
+    }
+}
+
+private struct SubagentStatusButton: View {
+    let subagents: [AgentSubagentSnapshot]
+    let onSelect: () -> Void
+    @State private var isPresented = false
+
+    private var summary: String {
+        subagents.count == 1
+            ? NSLocalizedString("1 active subagent", comment: "")
+            : String(format: NSLocalizedString("%d active subagents", comment: ""), subagents.count)
+    }
+
+    private var preview: String {
+        let rows = subagents.prefix(4).map { "\($0.displayName) · \($0.activityLabel)" }
+        return ([summary] + rows).joined(separator: "\n")
+    }
+
+    var body: some View {
+        let hasRequest = subagents.contains(where: \.lastEventIsRequest)
+        let tint = hasRequest ? DesignColor.statusInfo : DesignColor.statusSuccess
+        Button {
+            onSelect()
+            isPresented.toggle()
+        } label: {
+            HStack(spacing: DesignSpacing.xxs) {
+                Image(systemName: hasRequest ? "questionmark.bubble.fill" : "point.3.connected.trianglepath.dotted")
+                Text(verbatim: String(subagents.count))
+                    .tabularNumbers()
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 7, weight: .bold))
+            }
+            .font(.system(size: 10, weight: .semibold))
+            .padding(.horizontal, DesignSpacing.xs)
+            .padding(.vertical, DesignSpacing.xxs)
+            .foregroundStyle(tint)
+            .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: DesignRadius.xs))
+            .padding(.horizontal, DesignSpacing.xs)
+            .frame(minWidth: 40, minHeight: 40)
+            .contentShape(Rectangle())
+        }
+        .pressable()
+        .help(Text(verbatim: preview))
+        .accessibilityLabel("Show subagent status")
+        .accessibilityValue(Text(verbatim: preview))
+        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+            VStack(spacing: DesignSpacing.md) {
+                HStack {
+                    Text(verbatim: summary).font(.headline)
+                    Spacer()
+                    Text("Last event").foregroundStyle(.secondary)
+                }
+                Divider()
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(subagents, id: \.agentID) { subagent in
+                            row(subagent)
+                        }
+                    }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: CGFloat(min(6, subagents.count)) * rowHeight)
+            }
+            .frame(width: 336)
+            .padding(DesignSpacing.lg)
+        }
+    }
+
+    private let rowHeight: CGFloat = 46
+
+    private func row(_ subagent: AgentSubagentSnapshot) -> some View {
+        HStack(spacing: DesignSpacing.md) {
+            Image(systemName: subagent.lastEventIsRequest ? "questionmark.bubble.fill" : "point.3.connected.trianglepath.dotted")
+                .foregroundStyle(subagent.lastEventIsRequest ? DesignColor.statusInfo : DesignColor.statusSuccess)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: DesignSpacing.xxs) {
+                Text(verbatim: subagent.displayName)
+                    .fontWeight(.medium)
+                    .help(subagent.displayName)
+                Text(verbatim: subagent.agentID)
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .truncationMode(.middle)
+                    .help(subagent.agentID)
+            }
+            Spacer(minLength: DesignSpacing.xs)
+            VStack(alignment: .trailing, spacing: DesignSpacing.xxs) {
+                Text(verbatim: subagent.activityLabel)
+                Text(subagent.updatedAt, format: .dateTime.hour().minute().second())
+                    .font(.caption)
+                    .tabularNumbers()
+                    .foregroundStyle(.secondary)
+                    .help(subagent.updatedAt.formatted(date: .long, time: .standard))
+            }
+            .fixedSize()
+        }
+        .lineLimit(1)
+        .frame(height: rowHeight)
+        .accessibilityElement(children: .combine)
     }
 }
 

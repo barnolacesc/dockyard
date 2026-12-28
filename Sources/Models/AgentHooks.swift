@@ -65,7 +65,8 @@ enum AgentHooks {
         for cli: CodingCLI,
         workstreamID: UUID,
         helperPath: String,
-        workingDirectory: String? = nil
+        workingDirectory: String? = nil,
+        cliVersion: String? = nil
     ) throws -> AgentHookInvocation? {
         switch cli.capabilities.stateReportingStrategy {
         case .claudeHooks:
@@ -76,7 +77,12 @@ enum AgentHooks {
                 commandFlags: []
             )
         case .codexHooks:
-            return codexHookInvocation(workstreamID: workstreamID, helperPath: helperPath, workingDirectory: workingDirectory)
+            return codexHookInvocation(
+                workstreamID: workstreamID,
+                helperPath: helperPath,
+                workingDirectory: workingDirectory,
+                includeSubagents: cli.capabilities.subagentHookSource(forVersion: cliVersion) == .codex
+            )
         case .agyHooks:
             guard let workingDirectory else { return nil }
             ensureAgyWorkspaceTrusted(workingDirectory: workingDirectory)
@@ -430,7 +436,12 @@ enum AgentHooks {
         return FileManager.default.fileExists(atPath: candidate) ? candidate : nil
     }
 
-    private static func codexHookInvocation(workstreamID: UUID, helperPath: String, workingDirectory: String?) -> AgentHookInvocation {
+    private static func codexHookInvocation(
+        workstreamID: UUID,
+        helperPath: String,
+        workingDirectory: String?,
+        includeSubagents: Bool
+    ) -> AgentHookInvocation {
         let id = workstreamID.uuidString.lowercased()
         let quotedHelper = shellSingleQuote(helperPath)
         let eventStates: [(event: String, state: AgentState)] = [
@@ -445,6 +456,14 @@ enum AgentHooks {
                 command += " --codex-record --working-directory \(shellSingleQuote(workingDirectory))"
             }
             return codexConfigOverride(event: event, command: command)
+        }
+        if includeSubagents {
+            for (event, action) in [("SubagentStart", "start"), ("SubagentStop", "stop")] {
+                overrides.append(codexConfigOverride(
+                    event: event,
+                    command: "\(quotedHelper) --workstream-id \(id) --subagent-event \(action) --codex-subagent"
+                ))
+            }
         }
         if let workingDirectory {
             overrides.append(codexConfigOverride(event: "SessionStart", command:

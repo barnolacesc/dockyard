@@ -86,9 +86,20 @@ enum WhatsNewCatalog {
         ]),
         WhatsNewRelease(version: "0.2.9", entries: [
             WhatsNewEntry(
+                symbol: "arrow.down.circle",
+                titleKey: "Compact update notices",
+                bodyKey: "Install updates in the background. Before you restart Dockyard, expand the notice to see what will reopen and which sessions can reconnect."
+            ),
+            WhatsNewEntry(
                 symbol: "arrow.triangle.2.circlepath",
                 titleKey: "Keep agents and terminals running during updates",
                 bodyKey: "Turn on Tmux Mode before opening a Coding Agent, project terminal or floating tab. Dockyard reconnects to these sessions after an update, even when the floating terminal is minimized."
+            ),
+            WhatsNewEntry(
+                symbol: "bell.slash",
+                titleKey: "Pick up a task on your phone",
+                bodyKey: "Reopen your last view in Mobile Companion, mark a task as read or unread, and mute alerts for just that workstream.",
+                tourFlowID: CompanionContinuityFlow.id
             ),
             WhatsNewEntry(
                 symbol: "iphone.radiowaves.left.and.right",
@@ -100,6 +111,11 @@ enum WhatsNewCatalog {
                 titleKey: "Floating Attention bar",
                 bodyKey: "Browse with your usual logins and extensions. The floating bar lets you see and answer waiting agents without leaving the browser.",
                 tourFlowID: AttentionBrowserFlow.id
+            ),
+            WhatsNewEntry(
+                symbol: "wifi.exclamationmark",
+                titleKey: "Help when Companion loses its connection",
+                bodyKey: "Open connection help to check pairing, Tailscale or a custom address. If you lose the connection, Companion labels the last confirmed state and keeps your draft."
             ),
             WhatsNewEntry(
                 symbol: "textformat.size",
@@ -126,6 +142,11 @@ enum WhatsNewCatalog {
                 symbol: "rectangle.stack",
                 titleKey: "Open Tabs in Sidebar",
                 bodyKey: "See open terminals, editors, browsers, and agent browsers directly under each workstream in the sidebar, and click any tab to jump straight to it."
+            ),
+            WhatsNewEntry(
+                symbol: "person.2",
+                titleKey: "See what subagents are doing",
+                bodyKey: "Click the count on the Agent tab to see each active subagent’s role, latest event and time."
             ),
             WhatsNewEntry(
                 symbol: "sidebar.left",

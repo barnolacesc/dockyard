@@ -616,6 +616,9 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
             await server.appendRoute("GET /app.js") { _ in
                 serveStaticFile(named: "app", extension: "js", contentType: "application/javascript; charset=utf-8")
             }
+            await server.appendRoute("GET /continuity.js") { _ in
+                serveStaticFile(named: "continuity", extension: "js", contentType: "application/javascript; charset=utf-8")
+            }
             await server.appendRoute("GET /app.css") { _ in
                 serveStaticFile(named: "app", extension: "css", contentType: "text/css; charset=utf-8")
             }
@@ -671,7 +674,7 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
                     return HTTPResponse(statusCode: .unauthorized, headers: [.contentType: "application/json"], body: Data("{\"error\":\"unauthorized\"}".utf8))
                 }
                 let data = await MainActor.run { buildStatusJSON() }
-                return HTTPResponse(statusCode: .ok, headers: [.contentType: "application/json; charset=utf-8"], body: data)
+                return HTTPResponse(statusCode: .ok, headers: [.contentType: "application/json; charset=utf-8", .cacheControl: "no-store"], body: data)
             }
 
             await server.appendRoute("POST /api/usage/refresh") { request in
@@ -706,6 +709,10 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
 
             await server.appendRoute("GET /api/workstreams/:id/activity") { request in
                 await handleWorkstreamActivity(request: request)
+            }
+
+            await server.appendRoute("PUT /api/workstreams/:id/inbox") { request in
+                await handleWorkstreamInbox(request: request)
             }
 
             await server.appendRoute("GET /api/workstreams/:id/browser-preview") { request in
@@ -922,6 +929,35 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
     }
 
     // MARK: - Handlers
+
+    @MainActor
+    static func handleWorkstreamInbox(
+        request: HTTPRequest,
+        notifier: AgentAttentionNotifier = .shared,
+        tokenProvider: () -> String = currentToken
+    ) async -> HTTPResponse {
+        let headers: HTTPHeaders = [.contentType: "application/json; charset=utf-8", .cacheControl: "no-store"]
+        guard isAuthorized(request, token: tokenProvider()) else {
+            return HTTPResponse(statusCode: .unauthorized, headers: headers)
+        }
+        guard let id = extractWorkstreamID(from: request, suffix: "inbox"),
+              let body = try? await request.bodyData, body.count <= 512,
+              let change = try? JSONDecoder().decode(CompanionInboxChange.self, from: body)
+        else { return HTTPResponse(statusCode: .badRequest, headers: headers) }
+
+        // The pairing token or the live turn may have changed while reading the body.
+        guard isAuthorized(request, token: tokenProvider()) else {
+            return HTTPResponse(statusCode: .unauthorized, headers: headers)
+        }
+        guard let item = notifier.updateInbox(change, for: id) else {
+            return HTTPResponse(statusCode: .notFound, headers: headers)
+        }
+        let data = try? JSONSerialization.data(withJSONObject: item.dictionary)
+        if case let .unread(_, turn) = change, item.turn != turn {
+            return HTTPResponse(statusCode: .conflict, headers: headers, body: data ?? Data())
+        }
+        return HTTPResponse(statusCode: .ok, headers: headers, body: data ?? Data())
+    }
 
     static func handleSaveQuickPrompts(request: HTTPRequest, defaults: UserDefaults = .standard) async -> HTTPResponse {
         guard isAuthorized(request) else {
@@ -2379,6 +2415,12 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
     static func buildStatusJSON() -> Data {
         let (tmuxPath, activeSessions) = activeTmuxSessionSet()
         let projects = ProjectStore.load()
+        var inbox: [UUID: CompanionInboxItem] = [:]
+        for project in projects {
+            for ws in project.workstreams {
+                inbox[ws.id] = AgentAttentionNotifier.shared.inboxItem(for: ws.id)
+            }
+        }
         let env = CompanionServer.shared.attachedAppEnvironment
         var prByWorkstreamID: [UUID: [String: Any]] = [:]
         var gitSummaryByWorkstreamID: [UUID: [String: Any]] = [:]
@@ -2422,6 +2464,8 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
             modelUsage: buildModelUsageList(),
             prByWorkstreamID: prByWorkstreamID,
             gitSummaryByWorkstreamID: gitSummaryByWorkstreamID,
+            activeWorkstreamID: SidebarSelection.loadSaved()?.workstreamID,
+            inbox: inbox,
             now: Date()
         )
     }
@@ -2440,6 +2484,8 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
         modelUsage: [[String: Any]],
         prByWorkstreamID: [UUID: [String: Any]] = [:],
         gitSummaryByWorkstreamID: [UUID: [String: Any]] = [:],
+        activeWorkstreamID: UUID? = nil,
+        inbox: [UUID: CompanionInboxItem] = [:],
         now: Date = Date()
     ) -> Data {
         let isoFormatter = ISO8601DateFormatter()
@@ -2490,6 +2536,7 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
                     "listeningPorts": ports,
                 ]
                 if let model = ws.agentModel { wsDict["model"] = model }
+                if let item = inbox[ws.id] { wsDict["inbox"] = item.dictionary }
                 if let updatedAt = stateUpdatedAt[ws.id] {
                     wsDict["agentStateUpdatedAt"] = isoFormatter.string(from: updatedAt)
                 }
@@ -2538,7 +2585,7 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
             "enabled": CompanionWebPushStore.isEnabled(),
         ]
 
-        let fullPayload: [String: Any] = [
+        var fullPayload: [String: Any] = [
             "type": "snapshot",
             "generatedAt": isoFormatter.string(from: now),
             "host": hostDict,
@@ -2547,6 +2594,9 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
             "quickPrompts": CompanionQuickPromptStore.serializedList(),
             "push": pushDict,
         ]
+        if let activeWorkstreamID, projects.contains(where: { $0.workstreams.contains(where: { $0.id == activeWorkstreamID }) }) {
+            fullPayload["activeWorkstreamId"] = activeWorkstreamID.uuidString.lowercased()
+        }
 
         return (try? JSONSerialization.data(withJSONObject: fullPayload)) ?? Data("{}".utf8)
     }

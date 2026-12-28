@@ -1,4 +1,6 @@
 /* What's New — Mobile Companion */
+"Help when Companion loses its connection" = "Ajuda quan el Companion perd la connexió";
+"Open connection help to check pairing, Tailscale or a custom address. If you lose the connection, Companion labels the last confirmed state and keeps your draft." = "Obre l’ajuda de connexió per revisar la vinculació, Tailscale o una adreça personalitzada. Si es perd la connexió, el Company mòbil indica l’últim estat confirmat i conserva l’esborrany.";
 "More readable mobile terminals" = "Terminals més llegibles al mòbil";
 "Open a terminal directly from the inbox, adjust text size and line wrapping, and use the arrow keys above the iPhone keyboard." = "Obre el terminal des de la llista de tasques, ajusta la mida del text i els salts de línia i fes servir les fletxes que hi ha sobre el teclat de l’iPhone.";
 
@@ -42,6 +44,8 @@
 "Collapse" = "Replega";
 "expanded" = "desplegat";
 "collapsed" = "replegat";
+"See what subagents are doing" = "Consulta l’activitat dels subagents";
+"Click the count on the Agent tab to see each active subagent’s role, latest event and time." = "Fes clic al comptador de la pestanya Agent per veure el rol de cada subagent actiu, l’últim esdeveniment i l’hora.";
 "More Room in the Sidebar" = "Més espai a la barra lateral";
 "Worktree not found" = "No s’ha trobat l’arbre de treball";
 "Projects start at the top of the sidebar. Hover over a project for actions or click a PR number to open it on GitHub. Attention and the sidebar width control are now at the bottom." = "Els projectes comencen a dalt de tot de la barra lateral. Passa el cursor per sobre d’un projecte per veure’n les accions o fes clic al número d’una PR per obrir-la a GitHub. Ara trobaràs Atenció i el control d’amplada a la part inferior.";
@@ -537,11 +541,23 @@
 "Fetching usage…" = "Carregant l'ús…";
 "No usage data — tap to refresh" = "Sense dades d'ús — toca per actualitzar";
 
+/* Avís d’actualització des del codi font */
 "Update Available" = "Actualització disponible";
-"Install Update" = "Instal·la l’actualització";
+"Release %@ Available" = "Versió %@ disponible";
+"Update Ready" = "Actualització a punt";
+"Checking sessions…" = "Comprovant sessions…";
+"Show update details" = "Mostra els detalls de l’actualització";
+"Hide update details" = "Amaga els detalls de l’actualització";
+"Install in Background" = "Instal·la en segon pla";
+"Restart to Apply" = "Reinicia per aplicar-la";
 "Later" = "Més tard";
-"A new version of Dockyard is ready. It will install in the background while you keep working." = "Hi ha una versió nova de Dockyard a punt. S’instal·larà en segon pla mentre continues treballant.";
-"%d updates available" = "%d actualitzacions disponibles";
+"1 new commit on main." = "1 commit nou a main.";
+"%ld new commits on main." = "%ld commits nous a main.";
+"Keep working while %@ downloads and installs the update in the background. You choose when to restart." = "Pots continuar treballant mentre %@ baixa i instal·la l’actualització en segon pla. Tu tries quan reiniciar l’app.";
+"After a brief restart, %@ restores your saved project or workstream selection, tabs and floating panel state. Split layouts aren’t saved." = "Després d’un breu reinici, %@ recupera el projecte o flux de treball seleccionat, les pestanyes desades i l’estat del panell flotant. La disposició en panells dividits no es desa.";
+"Coding Agents, project terminals and floating terminals can reconnect to verified live tmux sessions. Other processes may stop." = "Els agents de codi i els terminals de projecte i flotants es poden reconnectar a les sessions de tmux actives i verificades. La resta de processos es podrien aturar.";
+"Tmux reconnection is unavailable. Coding Agents and commands in project and floating terminals may stop." = "La reconnexió amb tmux no està disponible. Els agents de codi i les ordres dels terminals de projecte i flotants es podrien aturar.";
+"Workstream terminal tabs reopen without their running commands. Save your work before restarting." = "Les pestanyes de terminal dels fluxos de treball es tornen a obrir sense les ordres en curs. Desa la feina abans de reiniciar l’app.";
 
 /* Logs Window */
 "Logs" = "Registres";
@@ -769,17 +785,15 @@
 "Open a persistent terminal at the project root directly from the project row." = "Obre un terminal persistent a l'arrel del projecte directament des de la fila del projecte.";
 "Update failed" = "L’actualització ha fallat";
 "The update could not be completed. See the log at %@ for details." = "No s’ha pogut completar l’actualització. Consulta el registre a %@ per obtenir més informació.";
-"Update Installed" = "Actualització instal·lada";
-"Your tabs will reopen. Agents and terminals in tmux will keep running and reconnect automatically." = "Es tornaran a obrir les pestanyes. Els agents i els terminals que fan servir tmux continuaran en marxa i es reconnectaran automàticament.";
-"Your tabs will reopen. Agents and terminal commands outside tmux may stop." = "Es tornaran a obrir les pestanyes. Els agents i les ordres de terminal que no fan servir tmux es podrien aturar.";
 "Restart with work in progress?" = "Vols reiniciar l’app amb feina en curs?";
 "These Coding Agents may stop when Dockyard restarts." = "Aquests agents de codi es podrien aturar en reiniciar Dockyard.";
 "Running terminal commands may stop." = "Les ordres que s’estan executant al terminal es podrien aturar.";
 "Save your work before restarting." = "Desa la feina abans de reiniciar l’app.";
 "Restart Anyway" = "Reinicia igualment";
+"Compact update notices" = "Avisos d’actualització compactes";
+"Install updates in the background. Before you restart Dockyard, expand the notice to see what will reopen and which sessions can reconnect." = "Instal·la les actualitzacions en segon pla. Abans de reiniciar el Dockyard, desplega l’avís per veure què es tornarà a obrir i quines sessions es podran reconnectar.";
 "Keep agents and terminals running during updates" = "Mantén els agents i els terminals en marxa durant les actualitzacions";
 "Turn on Tmux Mode before opening a Coding Agent, project terminal or floating tab. Dockyard reconnects to these sessions after an update, even when the floating terminal is minimized." = "Activa el mode Tmux abans d’obrir un agent de codi, un terminal de projecte o una pestanya flotant. Dockyard es reconnecta a aquestes sessions després d’una actualització, fins i tot si el terminal flotant està minimitzat.";
-"Restart Now" = "Reinicia ara";
 "Restart" = "Reinicia";
 "Restart Dockyard to apply the installed update" = "Reinicia Dockyard per aplicar l’actualització instal·lada";
 "Restart failed" = "El reinici ha fallat";
@@ -866,6 +880,14 @@
 "Starting new session..." = "Iniciant una nova sessió...";
 
 /* Subagents */
+"Show subagent status" = "Mostra l’estat dels subagents";
+"Last event" = "Últim esdeveniment";
+"Subagent" = "Subagent";
+"Active" = "Actiu";
+"Started" = "Iniciat";
+"Invoked" = "Invocat";
+"Requested approval" = "Ha demanat aprovació";
+"Requested input" = "Ha demanat informació";
 "1 active subagent" = "1 subagent actiu";
 "%d active subagents" = "%d subagents actius";
 "Subagents in Sidebar and Tabs" = "Subagents a la barra lateral i pestanyes";
@@ -912,9 +934,6 @@
 "Only notify when a new official release tag is published." = "Avisa només quan es publiqui una nova etiqueta de llançament oficial.";
 "Notify whenever new changes are pushed to main." = "Avisa cada vegada que s'enviïn nous canvis a main.";
 "Checks origin for updates according to your selected release channel." = "Comprova origin per veure si hi ha actualitzacions segons el canal de llançament seleccionat.";
-"Release %@ Available" = "Llançament %@ disponible";
-"Release %@ available" = "Llançament %@ disponible";
-"Dockyard %@ is available. It will install in the background while you keep working." = "El Dockyard %@ està disponible. S'instal·larà en segon pla mentre continueu treballant.";
 "Install %@ and rebuild" = "Instal·la %@ i recompila";
 "Update (%@)" = "Actualitza (%@)";
 "Update (%d)" = "Actualitza (%d)";
@@ -1093,6 +1112,12 @@
 "Push service returned HTTP %d." = "El servei de notificacions ha retornat el codi HTTP %d.";
 "Could not send the notification. Check your connection and try again." = "No s’ha pogut enviar l’avís. Comprova la connexió i torna-ho a provar.";
 "Push service accepted %d of %d test notifications. Check the devices." = "El servei ha acceptat %d de %d notificacions de prova. Comprova els dispositius.";
+"Pick up a task on your phone" = "Reprèn una tasca al mòbil";
+"Reopen your last view in Mobile Companion, mark a task as read or unread, and mute alerts for just that workstream." = "Recupera l’última vista del Company mòbil, marca una tasca com a llegida o no llegida i silencia els avisos només d’aquell flux de treball.";
+"Continue in the same workstream" = "Continua al mateix flux de treball";
+"Select a workstream on the Mac. The first time you open Mobile Companion, it can pick up that task. Later visits restore your last view on the phone." = "Selecciona un flux de treball al Mac. La primera vegada que obris el Company mòbil, podràs reprendre aquesta tasca. Després recuperaràs l’última vista del mòbil.";
+"Decide which alerts you want" = "Tria quins avisos vols rebre";
+"Open Commands on your phone to mute a workstream on both devices or mark it as read. Reading a request leaves it waiting for your answer." = "Obre «Ordres» al mòbil per silenciar un flux de treball als dos dispositius o marcar-lo com a llegit. Quan llegeixes una sol·licitud, continua pendent de resposta.";
 "Workstream alerts on iPhone" = "Avisos dels fluxos de treball a l’iPhone";
 "Add the HTTPS Companion to your Home Screen and tap the bell to enable alerts. Tap a notification to open its workstream." = "Obre el company mòbil per HTTPS, afegeix-lo a la pantalla d’inici i toca la campana per activar els avisos. Toca un avís per obrir el flux de treball corresponent.";
 "Send push notifications to paired phones" = "Envia notificacions push als telèfons emparellats";

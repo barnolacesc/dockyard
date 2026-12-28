@@ -6,9 +6,13 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
+const { fixtureHTML, profiles, syntheticStatus, mobileStrings } = require('./companion_fixture');
+const { summary } = require('./measure_companion_mobile');
 require('./companion_browser_preview_tests.js');
 
 const core = require(path.join(__dirname, '..', 'Resources', 'Web', 'app.js'));
+const continuity = require(path.join(__dirname, '..', 'Resources', 'Web', 'continuity.js'));
 const htmlSource = fs.readFileSync(path.join(__dirname, '..', 'Resources', 'Web', 'index.html'), 'utf8');
 const jsSource = fs.readFileSync(path.join(__dirname, '..', 'Resources', 'Web', 'app.js'), 'utf8');
 const cssSource = fs.readFileSync(path.join(__dirname, '..', 'Resources', 'Web', 'app.css'), 'utf8');
@@ -133,6 +137,99 @@ test('unread attention state persists across refresh and resets on a new waiting
   assert.equal(core.isWorkstreamUnread(wsTurn2, reloadedSeen), true);
 });
 
+test('a fresh phone follows the Mac once, then restores its own task, tab or explicit inbox', () => {
+  const mac = 'aaaaaaaa-1111-2222-3333-444444444444';
+  const phone = 'bbbbbbbb-1111-2222-3333-444444444444';
+  const stored = new Map();
+  const storage = { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) };
+  let page = continuity.create(storage);
+  assert.equal(page.resolve(mac.toUpperCase()).id, mac);
+  assert.equal(page.resolve(phone), null, 'a later selection on the Mac must not redirect the phone');
+  page.remember('task', phone, 'overview', 'working');
+  const confirmed = Date.now() - 60000;
+  page.rememberConfirmation(confirmed);
+  page = continuity.create(storage);
+  assert.equal(page.filter, 'working');
+  assert.equal(page.lastConfirmedAt, confirmed);
+  assert.ok(core.isSnapshotStale(page.lastConfirmedAt));
+  assert.deepEqual(page.resolve(mac), { view: 'task', id: phone, tab: 'overview' });
+  page.remember('home', null, null, 'needs_you');
+  page = continuity.create(storage);
+  assert.equal(page.resolve(mac).view, 'home');
+  assert.equal(page.filter, 'needs_you');
+  assert.equal(page.resolve(phone), null);
+});
+
+test('notification and history intent survive incomplete snapshots and take priority over saved choices', () => {
+  const id = 'aaaaaaaa-1111-2222-3333-444444444444';
+  const saved = 'bbbbbbbb-1111-2222-3333-444444444444';
+  const storage = { getItem: () => JSON.stringify({ view: 'task', id: saved, tab: 'overview' }) };
+  for (const hash of ['#task/' + id, '#task-' + id.toUpperCase()]) {
+    const page = continuity.create(storage, hash);
+    for (const invalid of [null, {}, { projects: [null] }, { projects: [{ workstreams: [{ id: 'bad' }] }] }]) {
+      assert.equal(continuity.validSnapshot(invalid), false);
+    }
+    const snapshot = { projects: [{ workstreams: [{ id }] }] };
+    assert.ok(continuity.validSnapshot(snapshot));
+    assert.equal(page.missingTarget({ projects: [{ workstreams: [{ id: saved }] }] }), true);
+    assert.equal(page.missingTarget(snapshot), false);
+    assert.deepEqual(page.resolve(saved), { view: 'task', id, tab: null, explicit: true });
+    assert.equal(page.resolve(saved), null);
+    page.link('#task/' + saved);
+    page.link('#task/' + id);
+    assert.equal(page.resolve(saved).id, id, 'the latest tap wins');
+    page.link('#task/' + id);
+    page.remember('home', null, null, 'all');
+    assert.equal(page.resolve(id), null, 'Back cancels a queued link');
+  }
+  const reload = continuity.create(storage, '#task/' + id, { dockyardTask: id, tab: 'overview' });
+  assert.deepEqual(reload.resolve(saved), { view: 'task', id, tab: 'overview', explicit: false });
+  for (const hash of ['#task/../other', '#task/' + id + '?token=private', '#task-bad']) {
+    assert.equal(continuity.create(storage, hash).resolve(saved).view, 'home');
+  }
+  const unavailable = { getItem() { throw new Error('private'); }, setItem() { throw new Error('full'); } };
+  const page = continuity.create(unavailable, '#task/' + id);
+  assert.equal(page.resolve(saved).id, id);
+  assert.doesNotThrow(() => page.remember('task', id, 'terminal', 'all'));
+});
+
+test('Mac receipts override legacy seen state and failed tasks never offer approval controls', () => {
+  const inbox = { turn: 'waiting:1', muted: true, unread: false, failed: false };
+  const ws = { id: 'aaaaaaaa-1111-2222-3333-444444444444', agentState: 'waiting', inbox };
+  const seen = core.markAttentionSeen(ws, {});
+  assert.ok(continuity.validInbox(inbox));
+  assert.equal(continuity.validInbox({ ...inbox, muted: 1 }), false);
+  assert.equal(core.isWorkstreamUnread(ws, {}), false);
+  inbox.unread = true;
+  assert.ok(core.isWorkstreamUnread(ws, seen));
+  assert.equal(core.buildInboxGroups([{ workstreams: [ws] }], seen).counts.unreadNeedsYou, 1);
+  ws.agentState = 'idle';
+  inbox.failed = true;
+  assert.equal(core.classifyWorkstream(ws), 'needs_you');
+  assert.match(core.resolveStatusCopy(ws).explanation, /error/);
+  assert.equal(core.canShowApprovalControls(ws, { hasApprovalPrompt: true }), false);
+  inbox.failed = false;
+  assert.equal(core.classifyWorkstream(ws), 'ready');
+  assert.ok(core.isWorkstreamUnread(ws, seen), 'an ordinary task can be marked unread');
+});
+
+test('reload preserves the exact retry ID for unconfirmed replies and does not replay decisions', () => {
+  const input = { clientMessageId: 'original', status: 'pending', retryPayload: { type: 'input', text: 'a reply' } };
+  const action = { clientMessageId: 'action', status: 'pending', retryPayload: { type: 'action', action: 'approve' } };
+  const delivered = { clientMessageId: 'confirmed', status: 'delivered' };
+  const recovered = continuity.recoverOutbox([null, {}, input, action, delivered]);
+  assert.equal(recovered.length, 3);
+  assert.ok(recovered[0].unconfirmed);
+  assert.equal(recovered[0].status, 'failed');
+  assert.equal(recovered[0].retryPayload.text, input.retryPayload.text);
+  assert.equal(recovered[1].retryPayload, null);
+  assert.deepEqual(recovered[2], delivered);
+  const tracker = core.createReplyIdTracker(() => 'fresh');
+  tracker.restore('task', recovered[0].retryPayload.text, recovered[0].clientMessageId);
+  assert.equal(tracker.getOrCreateId('task', 'a reply'), 'original');
+  assert.equal(tracker.getOrCreateId('task', 'an edit'), 'fresh');
+});
+
 test('approval controls are gated on waiting state, live tmux, and provider capability or prompt', () => {
   const claudeWaiting = {
     agentState: 'waiting',
@@ -212,6 +309,80 @@ test('stale detection and relative time formatting behave deterministically', ()
   assert.equal(core.formatRelativeTime(now - 2000, now), 'Just now');
   assert.equal(core.formatRelativeTime(now - 42000, now), '42s ago');
   assert.equal(core.formatRelativeTime(now - 180000, now), '3m ago');
+});
+
+test('#296 only confirmed data can show an empty inbox or a live connection', () => {
+  const now = 100000;
+  const known = { connected: true, wsState: 'live', lastConfirmedAt: now - 1500 };
+  assert.equal(core.connectionMode({ ...known, lastConfirmedAt: 0 }, now), 'offline');
+  assert.equal(core.connectionMode({ connected: false, wsState: 'connecting' }, now), 'connecting');
+  assert.equal(core.connectionMode(known, now), 'live');
+  assert.equal(core.connectionMode({ ...known, wsState: 'connected' }, now), 'connected');
+  assert.equal(core.connectionMode(known, now + 15000), 'stale');
+  assert.equal(core.connectionMode({ ...known, connected: false }, now), 'offline');
+  assert.equal(core.connectionMode({ ...known, wsState: 'unauthorized' }, now), 'unauthorized');
+  for (const data of [null, {}, { projects: null }, { projects: [null] }, { projects: [{}] }]) {
+    assert.equal(continuity.validSnapshot(data), false);
+  }
+  assert.equal(continuity.validSnapshot({ projects: [] }), true);
+  assert.equal(continuity.validSnapshot(syntheticStatus()), true);
+});
+
+test('#296 the 2s poll backs off for fresh socket snapshots and resumes if they stop', () => {
+  assert.equal(core.hasLiveSnapshots(0, 1000), false);
+  assert.equal(core.hasLiveSnapshots(2000, 1000), false);
+  assert.equal(core.hasLiveSnapshots(1000, 5999), true);
+  assert.equal(core.hasLiveSnapshots(1000, 6000), false);
+  let latest = 0, polls = 0;
+  for (let at = 500; at <= 60000; at += 500) {
+    if (at % 1500 === 0) latest = at;
+    if (at % 2000 === 0 && !core.hasLiveSnapshots(latest, at)) polls++;
+  }
+  assert.equal(polls, 0);
+});
+
+test('#296 pairing errors use localized reasons and safe Retry-After values, never server copy', () => {
+  const context = { DOCKYARD_STRINGS: mobileStrings('ca') };
+  vm.runInNewContext(jsSource, context);
+  const ca = context.DockyardCompanionCore;
+  assert.match(ca.pairingFailure(400, { reason: 'invalid_format' }), /6 dígits/);
+  assert.match(ca.pairingFailure(401, { reason: 'invalid_code', error: 'ignored' }), /caducat/);
+  assert.match(ca.pairingFailure(429, { reason: 'rate_limited', retryAfter: 30 }), /Espera 30 s/);
+  assert.match(core.pairingFailure(429, null, '17'), /Wait 17 s/);
+  for (const retry of ['invalid', -3, 0, 0.1, null]) {
+    assert.match(core.pairingFailure(429, { retryAfter: retry }), /Wait a moment/);
+  }
+  for (const status of [0, 200, 403, 502]) {
+    const message = ca.pairingFailure(status, { error: 'ignored' });
+    assert.match(message, /ajuda de connexió/);
+    assert.doesNotMatch(message, /ignored/);
+  }
+});
+
+test('#296 the phone measurement fixture is self-contained, synthetic and disconnected from device services', () => {
+  const { projects } = syntheticStatus();
+  assert.equal(core.buildInboxGroups(projects, {}, 'all').totalVisible, 24);
+  for (const name of Object.keys(profiles)) {
+    const page = fixtureHTML(name, 'ca');
+    assert.match(page, /<html lang="ca">/);
+    assert.match(page, /connect-src 'none'/);
+    const lower = page.toLowerCase();
+    assert.equal(lower.includes('<link '), false);
+    assert.equal(lower.split('<script').length, 2);
+    assert.equal(lower.split('</script').length, 2);
+    const start = page.indexOf('<script>');
+    const end = page.indexOf('</script>');
+    assert.ok(start >= 0 && end > start);
+    assert.doesNotThrow(() => new vm.Script(page.slice(start + '<script>'.length, end)));
+    assert.ok(page.indexOf('window.fetch = async') < page.indexOf('function apiFetch('));
+    assert.match(page, /window.WebSocket = class/);
+    assert.match(page, /Object.defineProperty\(navigator, 'serviceWorker'/);
+  }
+  assert.throws(() => fixtureHTML('unknown'));
+  assert.throws(() => fixtureHTML('wifi', 'unknown'));
+  assert.doesNotMatch(jsSource, /companionTimings|sendBeacon/);
+  assert.deepEqual(summary([9, 3, 6, 8]), { min: 3, median: 7, max: 9 });
+  assert.deepEqual(summary([200, 70, 90]), { min: 70, median: 90, max: 200 });
 });
 
 test('ansiToHtml escapes HTML injection payloads cleanly', () => {
@@ -308,8 +479,8 @@ test('attention previews show the current question, never a previous turn or a d
 
 test('index.html, app.js, and app.css honor accessibility and polish contracts', () => {
   // Accessible zoom restored (no user-scalable=no / maximum-scale=1)
-  assert.doesNotMatch(htmlSource, /user-scalable\s*=\s*no/i);
-  assert.doesNotMatch(htmlSource, /maximum-scale\s*=\s*1/i);
+  assert.doesNotMatch(htmlSource, /user-scalable\s*=\s*(?:no|0)/i);
+  assert.doesNotMatch(htmlSource, /maximum-scale\s*=/i);
 
   // Closed sidebar drawer stays inert and aria-hidden (PR #290 parity)
   assert.match(htmlSource, /id="sidebar-drawer"[^>]*aria-hidden="true"[^>]*inert/);
@@ -449,6 +620,7 @@ test('the push worker always shows an alert and opens the precise Companion task
     assert.equal(note.title, content.title);
     assert.equal(note.body, content.body);
     assert.equal(note.tag, content.tag);
+    assert.notEqual(note.renotify, true);
     await worker.click(note.data);
     assert.equal(worker.opened.at(-1), 'https://companion.example.com/#task/' + id);
   }
@@ -469,7 +641,8 @@ test('a tap reuses the open Companion and can recover from a suspended window', 
     focus: async () => messages.push('focused'),
     postMessage: message => messages.push(message.workstreamId)
   };
-  const worker = pushWorker([gone, working]);
+  const unrelated = { ...working, url: 'https://companion.example.com/another-app', focus: async () => messages.push('wrong page') };
+  const worker = pushWorker([unrelated, gone, working]);
   await worker.click({ workstreamId: id.toUpperCase() });
   assert.deepEqual(messages, ['focused', id]);
   assert.deepEqual(worker.opened, []);

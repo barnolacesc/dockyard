@@ -11,7 +11,8 @@
 
 ## Pre-release
 
-- [ ] Verify Mobile Companion on a physical iPhone over trusted HTTPS. With the phone locked, send a test from the Mac, trigger an approval and a completed turn, then tap each alert with the Home Screen app open and closed.
+- [ ] Verify Mobile Companion on a physical iPhone over trusted HTTPS. Check that approvals and errors open the intended workstream with the Home Screen app open and closed. Confirm that completed turns, terminal activity and muted tasks stay quiet.
+- [ ] Run the [isolated Companion device checks](docs/companion-mobile-qa.md#physical-iphone) with VoiceOver and collect first useful paint and reply timings on physical iPhones for #296.
 - [x] App screenshots on website (agent, environment, info, terminal, browser, project)
 
 ## Post-release
@@ -20,6 +21,7 @@
 
 ## Bugs
 
+- [ ] Fix `dy workstream message` reporting `target_is_shell` for Dockyard’s own Codex launcher when a shell supervises a foreground Codex child. Verify the child’s session and working directory before delivery. Keep plain shells protected.
 - [ ] Investigate why removing the selected Antigravity workstream with Cmd+Shift+W can leave a newly created tmux session for the removed workstream. Confirm that sidebar removal and CLI closure both stop the agent.
 - [x] Codex workstream isolation: resume only the thread reported by the workstream's lifecycle hooks; new and legacy workstreams start fresh. Stop registered owned process trees and revoke respawn eligibility on removal.
 - [ ] Investigate safe attribution of legacy orphaned Codex processes that predate launcher ownership records; do not terminate them based only on executable names or missing working directories.

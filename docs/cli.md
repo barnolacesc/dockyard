@@ -170,7 +170,7 @@ In `--json` mode, `dy` always writes **one** valid JSON document to `stdout` (in
 | Provider | Main Agent State | Subagent State | Safe Messaging (tmux) | Close Eligibility Confidence | Known Limitations |
 |---|---|---|---|---|---|
 | **Claude Code** (`claude`) | Hooks (`working`/`waiting`/`idle`) | Verified hooks | Yes (when tmux active) | High when fresh non-decayed `idle` hook | Decayed hooks (>30m working / >2h waiting) downgrade to `unknown` (`state_decayed_to_idle`); messaging reports `delivered_to_terminal`, not agent ACK |
-| **OpenAI Codex** (`codex`) | Hooks (`working`/`waiting`/`idle`) | Unavailable | Yes (when tmux active) | High when fresh non-decayed `idle` hook | Subagent count is not reported by Codex hooks |
+| **OpenAI Codex** (`codex`) | Hooks (`working`/`waiting`/`idle`) | Unavailable in `dy` | Yes (when tmux active) | High when fresh non-decayed `idle` hook | The [Agent tab](sidebar-and-toolbar.md#subagents-on-the-agent-tab) uses version-dependent subagent hooks |
 | **Antigravity CLI** (`agy`) | Hooks (`working`/`waiting`/`idle`) | Verified hooks | Yes (when tmux active) | High when fresh non-decayed `idle` hook | Live permission control is unavailable |
 | **OpenCode** (`opencode`) | Unavailable | Unavailable | Yes (when tmux active) | `unknown` (`provider_no_hooks`) while live | No lifecycle hooks; CLI never treats low CPU as proof of completion |
 | **Pi** (`pi`) | Unavailable | Unavailable | Yes (when tmux active) | `unknown` (`provider_no_hooks`) while live | No lifecycle hooks; CLI never treats low CPU as proof of completion |

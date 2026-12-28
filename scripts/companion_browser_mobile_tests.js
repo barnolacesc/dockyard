@@ -70,6 +70,29 @@ module.exports = ({ mobileTest, id, secondId }) => {
     assert.equal(await page.locator('#browser-milestones li').count(), 0);
   });
 
+  mobileTest('the keyboard can open the browser but restoring a task never takes a screenshot', async page => {
+    const jpeg = await screenshot(page);
+    let captures = 0;
+    await page.route('**/browser-preview', route => {
+      captures++;
+      return route.fulfill({ json: frame(jpeg) });
+    });
+    await page.locator('.inbox-card').first().tap();
+    await page.waitForSelector('.term-line');
+    assert.equal(await page.getAttribute('#tab-browser', 'tabindex'), '-1');
+    await page.locator('#tab-terminal').focus();
+    await page.keyboard.press('End');
+    await page.waitForSelector('#tab-browser[aria-selected="true"]:focus');
+    await page.waitForSelector('#browser-image');
+    assert.equal(captures, 1);
+    await page.reload();
+    await page.waitForSelector('#tab-terminal[aria-selected="true"]');
+    await page.waitForSelector('.term-line');
+    assert.equal(await page.getAttribute('#browser-image', 'src'), null);
+    assert.ok(await page.isHidden('#panel-browser'));
+    assert.equal(captures, 1);
+  });
+
   mobileTest('an Agent Browser preview works independently of the coding terminal session', async (page, fixture) => {
     Object.assign(fixture.status.projects[0].workstreams[0], { tmuxActive: false, agentState: 'offline' });
     await page.reload();

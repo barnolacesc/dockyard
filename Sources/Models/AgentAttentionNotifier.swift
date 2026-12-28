@@ -177,6 +177,7 @@ final class AgentAttentionNotifier: ObservableObject {
     private let updateDockBadge: (String?) -> Void
     private let nowProvider: () -> Date
     private let agentStateProvider: (UUID) -> AgentState?
+    private let inboxTurnProvider: (UUID) -> CompanionInboxTurn
     private let macIdleSecondsProvider: () -> TimeInterval
     private let sendMobilePush: @MainActor (String, String, UUID?, DesktopNotificationKind) -> Void
 
@@ -191,8 +192,8 @@ final class AgentAttentionNotifier: ObservableObject {
     private var deliveredIdentifiersByWorkstream: [UUID: Set<String>] = [:]
     private var lastHookNotificationAt: [UUID: Date] = [:]
     private var lastCompletedNotificationAt: [UUID: Date] = [:]
-    private var lastMobileCompletionAt: [UUID: Date] = [:]
-    private var unreadCompletedAt: [UUID: Date] = [:]
+    private var lastMobileEventID: [UUID: UUID] = [:]
+    private var readState: WorkstreamReadState
 
     init(
         notificationCenter: AgentNotificationRequestAdding = UNUserNotificationCenter.current(),
@@ -213,6 +214,10 @@ final class AgentAttentionNotifier: ObservableObject {
         },
         nowProvider: @escaping () -> Date = { Date() },
         agentStateProvider: @escaping (UUID) -> AgentState? = { AgentStateStore.shared.agentState(for: $0) },
+        inboxTurnProvider: @escaping (UUID) -> CompanionInboxTurn = { id in
+            let store = AgentStateStore.shared
+            return CompanionInboxTurn(state: store.states[id], snapshot: store.snapshots[id])
+        },
         macIdleSecondsProvider: @escaping () -> TimeInterval = {
             CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
         },
@@ -238,10 +243,13 @@ final class AgentAttentionNotifier: ObservableObject {
         self.updateDockBadge = updateDockBadge
         self.nowProvider = nowProvider
         self.agentStateProvider = agentStateProvider
+        self.inboxTurnProvider = inboxTurnProvider
         self.macIdleSecondsProvider = macIdleSecondsProvider
         self.sendMobilePush = sendMobilePush
+        readState = WorkstreamReadState(defaults: defaults)
         authorizationState = initialAuthorizationState
         mutedWorkstreamIDs = DesktopNotificationPreferences.mutedWorkstreamIDs(in: defaults)
+        refreshUnreadCompletions()
     }
 
     deinit {
@@ -294,8 +302,10 @@ final class AgentAttentionNotifier: ObservableObject {
         ) { [weak self] notification in
             guard let wsID = notification.object as? UUID else { return }
             Task { @MainActor [weak self] in
-                self?.clearWorkstreamNotifications(for: wsID)
-                self?.lastMobileCompletionAt.removeValue(forKey: wsID)
+                self?.setReadMarker(nil, for: wsID)
+                self?.dismissNotifications(for: wsID)
+                self?.syncDockBadge()
+                self?.lastMobileEventID.removeValue(forKey: wsID)
                 self?.lastCompletedNotificationAt.removeValue(forKey: wsID)
                 self?.lastHookNotificationAt.removeValue(forKey: wsID)
             }
@@ -404,26 +414,69 @@ final class AgentAttentionNotifier: ObservableObject {
     }
 
     func clearWorkstreamNotifications(for workstreamID: UUID) {
-        unreadCompletedWorkstreamIDs.remove(workstreamID)
-        unreadCompletedAt.removeValue(forKey: workstreamID)
+        let turn = inboxTurnProvider(workstreamID)
+        setReadMarker(turn.needsAttention ? .seen(turn.key) : nil, for: workstreamID)
+        dismissNotifications(for: workstreamID)
+        syncDockBadge()
+    }
+
+    private func dismissNotifications(for workstreamID: UUID) {
         bannerPresenter.dismiss(workstreamID: workstreamID)
         if let identifiers = deliveredIdentifiersByWorkstream.removeValue(forKey: workstreamID), !identifiers.isEmpty {
             notificationCenter.removeDeliveredNotifications(withIdentifiers: Array(identifiers))
         }
-        syncDockBadge()
     }
 
     func markAllCompletedRead() {
-        let clearedIDs = unreadCompletedWorkstreamIDs
-        unreadCompletedWorkstreamIDs.removeAll()
-        unreadCompletedAt.removeAll()
-        for wsID in clearedIDs {
-            bannerPresenter.dismiss(workstreamID: wsID)
-            if let identifiers = deliveredIdentifiersByWorkstream.removeValue(forKey: wsID), !identifiers.isEmpty {
-                notificationCenter.removeDeliveredNotifications(withIdentifiers: Array(identifiers))
-            }
+        let ids = unreadCompletedWorkstreamIDs
+        readState.markCompletedRead(ids, turnForID: inboxTurnProvider)
+        refreshUnreadCompletions()
+        for id in ids {
+            dismissNotifications(for: id)
         }
         syncDockBadge()
+    }
+
+    private func setReadMarker(_ marker: WorkstreamReadState.Marker?, for id: UUID) {
+        readState.set(marker, for: id)
+        refreshUnreadCompletions()
+    }
+
+    private func refreshUnreadCompletions() {
+        let visible = readState.unreadCompletions.subtracting(mutedWorkstreamIDs)
+        if visible != unreadCompletedWorkstreamIDs { unreadCompletedWorkstreamIDs = visible }
+    }
+
+    func inboxItem(for id: UUID) -> CompanionInboxItem {
+        let turn = inboxTurnProvider(id)
+        return CompanionInboxItem(
+            turn: turn.key, unread: readState.isUnread(id, turn: turn),
+            muted: isMuted(workstreamID: id), failed: turn.failed
+        )
+    }
+
+    /// Validate against the same live projects and agent state as the Mac,
+    /// without suspending between validation and mutation.
+    func updateInbox(_ change: CompanionInboxChange, for id: UUID) -> CompanionInboxItem? {
+        guard projectsProvider().contains(where: { $0.workstreams.contains(where: { $0.id == id }) }) else { return nil }
+        switch change {
+        case let .mute(muted):
+            setMuted(muted, for: id)
+        case let .unread(unread, key):
+            let turn = inboxTurnProvider(id)
+            guard key == turn.key else { return inboxItem(for: id) }
+            if !unread {
+                clearWorkstreamNotifications(for: id)
+            } else if !readState.isUnread(id, turn: turn) {
+                switch turn.state {
+                case .waiting: setReadMarker(nil, for: id) // Restore the default for a question.
+                case .working: setReadMarker(.unread, for: id)
+                case .idle, nil: setReadMarker(.completed(nowProvider()), for: id)
+                }
+                syncDockBadge()
+            }
+        }
+        return inboxItem(for: id)
     }
 
     func isMuted(workstreamID: UUID) -> Bool {
@@ -431,13 +484,16 @@ final class AgentAttentionNotifier: ObservableObject {
     }
 
     func setMuted(_ muted: Bool, for workstreamID: UUID) {
+        guard muted != isMuted(workstreamID: workstreamID) else { return }
         if muted {
             mutedWorkstreamIDs.insert(workstreamID)
-            clearWorkstreamNotifications(for: workstreamID)
+            // Silencing alerts does not acknowledge the current question.
+            dismissNotifications(for: workstreamID)
         } else {
             mutedWorkstreamIDs.remove(workstreamID)
         }
         DesktopNotificationPreferences.saveMutedWorkstreamIDs(mutedWorkstreamIDs, in: defaults)
+        refreshUnreadCompletions()
         syncDockBadge()
     }
 
@@ -458,7 +514,7 @@ final class AgentAttentionNotifier: ObservableObject {
         let waitingSet = Set(waitingIDs)
         let unreadIDs = allWorkstreams
             .filter { !waitingSet.contains($0.id) && unreadCompletedWorkstreamIDs.contains($0.id) }
-            .sorted { (unreadCompletedAt[$0.id] ?? $0.lastAccessedAt) > (unreadCompletedAt[$1.id] ?? $1.lastAccessedAt) }
+            .sorted { (readState.completedAt($0.id) ?? $0.lastAccessedAt) > (readState.completedAt($1.id) ?? $1.lastAccessedAt) }
             .map(\.id)
 
         let prioritizedIDs = waitingIDs + unreadIDs
@@ -478,7 +534,10 @@ final class AgentAttentionNotifier: ObservableObject {
 
     func syncWaitingStates(_ states: [UUID: AgentState]) {
         waitingWorkstreamIDs = Set(states.compactMap { $0.value == .waiting ? $0.key : nil })
-        syncDockBadge()
+        let existingIDs = Set(projectsProvider().flatMap { $0.workstreams.map(\.id) })
+        readState.reconcile(with: states, existingIDs: existingIDs)
+        refreshUnreadCompletions()
+        syncDockBadge(existingIDs: existingIDs)
     }
 
     // MARK: - Agent Lifecycle Events
@@ -487,7 +546,9 @@ final class AgentAttentionNotifier: ObservableObject {
         switch event.kind {
         case .started:
             waitingWorkstreamIDs.remove(event.workstreamID)
-            clearWorkstreamNotifications(for: event.workstreamID)
+            setReadMarker(nil, for: event.workstreamID)
+            dismissNotifications(for: event.workstreamID)
+            syncDockBadge()
             return
 
         case .inactive:
@@ -538,7 +599,8 @@ final class AgentAttentionNotifier: ObservableObject {
 
         case .completed:
             waitingWorkstreamIDs.remove(event.workstreamID)
-            guard event.previousState == .working else {
+            let isError = event.reason == AgentStateReason.error
+            guard event.previousState == .working || (event.previousState == .waiting && isError) else {
                 syncDockBadge()
                 return
             }
@@ -559,7 +621,6 @@ final class AgentAttentionNotifier: ObservableObject {
                 return
             }
 
-            let isError = event.reason == AgentStateReason.error
             let kind: DesktopNotificationKind = isError ? .error : .completed
             let format = isError
                 ? NSLocalizedString(
@@ -572,14 +633,14 @@ final class AgentAttentionNotifier: ObservableObject {
                 )
             let focused = isAgentCurrentlyFocused(for: event.workstreamID)
             sendAgentPush(for: event, context: context, format: format, kind: kind, focused: focused)
-            guard !focused, DesktopNotificationPreferences.mode(in: defaults) == .all else {
+            // Desktop completions keep their existing working-to-idle policy.
+            guard event.previousState == .working, !focused, DesktopNotificationPreferences.mode(in: defaults) == .all else {
                 syncDockBadge()
                 return
             }
 
             let now = nowProvider()
-            unreadCompletedWorkstreamIDs.insert(event.workstreamID)
-            unreadCompletedAt[event.workstreamID] = now
+            setReadMarker(.completed(now), for: event.workstreamID)
             syncDockBadge()
 
             lastHookNotificationAt[event.workstreamID] = now
@@ -597,7 +658,8 @@ final class AgentAttentionNotifier: ObservableObject {
         }
     }
 
-    /// The phone has its own opt-in. Keep task descriptions and terminal output off the lock screen.
+    /// Only an actionable transition should interrupt the phone. Desktop delivery
+    /// and the in-app history retain their own policies.
     private func sendAgentPush(
         for event: AgentActivityEvent,
         context: WorkstreamNotificationContext,
@@ -605,15 +667,15 @@ final class AgentAttentionNotifier: ObservableObject {
         kind: DesktopNotificationKind,
         focused: Bool
     ) {
-        guard !focused || macIdleSecondsProvider() >= Self.mobilePushIdleThresholdSeconds else { return }
         let id = event.workstreamID
-        if event.reason == AgentStateReason.idlePrompt,
-           let last = lastMobileCompletionAt[id],
-           nowProvider().timeIntervalSince(last) < Self.idlePromptDedupWindow
-        {
-            return
-        }
-        if event.kind == .completed { lastMobileCompletionAt[id] = nowProvider() }
+        guard kind == .waiting || kind == .error,
+              !event.isDecayed, event.reason != AgentStateReason.idlePrompt,
+              event.reason != AgentStateReason.userCanceled,
+              lastMobileEventID[id] != event.id,
+              !focused || macIdleSecondsProvider() >= Self.mobilePushIdleThresholdSeconds
+        else { return }
+        lastMobileEventID[id] = event.id
+        // Never send task descriptions, commands or terminal text to the lock screen.
         sendMobilePush(context.projectName, String(format: format, context.workstreamName), id, kind)
     }
 
@@ -751,11 +813,6 @@ final class AgentAttentionNotifier: ObservableObject {
         let delivery = DesktopNotificationPreferences.delivery(in: defaults)
         let soundEnabled = DesktopNotificationPreferences.soundEnabled(in: defaults)
 
-        if kind == .terminal, let context, let workstreamID {
-            let format = NSLocalizedString("Terminal alert in “%@”.", comment: "")
-            sendMobilePush(context.projectName, String(format: format, context.workstreamName), workstreamID, kind)
-        }
-
         if bounceDock,
            DesktopNotificationPreferences.dockBounceEnabled(in: defaults),
            !applicationIsActive()
@@ -883,12 +940,12 @@ final class AgentAttentionNotifier: ObservableObject {
         return nowProvider().timeIntervalSince(lastHook) < Self.terminalDedupWindow
     }
 
-    func syncDockBadge() {
+    func syncDockBadge(existingIDs: Set<UUID>? = nil) {
         guard DesktopNotificationPreferences.dockBadgeEnabled(in: defaults) else {
             updateDockBadge(nil)
             return
         }
-        let existingWorkstreamIDs = Set(projectsProvider().flatMap { $0.workstreams.map(\.id) })
+        let existingWorkstreamIDs = existingIDs ?? Set(projectsProvider().flatMap { $0.workstreams.map(\.id) })
         let actionable = waitingWorkstreamIDs
             .union(unreadCompletedWorkstreamIDs)
             .subtracting(mutedWorkstreamIDs)

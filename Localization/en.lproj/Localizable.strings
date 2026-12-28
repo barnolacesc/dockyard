@@ -1,4 +1,6 @@
 /* What's New — Mobile Companion */
+"Help when Companion loses its connection" = "Help when Companion loses its connection";
+"Open connection help to check pairing, Tailscale or a custom address. If you lose the connection, Companion labels the last confirmed state and keeps your draft." = "Open connection help to check pairing, Tailscale or a custom address. If you lose the connection, Companion labels the last confirmed state and keeps your draft.";
 "More readable mobile terminals" = "More readable mobile terminals";
 "Open a terminal directly from the inbox, adjust text size and line wrapping, and use the arrow keys above the iPhone keyboard." = "Open a terminal directly from the inbox, adjust text size and line wrapping, and use the arrow keys above the iPhone keyboard.";
 
@@ -42,6 +44,8 @@
 "Collapse" = "Collapse";
 "expanded" = "expanded";
 "collapsed" = "collapsed";
+"See what subagents are doing" = "See what subagents are doing";
+"Click the count on the Agent tab to see each active subagent’s role, latest event and time." = "Click the count on the Agent tab to see each active subagent’s role, latest event and time.";
 "More Room in the Sidebar" = "More Room in the Sidebar";
 "Worktree not found" = "Worktree not found";
 "Projects start at the top of the sidebar. Hover over a project for actions or click a PR number to open it on GitHub. Attention and the sidebar width control are now at the bottom." = "Projects start at the top of the sidebar. Hover over a project for actions or click a PR number to open it on GitHub. Attention and the sidebar width control are now at the bottom.";
@@ -537,11 +541,23 @@
 "Fetching usage…" = "Fetching usage…";
 "No usage data — tap to refresh" = "No usage data — tap to refresh";
 
+/* Source update notice */
 "Update Available" = "Update Available";
-"Install Update" = "Install Update";
+"Release %@ Available" = "Release %@ Available";
+"Update Ready" = "Update Ready";
+"Checking sessions…" = "Checking sessions…";
+"Show update details" = "Show update details";
+"Hide update details" = "Hide update details";
+"Install in Background" = "Install in Background";
+"Restart to Apply" = "Restart to Apply";
 "Later" = "Later";
-"A new version of Dockyard is ready. It will install in the background while you keep working." = "A new version of Dockyard is ready. It will install in the background while you keep working.";
-"%d updates available" = "%d updates available";
+"1 new commit on main." = "1 new commit on main.";
+"%ld new commits on main." = "%ld new commits on main.";
+"Keep working while %@ downloads and installs the update in the background. You choose when to restart." = "Keep working while %@ downloads and installs the update in the background. You choose when to restart.";
+"After a brief restart, %@ restores your saved project or workstream selection, tabs and floating panel state. Split layouts aren’t saved." = "After a brief restart, %@ restores your saved project or workstream selection, tabs and floating panel state. Split layouts aren’t saved.";
+"Coding Agents, project terminals and floating terminals can reconnect to verified live tmux sessions. Other processes may stop." = "Coding Agents, project terminals and floating terminals can reconnect to verified live tmux sessions. Other processes may stop.";
+"Tmux reconnection is unavailable. Coding Agents and commands in project and floating terminals may stop." = "Tmux reconnection is unavailable. Coding Agents and commands in project and floating terminals may stop.";
+"Workstream terminal tabs reopen without their running commands. Save your work before restarting." = "Workstream terminal tabs reopen without their running commands. Save your work before restarting.";
 
 /* Logs Window */
 "Logs" = "Logs";
@@ -769,17 +785,15 @@
 "Open a persistent terminal at the project root directly from the project row." = "Open a persistent terminal at the project root directly from the project row.";
 "Update failed" = "Update failed";
 "The update could not be completed. See the log at %@ for details." = "The update could not be completed. See the log at %@ for details.";
-"Update Installed" = "Update Installed";
-"Your tabs will reopen. Agents and terminals in tmux will keep running and reconnect automatically." = "Your tabs will reopen. Agents and terminals in tmux will keep running and reconnect automatically.";
-"Your tabs will reopen. Agents and terminal commands outside tmux may stop." = "Your tabs will reopen. Agents and terminal commands outside tmux may stop.";
 "Restart with work in progress?" = "Restart with work in progress?";
 "These Coding Agents may stop when Dockyard restarts." = "These Coding Agents may stop when Dockyard restarts.";
 "Running terminal commands may stop." = "Running terminal commands may stop.";
 "Save your work before restarting." = "Save your work before restarting.";
 "Restart Anyway" = "Restart Anyway";
+"Compact update notices" = "Compact update notices";
+"Install updates in the background. Before you restart Dockyard, expand the notice to see what will reopen and which sessions can reconnect." = "Install updates in the background. Before you restart Dockyard, expand the notice to see what will reopen and which sessions can reconnect.";
 "Keep agents and terminals running during updates" = "Keep agents and terminals running during updates";
 "Turn on Tmux Mode before opening a Coding Agent, project terminal or floating tab. Dockyard reconnects to these sessions after an update, even when the floating terminal is minimized." = "Turn on Tmux Mode before opening a Coding Agent, project terminal or floating tab. Dockyard reconnects to these sessions after an update, even when the floating terminal is minimized.";
-"Restart Now" = "Restart Now";
 "Restart" = "Restart";
 "Restart Dockyard to apply the installed update" = "Restart Dockyard to apply the installed update";
 "Restart failed" = "Restart failed";
@@ -866,6 +880,14 @@
 "Starting new session..." = "Starting new session...";
 
 /* Subagents */
+"Show subagent status" = "Show subagent status";
+"Last event" = "Last event";
+"Subagent" = "Subagent";
+"Active" = "Active";
+"Started" = "Started";
+"Invoked" = "Invoked";
+"Requested approval" = "Requested approval";
+"Requested input" = "Requested input";
 "1 active subagent" = "1 active subagent";
 "%d active subagents" = "%d active subagents";
 "Subagents in Sidebar and Tabs" = "Subagents in Sidebar and Tabs";
@@ -912,9 +934,6 @@
 "Only notify when a new official release tag is published." = "Only notify when a new official release tag is published.";
 "Notify whenever new changes are pushed to main." = "Notify whenever new changes are pushed to main.";
 "Checks origin for updates according to your selected release channel." = "Checks origin for updates according to your selected release channel.";
-"Release %@ Available" = "Release %@ Available";
-"Release %@ available" = "Release %@ available";
-"Dockyard %@ is available. It will install in the background while you keep working." = "Dockyard %@ is available. It will install in the background while you keep working.";
 "Install %@ and rebuild" = "Install %@ and rebuild";
 "Update (%@)" = "Update (%@)";
 "Update (%d)" = "Update (%d)";
@@ -1093,6 +1112,12 @@
 "Push service returned HTTP %d." = "Push service returned HTTP %d.";
 "Could not send the notification. Check your connection and try again." = "Could not send the notification. Check your connection and try again.";
 "Push service accepted %d of %d test notifications. Check the devices." = "Push service accepted %d of %d test notifications. Check the devices.";
+"Pick up a task on your phone" = "Pick up a task on your phone";
+"Reopen your last view in Mobile Companion, mark a task as read or unread, and mute alerts for just that workstream." = "Reopen your last view in Mobile Companion, mark a task as read or unread, and mute alerts for just that workstream.";
+"Continue in the same workstream" = "Continue in the same workstream";
+"Select a workstream on the Mac. The first time you open Mobile Companion, it can pick up that task. Later visits restore your last view on the phone." = "Select a workstream on the Mac. The first time you open Mobile Companion, it can pick up that task. Later visits restore your last view on the phone.";
+"Decide which alerts you want" = "Decide which alerts you want";
+"Open Commands on your phone to mute a workstream on both devices or mark it as read. Reading a request leaves it waiting for your answer." = "Open Commands on your phone to mute a workstream on both devices or mark it as read. Reading a request leaves it waiting for your answer.";
 "Workstream alerts on iPhone" = "Workstream alerts on iPhone";
 "Add the HTTPS Companion to your Home Screen and tap the bell to enable alerts. Tap a notification to open its workstream." = "Add the HTTPS Companion to your Home Screen and tap the bell to enable alerts. Tap a notification to open its workstream.";
 "Send push notifications to paired phones" = "Send push notifications to paired phones";

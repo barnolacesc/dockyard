@@ -58,7 +58,7 @@ Dockyard is a native macOS app built on [Ghostty](https://ghostty.org)'s GPU-ren
 - **Setup & Run Scripts** &mdash; Configure setup, run, and teardown scripts per project via `.dockyard.json`. Environment tab with split-pane terminals, Start/Rerun (⌘⇧⏎).
 - **Embedded Browser** &mdash; WKWebView tab with automatic port detection. The browser navigates to the port your run script opens.
 - **Floating Attention Bar** &mdash; Use your regular browser and reply to waiting agents from a movable bar above it.
-- **[Mobile Companion](https://dockyard.barnola.net/docs/#mobile-companion)** &mdash; Receive iPhone lock-screen alerts for approvals, completed turns and errors. Tap an alert to open its workstream.
+- **[Mobile Companion](https://dockyard.barnola.net/docs/#mobile-companion)** &mdash; Resume a workstream on your phone. Tap an alert to open the task that needs input or stopped with an error.
 - **Agent Browser** &mdash; Optional [Terminal Browser](https://terminal-browser.com/) tab that gives Claude Code or Codex a visible Chromium browser it can inspect and control. Install it separately with `brew install terminal-browser`; Dockyard never downloads or upgrades it automatically.
 - **Code Editor** &mdash; Launches your configured terminal editor (such as `nvim .`) directly in a native GPU-rendered terminal tab with ⌘O.
 - **Mac Dictation** &mdash; Press the Mac's Dictation key (F5/microphone) in Agent and Terminal tabs, just like in standalone Ghostty.
@@ -80,12 +80,14 @@ that the CLI itself supports resume after that session exits.
 | Dockyard tmux persistence | Yes | Yes | Yes | Yes | Yes |
 | CLI session resume after tmux exits | Yes | Yes | No | No | No |
 | Dockyard agent-status hooks | Yes | Yes | No | Yes | No |
-| Active subagent status | Aggregated | No | No | Aggregated | No |
+| Subagent details on the Agent tab | Yes | 0.180.0+ | No | Yes | No |
 | Dangerous permission bypass | Yes | Yes | No | No | No |
 | Automatic branch rename | Yes | Yes | Yes | No | No |
 | Agent Teams | Yes | No | No | No | No |
 
 On your phone, tap an active workstream to open **Terminal**. **Commands** shows the latest commands Dockyard can identify in the terminal output, newest first. Expand **Changes and activity** for Git details and the full timeline.
+
+On first use, Companion opens the workstream selected on the Mac. Later it restores your last phone view, including an explicit return to the inbox. A notification link takes priority. If its workstream has closed, you return to the inbox. Text drafts stay on the phone by workstream. After sleep or a lost connection, check the last confirmed update and review any unconfirmed send before retrying. Companion never resends it automatically.
 
 When creating a workstream, keep the Mac defaults or choose an installed Coding Agent and a model. Companion offers local Codex model suggestions and Claude aliases. For any agent, you can enter a model ID supported by that CLI. The choice applies only to that workstream, including future launches.
 
@@ -93,11 +95,14 @@ OpenCode support uses its per-launch configuration to supply Dockyard's
 auto-rename instructions; it does not change the project's own OpenCode files.
 Dockyard otherwise starts the detected `opencode` executable directly and can
 keep that process alive through tmux, but it does not add OpenCode-specific
-resume, hook, or permission-bypass flags. Claude Code and Antigravity CLI lifecycle hooks let Dockyard keep
-the workstream status active while one or more subagents run, displaying active subagents in the sidebar and on the Agent tab. Individual
-subagent identities, transcripts, and status timelines are not shown, and no
-other CLI currently claims subagent reporting. Broader status work remains
-tracked in [issue #54](https://github.com/barnolacesc/dockyard/issues/54).
+resume, hook, or permission-bypass flags.
+
+Click the **subagent count on the Agent tab** to see each active subagent's
+role, hook identifier, latest reported event and time. A question bubble
+marks a request for input or approval as the latest event. It can remain
+visible until another hook arrives. When no subagents have been reported,
+the count stays hidden. Dockyard uses [lifecycle hooks](docs/sidebar-and-toolbar.md#subagents-on-the-agent-tab)
+for this view and never opens conversation transcripts.
 
 ### iPhone notifications
 
@@ -106,6 +111,8 @@ tracked in [issue #54](https://github.com/barnolacesc/dockyard/issues/54).
 3. Tap the inbox bell, choose **Enable Push**, allow notifications, then **Send Test**. Check Notification Center. To test with the phone locked, use **Send Test Push** on the Mac.
 
 Keep Dockyard running and Mobile Companion enabled. The Mac sends encrypted Web Push messages through Apple's push service even when the phone app is closed. Agent alerts respect muted workstreams and are independent of desktop banners. When you are watching the agent on the Mac, alerts pause until the Mac has been idle for 45 seconds. Changing the pairing token or clearing subscriptions requires enabling push again on each phone.
+
+The phone alerts you when the agent needs input or encounters an error. Routine progress, completions and terminal alerts stay quiet on the phone. Use **…** in the inbox or open **Commands** to mark a workstream read or unread, or mute it on both devices. The Mac saves these choices. Reading a request leaves it waiting for your decision.
 
 ### Floating Attention Bar
 

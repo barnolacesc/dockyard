@@ -79,6 +79,22 @@ final class CodingAgentCapabilitiesTests: XCTestCase {
         })
     }
 
+    func testDesktopSubagentHooksRequireACompatibleClient() {
+        XCTAssertEqual(CodingCLI.claude.capabilities.subagentHookSource(forVersion: nil), .claude)
+        XCTAssertEqual(CodingCLI.agy.capabilities.subagentHookSource(forVersion: nil), .agy)
+        for cli in [CodingCLI.opencode, .pi] {
+            XCTAssertNil(cli.capabilities.subagentHookSource(forVersion: "0.180.0"))
+        }
+
+        let codex = CodingCLI.codex.capabilities
+        for version in [nil, "", "unknown", "0.99.0", "0.179.99", "0.180", "0.180.0-alpha.1", "1.0.0 extra"] {
+            XCTAssertNil(codex.subagentHookSource(forVersion: version))
+        }
+        for version in ["0.180.0", "0.180.1", "0.181.0", "1.0.0"] {
+            XCTAssertEqual(codex.subagentHookSource(forVersion: version), .codex)
+        }
+    }
+
     func testPiCapabilitiesMatchGenericLaunchContract() {
         XCTAssertEqual(
             CodingCLI.pi.capabilities,
