@@ -194,6 +194,7 @@ mobileTest('#296 Catalan pairing handles expiry, rate limits and recovery withou
   }
   await page.fill('#pair-code-input', '111222');
   await page.waitForSelector('.inbox-card');
+  assert.equal(await page.getByRole('heading', { level: 2, name: 'Treballant 2', exact: true }).count(), 1);
   assert.equal(attempts, 3);
   assert.ok(await page.isHidden('#token-modal'));
   assert.equal(await page.inputValue('#pair-code-input'), '');

@@ -48,4 +48,10 @@ done
 3. With a hardware keyboard, try Tab, Shift+Tab and Escape in the drawer and nested dialogs. Check Left, Right, Home and End on tabs. With Reduce Motion on, check that panels, press effects and the sending indicator stay still. Pinch to 200%, pan, rotate and type one-handed. Check safe areas, scrolling and access to Send, Retry and Close.
 4. With the fixture loaded and a draft in progress, go offline on the test phone. Confirm that the last state is marked offline, the draft remains and Send offers Retry. Restore connectivity and confirm that only a deliberate Retry delivers it. Note if Safari does not signal the network change. The automated test dispatches the events explicitly.
 
+Use the VoiceOver rotor to visit headings in the inbox. Each section should
+announce its name and count together, such as “Working 12” or “Treballant 12”.
+Open a task and confirm that the first-level heading includes both the task and
+project names. Swiping forward should skip redundant fragments of the same
+heading. Check that the adjacent buttons still have their own names and actions.
+
 Report pending runs as unmeasured. Keep device results separate from browser results.
