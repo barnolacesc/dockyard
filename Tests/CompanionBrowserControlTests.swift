@@ -120,7 +120,7 @@ final class CompanionBrowserControlTests: XCTestCase {
             change(&headers)
             let request = HTTPRequest(
                 method: .POST, version: .http11, path: "/api/workstreams/\(id)/browser-control",
-                query: [], headers: headers, body: data
+                query: [], headers: headers, body: HTTPBodySequence(data: data)
             )
             return await CompanionServer.handleBrowserControl(request: request, control: control, token: { [token] in token })
         }
