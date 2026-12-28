@@ -1185,3 +1185,15 @@
 "You can manage Coding Agent approvals separately in Coding Agent settings." = "Pots gestionar les confirmacions de l’agent de codi per separat a la configuració de l’agent.";
 "macOS Permissions & Stable Local Signing" = "Permisos del macOS i signatura local estable";
 "Check your build’s signature and review macOS permissions in Settings. Source builds can reuse a local signing identity to reduce repeated prompts." = "Comprova la signatura de l’app i revisa els permisos del macOS a Configuració. Si compiles des del codi font, pots reutilitzar una identitat de signatura local per reduir les sol·licituds repetides.";
+
+/* Agent Browser handoff */
+"The browser or request changed. Ask the phone to refresh." = "El navegador o la sol·licitud han canviat. Actualitza la captura al mòbil.";
+"Phone requesting control · Agent in control" = "El mòbil demana el control · L’agent té el control";
+"Phone in control of Agent Browser" = "El mòbil controla el navegador de l’agent";
+"%lld actions left · %lld s" = "Queden %lld accions · %lld s";
+"Match the code on the phone. Allow scrolling and limited taps for up to 2 minutes or 20 actions." = "Comprova el codi del mòbil. Permet desplaçaments i tocs limitats durant un màxim de 2 minuts o 20 accions.";
+"External tools can still interact with this tab." = "Les eines externes encara poden interactuar amb aquesta pestanya.";
+"Deny" = "Denega";
+"Allow control" = "Permet el control";
+"Return to agent" = "Retorna el control a l’agent";
+"Agent in control" = "L’agent té el control";

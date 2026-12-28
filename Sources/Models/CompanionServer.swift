@@ -317,7 +317,10 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
     private var cancellables = Set<AnyCancellable>()
     @MainActor private weak var attachedAppEnvironment: AppEnvironment?
 
-    static let browserPreview = CompanionBrowserPreview { id in
+    static let browserPreview = CompanionBrowserPreview(source: browserSource)
+
+    @MainActor
+    static func browserSource(_ id: UUID) throws -> AgentBrowserSource {
         try BrowserBridge.agentBrowserSource(for: id, executable: shared.attachedAppEnvironment?.toolStatus.terminalBrowser.path)
     }
 
@@ -563,6 +566,7 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
                 }
             }
             DispatchQueue.main.async {
+                Self.revokeBrowserControl()
                 CompanionServer.shared.isRunning = false
             }
         }
@@ -627,6 +631,12 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
             }
             await server.appendRoute("GET /browser-preview.css") { _ in
                 serveStaticFile(named: "browser-preview", extension: "css", contentType: "text/css; charset=utf-8")
+            }
+            await server.appendRoute("GET /browser-control.js") { _ in
+                serveStaticFile(named: "browser-control", extension: "js", contentType: "application/javascript; charset=utf-8")
+            }
+            await server.appendRoute("GET /browser-control.css") { _ in
+                serveStaticFile(named: "browser-control", extension: "css", contentType: "text/css; charset=utf-8")
             }
             await server.appendRoute("GET /icon-512.png") { _ in
                 serveStaticFile(named: "icon-512", extension: "png", contentType: "image/png")
@@ -716,7 +726,13 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
             }
 
             await server.appendRoute("GET /api/workstreams/:id/browser-preview") { request in
-                await handleBrowserPreview(request: request)
+                await handleBrowserPreview(request: request, control: BrowserBridge.browserControl)
+            }
+
+            await server.appendRoute("POST /api/workstreams/:id/browser-control") { request in
+                await handleBrowserControl(
+                    request: request, control: BrowserBridge.browserControl, customBaseURL: shared.customBaseURLString
+                )
             }
 
             await server.appendRoute("POST /api/workstreams/:id/input") { request in
@@ -2762,6 +2778,7 @@ final class CompanionServer: ObservableObject, @unchecked Sendable {
     }
 
     private static func disconnectAllClients() {
+        revokeBrowserControl()
         clientsLock.lock()
         for (_, continuation) in clientContinuations {
             continuation.finish()

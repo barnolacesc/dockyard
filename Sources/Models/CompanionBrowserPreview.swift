@@ -46,9 +46,20 @@ actor CompanionBrowserPreview {
         self.timeout = timeout
     }
 
+    /// Only Frame is encodable. Keep the target and original image proof on the Mac.
+    struct VerifiedFrame: Sendable {
+        let frame: Frame
+        let target: AgentBrowserTarget
+        let proof: AgentBrowserCapture.Proof?
+    }
+
+    func frame(for id: UUID) async throws -> Frame {
+        try await verifiedFrame(for: id).frame
+    }
+
     /// The daemon is shared. Limit the entire Mac, including overlapping
     /// requests from multiple paired clients or different workstream IDs.
-    func frame(for id: UUID) async throws -> Frame {
+    func verifiedFrame(for id: UUID) async throws -> VerifiedFrame {
         guard !busy, nextCapture.map({ $0 <= .now }) ?? true else { throw BrowserPreviewError.busy }
         busy = true
         defer { busy = false }
@@ -56,7 +67,7 @@ actor CompanionBrowserPreview {
         nextCapture = .now + .seconds(Self.minimumInterval)
         let deadline = ContinuousClock.now + timeout
         let requestedAt = Date()
-        return try await withThrowingTaskGroup(of: Frame.self) { group in
+        return try await withThrowingTaskGroup(of: VerifiedFrame.self) { group in
             group.addTask { [resolve, read, source] in
                 let initial = try await source(id)
                 guard initial.workstreamID == id else { throw BrowserPreviewError.unverified }
@@ -71,7 +82,7 @@ actor CompanionBrowserPreview {
                 else { throw BrowserPreviewError.timedOut }
                 guard !result.jpeg.isEmpty, result.jpeg.count <= AgentBrowserCapture.maximumJPEGBytes,
                       (1 ... 6).contains(result.milestones.count) else { throw BrowserPreviewError.captureFailed }
-                return Frame(
+                let frame = Frame(
                     workstreamId: id.uuidString.lowercased(),
                     capturedAt: result.capturedAt,
                     expiresAt: result.capturedAt.addingTimeInterval(Self.lifetime),
@@ -79,6 +90,7 @@ actor CompanionBrowserPreview {
                     milestones: result.milestones,
                     jpeg: result.jpeg
                 )
+                return VerifiedFrame(frame: frame, target: target, proof: result.proof)
             }
             group.addTask {
                 try await Task.sleep(until: deadline, clock: .continuous)
@@ -94,6 +106,7 @@ actor CompanionBrowserPreview {
 extension CompanionServer {
     static func handleBrowserPreview(
         request: HTTPRequest, preview: CompanionBrowserPreview = browserPreview,
+        control: CompanionBrowserControl? = nil,
         token: @Sendable () -> String = currentToken
     ) async -> HTTPResponse {
         var headers: HTTPHeaders = [
@@ -112,12 +125,30 @@ extension CompanionServer {
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = .withoutEscapingSlashes
         let response: HTTPResponse
+        let started = ContinuousClock.now
+        let auth = browserAuthorization(credential)
+        let canBind = request.headers[browserControlHeader] == "1" && request.query.isEmpty &&
+            request.headers[.authorization] == "Bearer \(credential)"
         do {
-            let frame = try await preview.frame(for: id)
-            let data = try encoder.encode(frame)
+            let verified = try await preview.verifiedFrame(for: id)
+            let data = try encoder.encode(verified.frame)
+            // An opt-in receipt names these pixels only. Never return the target,
+            // a client identity or an approval in a passive preview.
+            if let control, canBind,
+               let binding = await control.bind(
+                   verified, started: started, client: request.headers[browserClientHeader].flatMap(UUID.init(uuidString:)),
+                   auth: auth
+               ) {
+                headers[HTTPHeader("X-Dockyard-Browser-Phase")] = binding.phase
+                headers[HTTPHeader("X-Dockyard-Browser-Frame")] = binding.frameID?.uuidString
+                headers[HTTPHeader("X-Dockyard-Browser-Valid-Ms")] = binding.usableMilliseconds.map(String.init)
+            }
             response = HTTPResponse(statusCode: .ok, headers: headers, body: data)
         } catch {
             let reason = error as? BrowserPreviewError ?? .captureFailed
+            if canBind {
+                await control?.previewFailed(reason, in: id, started: started, auth: auth)
+            }
             let status: HTTPStatusCode
             switch reason {
             case .workstreamMissing: status = .notFound
@@ -130,7 +161,9 @@ extension CompanionServer {
             let data = (try? encoder.encode(["reason": reason.rawValue])) ?? Data()
             response = HTTPResponse(statusCode: status, headers: headers, body: data)
         }
-        guard !Task.isCancelled, token() == credential else { return HTTPResponse(statusCode: .unauthorized, headers: headers) }
+        guard !Task.isCancelled, browserAuthorization(token()) == auth else {
+            return HTTPResponse(statusCode: .unauthorized, headers: headers)
+        }
         return response
     }
 }

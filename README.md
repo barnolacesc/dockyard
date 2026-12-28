@@ -146,9 +146,11 @@ Install it explicitly with `brew install terminal-browser`. The agent is
 instructed to avoid unrelated browser instances and to clear Terminal Browser's
 visible automation indicator when it finishes.
 
-On a paired phone, open a task and tap **Browser** for a [read-only preview](docs/companion-browser-preview.md)
-of the agent’s original local tab. Tap **Refresh** for another screenshot. Regular
-WKWebView tabs stay on the Mac.
+On a paired phone, open a task and tap **Browser** to preview the agent’s original
+local tab. For [limited control](docs/companion-browser-preview.md#temporary-phone-control),
+tap **Request control**, compare the code and approve on the Mac. Refresh before
+each scroll or tap. Choose **Return to agent** on either device to finish.
+Regular WKWebView tabs stay on the Mac.
 
 ### Command-Line Interface (`dy`)
 

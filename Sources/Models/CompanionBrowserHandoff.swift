@@ -34,7 +34,7 @@ final class CompanionBrowserHandoff<Operation: Hashable & Sendable> {
 
     /// The phone must echo the next single-use command from the Mac. The random ID
     /// prevents queuing a predicted future sequence before the Mac grants control.
-    struct Command: Equatable {
+    struct Command: Codable, Equatable {
         let sessionID: UUID
         let sequence: UInt64
         let id: UUID
