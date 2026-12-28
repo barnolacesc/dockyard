@@ -6,6 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+require('./companion_browser_preview_tests.js');
 
 const core = require(path.join(__dirname, '..', 'Resources', 'Web', 'app.js'));
 const htmlSource = fs.readFileSync(path.join(__dirname, '..', 'Resources', 'Web', 'index.html'), 'utf8');
@@ -33,7 +34,8 @@ test('English and Catalan Companion strings cover the UI and preserve substituti
     assert.ok(ca.get(key).trim(), key);
     assert.deepEqual(substitutions(label), substitutions(ca.get(key)), key);
   }
-  for (const [, key] of jsSource.matchAll(/\blocalize\('([^']+)'/g)) assert.ok(en.has(key), key);
+  const preview = fs.readFileSync(path.join(__dirname, '..', 'Resources', 'Web', 'browser-preview.js'), 'utf8');
+  for (const [, key] of (jsSource + preview).matchAll(/\blocalize\('([^']+)'/g)) assert.ok(en.has(key), key);
   for (const [, one, many] of jsSource.matchAll(/\bcountLabel\([^,]+, '([^']+)', '([^']+)'/g)) {
     assert.ok(en.has(one) && en.has(many), one);
   }

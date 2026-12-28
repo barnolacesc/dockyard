@@ -172,8 +172,7 @@ enum TerminalAgentDetector {
                 queue.append(contentsOf: children)
             }
 
-            guard let rawArgs = readProcArgs2(pid: pid),
-                  let info = parseProcArgs2(rawArgs),
+            guard let info = commandInfo(pid: pid),
                   let surfaceID = info.surfaceID,
                   targetSurfaceIDs.contains(surfaceID)
             else {
@@ -289,7 +288,7 @@ enum TerminalAgentDetector {
         return nil
     }
 
-    private static func listAllProcesses() -> [kinfo_proc] {
+    static func listAllProcesses() -> [kinfo_proc] {
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0]
         for _ in 0 ..< 3 {
             var byteSize = 0
@@ -312,6 +311,10 @@ enum TerminalAgentDetector {
             }
         }
         return []
+    }
+
+    static func commandInfo(pid: Int32) -> ProcessCommandInfo? {
+        readProcArgs2(pid: pid).flatMap(parseProcArgs2)
     }
 
     private static func readProcArgs2(pid: Int32) -> Data? {

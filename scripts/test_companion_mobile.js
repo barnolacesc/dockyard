@@ -65,7 +65,7 @@ async function mobilePage(browser) {
     const request = route.request();
     const url = new URL(request.url());
     const resource = url.pathname;
-    if (['/', '/app.js', '/app.css'].includes(resource)) {
+    if (['/', '/app.js', '/app.css', '/browser-preview.js', '/browser-preview.css'].includes(resource)) {
       const file = resource === '/' ? 'index.html' : resource.slice(1);
       return route.fulfill({ path: path.join(web, file) });
     }
@@ -113,6 +113,8 @@ const mobileTest = (title, run) => test(title, {
   await run(page, fixture);
   assert.deepEqual(fixture.errors, []);
 });
+
+require('./companion_browser_mobile_tests.js')({ mobileTest, id, secondId });
 
 mobileTest('a task opens its terminal first with recent commands and expandable details one tap away', async (page, fixture) => {
   const commands = ['git log -1', 'printf "<script>literal text</script>"', 'npm test'];
@@ -540,7 +542,10 @@ mobileTest('dictation belongs to one draft, even if Safari returns a late result
   await page.tap('#mic-btn');
   assert.ok(await page.isEnabled('#send-btn'));
   await page.tap('#mic-btn');
+  await page.waitForSelector('#mic-btn[aria-pressed="true"]');
   await page.tap('#back-inbox-btn');
+  // WebKit can return from tap before history.back() has delivered hashchange.
+  await page.waitForSelector('.inbox-card');
   assert.ok(await page.evaluate(() => currentDictation.aborted));
   await page.locator('.inbox-terminal').last().tap();
   await page.evaluate(() => currentDictation.transcribe('This belongs to a different workstream'));

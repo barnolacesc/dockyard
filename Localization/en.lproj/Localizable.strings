@@ -2,6 +2,14 @@
 "More readable mobile terminals" = "More readable mobile terminals";
 "Open a terminal directly from the inbox, adjust text size and line wrapping, and use the arrow keys above the iPhone keyboard." = "Open a terminal directly from the inbox, adjust text size and line wrapping, and use the arrow keys above the iPhone keyboard.";
 
+"View the agent’s browser on your phone" = "View the agent’s browser on your phone";
+"Open a task in Mobile Companion to see a timestamped screenshot of the agent’s local site and recent navigation. Your regular browser tabs stay private." = "Open a task in Mobile Companion to see a timestamped screenshot of the agent’s local site and recent navigation. Your regular browser tabs stay private.";
+"Open one Agent Browser on your Mac" = "Open one Agent Browser on your Mac";
+"Start your local site, then choose New Agent Browser in this workstream. Keep the original Chromium tab selected." = "Start your local site, then choose New Agent Browser in this workstream. Keep the original Chromium tab selected.";
+"Check the same task on your phone" = "Check the same task on your phone";
+"In Mobile Companion, tap Browser to request a screenshot. Tap Refresh for a new one. Your regular Browser tabs stay on the Mac." = "In Mobile Companion, tap Browser to request a screenshot. Tap Refresh for a new one. Your regular Browser tabs stay on the Mac.";
+"Check the capture time" = "Check the capture time";
+"Recent navigation appears below the image. If the connection drops, reconnect and refresh before relying on the preview." = "Recent navigation appears below the image. If the connection drops, reconnect and refresh before relying on the preview.";
 "Terminal and model choices on iPhone" = "Terminal and model choices on iPhone";
 "Open a workstream in Terminal, check its latest commands or choose an agent and model when creating a workstream." = "Open a workstream in Terminal, check its latest commands or choose an agent and model when creating a workstream.";
 "Choose a valid Coding Agent and model." = "Choose a valid Coding Agent and model.";

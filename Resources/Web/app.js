@@ -749,7 +749,7 @@
 
   const state = {
     view: 'home', // 'home' | 'task'
-    taskTab: 'terminal', // 'overview' | 'terminal'
+    taskTab: 'terminal', // 'overview' | 'terminal' | 'browser'
     activityMode: 'timeline', // 'timeline' | 'raw'
     outcomeDetailsExpanded: false,
     homeFilter: 'all', // 'all' | 'needs_you' | 'working'
@@ -920,6 +920,8 @@
     viewTask: document.getElementById('view-task'),
     tabOverview: document.getElementById('tab-overview'),
     tabTerminal: document.getElementById('tab-terminal'),
+    tabBrowser: document.getElementById('tab-browser'),
+    taskComposer: document.getElementById('task-composer'),
     taskArchiveBtn: document.getElementById('task-archive-btn'),
     panelOverview: document.getElementById('panel-overview'),
     panelTerminal: document.getElementById('panel-terminal'),
@@ -1095,6 +1097,9 @@
     liveAnnouncer: document.getElementById('live-announcer')
   };
 
+  const browserPreview = globalScope.DockyardBrowserPreview?.create({ apiFetch, localize });
+  els.tabBrowser.hidden = !browserPreview;
+
   function announce(message) {
     if (!els.liveAnnouncer) return;
     els.liveAnnouncer.textContent = '';
@@ -1241,6 +1246,7 @@
   }
 
   function renderConnectionUI() {
+    browserPreview?.connectionChanged(state.connected, state.wsState === 'unauthorized');
     if (!state.connected) cancelQueuedKeys();
     if (state.view === 'task' && state.taskTab === 'terminal') {
       updateTerminalKeys(findWorkstream(state.selectedWorkstreamId)?.workstream);
@@ -1315,6 +1321,7 @@
   // A browser swipe, notification, or removal on the Mac can navigate
   // without tapping a close button. Don't leave actions for the old task.
   function dismissTaskControls() {
+    browserPreview?.show(null);
     cancelDictation();
     if (state.isPromptsSheetOpen) closePromptsSheet();
     if (!els.confirmModal.hidden) closeArchiveModal();
@@ -1410,12 +1417,12 @@
   }
 
   function setTaskTab(tab) {
-    state.taskTab = tab === 'terminal' ? 'terminal' : 'overview';
+    state.taskTab = tab;
     updateTaskTabUI();
     renderTaskOverview();
     if (state.taskTab === 'terminal') {
       fetchCurrentTerminal();
-    } else if (state.selectedWorkstreamId) {
+    } else if (state.taskTab === 'overview' && state.selectedWorkstreamId) {
       fetchWorkstreamActivity(state.selectedWorkstreamId);
     }
   }
@@ -1423,15 +1430,20 @@
   function updateTaskTabUI() {
     cancelQueuedKeys();
     const isTerminal = state.taskTab === 'terminal';
-    els.tabOverview.classList.toggle('active', !isTerminal);
-    els.tabOverview.setAttribute('aria-selected', String(!isTerminal));
-    els.tabTerminal.classList.toggle('active', isTerminal);
-    els.tabTerminal.setAttribute('aria-selected', String(isTerminal));
-    els.panelOverview.hidden = isTerminal;
+    const isBrowser = state.taskTab === 'browser';
+    for (const tab of [els.tabOverview, els.tabTerminal, els.tabBrowser]) {
+      const selected = tab.dataset.tab === state.taskTab;
+      tab.classList.toggle('active', selected);
+      tab.setAttribute('aria-selected', String(selected));
+    }
+    if (isBrowser) cancelDictation();
+    els.taskComposer.hidden = isBrowser;
+    browserPreview?.show(isBrowser ? findWorkstream(state.selectedWorkstreamId)?.workstream : null);
+    els.panelOverview.hidden = state.taskTab !== 'overview';
     els.panelTerminal.hidden = !isTerminal;
     els.terminalKeys.hidden = !isTerminal;
     els.quickPromptsStrip.hidden = isTerminal;
-    els.taskArchiveBtn.hidden = isTerminal;
+    els.taskArchiveBtn.hidden = isTerminal || isBrowser;
     els.terminalSettingsBtn.hidden = !isTerminal;
     els.promptInput.setAttribute('autocorrect', isTerminal ? 'off' : 'on');
     els.promptInput.autocapitalize = isTerminal ? 'off' : 'sentences';
@@ -1710,6 +1722,7 @@
     // Header title
     if (els.currentWsName.textContent !== displayTitle) els.currentWsName.textContent = displayTitle;
     if (els.currentWsProject.textContent !== project.name) els.currentWsProject.textContent = project.name;
+    if (state.taskTab === 'browser') return;
     // The approval row is shared by the terminal and command history.
     const showApproval = canShowApprovalControls(ws, activity);
     els.taskApprovalBar.hidden = !showApproval;
@@ -3564,7 +3577,7 @@
   }
 
   function handlePaste(e) {
-    if (state.view !== 'task' || e.defaultPrevented) return;
+    if (state.view !== 'task' || state.taskTab === 'browser' || e.defaultPrevented) return;
     const items = (e.clipboardData || e.originalEvent?.clipboardData)?.items;
     if (!items) return;
 
@@ -4786,6 +4799,7 @@
   });
   els.tabOverview.addEventListener('click', () => setTaskTab('overview'));
   els.tabTerminal.addEventListener('click', () => setTaskTab('terminal'));
+  els.tabBrowser.addEventListener('click', () => setTaskTab('browser'));
   els.btnOpenTerminal.addEventListener('click', () => setTaskTab('terminal'));
   els.btnActivityTimeline.addEventListener('click', () => {
     state.activityMode = 'timeline';

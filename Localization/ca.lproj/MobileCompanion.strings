@@ -64,6 +64,43 @@
 "Your recent replies" = "Respostes recents";
 "This phone" = "Aquest telèfon";
 
+/* Agent Browser preview */
+"Browser" = "Navegador";
+"Agent Browser" = "Navegador de l’agent";
+"Chromium · Read-only" = "Chromium · Només lectura";
+"Refresh screenshot" = "Actualitza la captura";
+"Screenshot of the agent’s browser" = "Captura del navegador de l’agent";
+"Your Browser tabs (WKWebView) stay on your Mac." = "Les teves pestanyes del navegador (WKWebView) es queden al Mac.";
+"Navigation" = "Navegació";
+"Opened the preview" = "Ha obert la previsualització";
+"Followed a link" = "Ha seguit un enllaç";
+"Submitted a form" = "Ha enviat un formulari";
+"Reloaded the page" = "Ha tornat a carregar la pàgina";
+"Navigated to a page" = "Ha anat a una pàgina";
+"Current page" = "Pàgina actual";
+"{name} · Port {port}" = "{name} · Port {port}";
+"Terminal Browser is unavailable on your Mac." = "El Terminal Browser no està disponible al Mac.";
+"Open Agent Browser in this workstream on your Mac, then tap Refresh." = "Obre el navegador de l’agent en aquest flux de treball al Mac i toca «Actualitza».";
+"Only your private Browser is open. Open Agent Browser on your Mac to share a preview." = "Només tens obert el teu navegador privat. Obre el navegador de l’agent al Mac per compartir-ne una captura.";
+"More than one Agent Browser is open. Keep only the one you want to share in this workstream." = "Hi ha més d’un navegador de l’agent obert. Deixa’n obert només el que vols compartir en aquest flux.";
+"Could not verify the original Agent Browser tab. Select it on your Mac and try again." = "No s’ha pogut verificar la pestanya original del navegador de l’agent. Selecciona-la al Mac i torna-ho a provar.";
+"Return the agent’s tab to this workstream’s local site to share a screenshot." = "Torna al lloc web local d’aquest flux a la pestanya de l’agent per compartir una captura.";
+"The page changed during capture. Tap Refresh to try again." = "La pàgina ha canviat durant la captura. Toca «Actualitza» per tornar-ho a provar.";
+"The page is loading. Tap Refresh when it finishes." = "La pàgina s’està carregant. Toca «Actualitza» quan acabi.";
+"The screenshot timed out. Tap Refresh to try again." = "S’ha esgotat el temps d’espera de la captura. Toca «Actualitza» per tornar-ho a provar.";
+"Could not load a screenshot. Tap Refresh to try again." = "No s’ha pogut carregar la captura. Toca «Actualitza» per tornar-ho a provar.";
+"The screenshot is too large. Make the Agent Browser smaller and try again." = "La captura és massa gran. Redueix la mida del navegador de l’agent i torna-ho a provar.";
+"Please wait a moment before refreshing." = "Espera un moment abans d’actualitzar.";
+"Screenshot expired. Tap Refresh for a new one." = "La captura ha caducat. Toca «Actualitza» per obtenir-ne una de nova.";
+"Old screenshot · {time}" = "Captura antiga · {time}";
+"Captured at {time}" = "Captura de les {time}";
+"Pair again to see the agent’s browser." = "Torna a enllaçar el dispositiu per veure el navegador de l’agent.";
+"Offline. You can refresh after reconnecting." = "Sense connexió. Podràs actualitzar la captura quan et tornis a connectar.";
+"Getting a screenshot…" = "S’obté la captura…";
+"Tap Refresh for a current screenshot." = "Toca «Actualitza» per veure una captura recent.";
+"Reconnected. Tap Refresh for a new screenshot." = "S’ha restablert la connexió. Toca «Actualitza» per obtenir una captura nova.";
+"Preview paused. Tap Refresh for a new screenshot." = "Previsualització en pausa. Toca «Actualitza» per obtenir una captura nova.";
+
 /* Terminal and composer */
 "Open terminal" = "Obre el terminal";
 "Terminal display" = "Visualització del terminal";
