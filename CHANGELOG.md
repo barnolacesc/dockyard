@@ -1,5 +1,55 @@
 # Changelog
 
+## [0.2.9](https://github.com/barnolacesc/dockyard/compare/v0.2.8...v0.2.9) (2026-12-29)
+
+
+### Features
+
+* **agents:** show each subagent’s latest activity on the Agent tab ([#319](https://github.com/barnolacesc/dockyard/issues/319)) ([ef3d8ed](https://github.com/barnolacesc/dockyard/commit/ef3d8ed4ad44c3c63601784d6f9f3fdd8d10399b))
+* **attention:** add floating attention panel with native browser launch ([#308](https://github.com/barnolacesc/dockyard/issues/308)) ([393f99a](https://github.com/barnolacesc/dockyard/commit/393f99a6919eb9091924022c357cb795921d5d7a))
+* **cli:** turn dy into a local agent coordination CLI ([#312](https://github.com/barnolacesc/dockyard/issues/312)) ([8ed9e3a](https://github.com/barnolacesc/dockyard/commit/8ed9e3af077f5771953c3f9a0f782323990e1c74))
+* **companion:** add 6-digit pairing code alongside QR and token auth ([#300](https://github.com/barnolacesc/dockyard/issues/300)) ([8718f2d](https://github.com/barnolacesc/dockyard/commit/8718f2d02fcd2540aad96da4acabc1d90fe1db07))
+* **companion:** deliver iPhone alerts and open the right workstream ([#310](https://github.com/barnolacesc/dockyard/issues/310)) ([fb36919](https://github.com/barnolacesc/dockyard/commit/fb36919a6ac13c4f81ab1e55800706a0587bded3))
+* **companion:** hand off browser control with explicit Mac approval ([#323](https://github.com/barnolacesc/dockyard/issues/323)) ([a414189](https://github.com/barnolacesc/dockyard/commit/a4141895b9ac8568cd85c2887c1688ea5a99dd98))
+* **companion:** open the terminal first and choose a workstream model ([#311](https://github.com/barnolacesc/dockyard/issues/311)) ([dcbf306](https://github.com/barnolacesc/dockyard/commit/dcbf30673ddd83e376b791fdb73d0d2542ccbe8f))
+* **companion:** restore the active task and limit push alerts to actionable work ([#320](https://github.com/barnolacesc/dockyard/issues/320)) ([d39bb09](https://github.com/barnolacesc/dockyard/commit/d39bb09e0f85498869cf0b83325c974e460270ac))
+* **companion:** show bounded previews of the workstream’s Agent Browser ([#322](https://github.com/barnolacesc/dockyard/issues/322)) ([c0228ac](https://github.com/barnolacesc/dockyard/commit/c0228ac98171b7662e64311c6d991f5351ae456a))
+* **settings:** show macOS permissions and support stable local signing ([#313](https://github.com/barnolacesc/dockyard/issues/313)) ([a3b13b6](https://github.com/barnolacesc/dockyard/commit/a3b13b66684fdc3d151ee696288d9f54f81747a3))
+* **sidebar:** show open workspace tabs under workstreams ([#306](https://github.com/barnolacesc/dockyard/issues/306)) ([ed035e5](https://github.com/barnolacesc/dockyard/commit/ed035e59e4f8318ff0890ada5011fab6c99d10ed))
+* **sidebar:** show project terminals and their active coding agents ([#314](https://github.com/barnolacesc/dockyard/issues/314)) ([e8cfd78](https://github.com/barnolacesc/dockyard/commit/e8cfd78d9fc85374d16516a1968e49dff6cba7ce))
+* **sidebar:** show the selected provider in the usage meter ([#303](https://github.com/barnolacesc/dockyard/issues/303)) ([111b6fe](https://github.com/barnolacesc/dockyard/commit/111b6fe657bb8613a0b8083cd346081b65495515))
+* **sidebar:** start with projects and give workstream titles more room ([#302](https://github.com/barnolacesc/dockyard/issues/302)) ([0a295a0](https://github.com/barnolacesc/dockyard/commit/0a295a0c4248b6f40d87a77defe59d4f3b4f734c))
+* **updates:** reconnect running Coding Agents after Dockyard restarts ([#316](https://github.com/barnolacesc/dockyard/issues/316)) ([5869a67](https://github.com/barnolacesc/dockyard/commit/5869a670cd7d35fc7cce56874fe8a1b8196565db))
+
+
+### Bug Fixes
+
+* **agents:** create private state directories before publishing snapshots ([#327](https://github.com/barnolacesc/dockyard/issues/327)) ([4a95364](https://github.com/barnolacesc/dockyard/commit/4a95364e3d455842343860ef3f1bd79a00b98a41))
+* **agents:** serialize subagent activity and stop hooks ([#329](https://github.com/barnolacesc/dockyard/issues/329)) ([f99beb3](https://github.com/barnolacesc/dockyard/commit/f99beb39cf21703287e645e47e8306657e8cbdb9))
+* **cli:** keep tmux sessions visible in non-UTF-8 locales ([#315](https://github.com/barnolacesc/dockyard/issues/315)) ([a0e8121](https://github.com/barnolacesc/dockyard/commit/a0e8121103c47b2162222186f1a0816820541946))
+* **companion:** group mobile section counts and project names with their headings ([f648ed5](https://github.com/barnolacesc/dockyard/commit/f648ed5b26110784d6d246b086a04cede380f463))
+* **companion:** improve mobile navigation, pairing help and offline recovery ([#321](https://github.com/barnolacesc/dockyard/issues/321)) ([86a063e](https://github.com/barnolacesc/dockyard/commit/86a063e6ae6bdbf49fec8c5c0807df09ab22a2d2))
+* **companion:** keep the approval port and code visible on narrow windows ([#325](https://github.com/barnolacesc/dockyard/issues/325)) ([2921ebb](https://github.com/barnolacesc/dockyard/commit/2921ebb17db98cc69fd030279529af13cbb30b2d))
+* **companion:** make mobile headings accessible and register routes before reconnects ([#324](https://github.com/barnolacesc/dockyard/issues/324)) ([bada1dd](https://github.com/barnolacesc/dockyard/commit/bada1dd0d2817546d2e82c90ead7e7d2832b48dc))
+* **companion:** optimize iPhone layout, terminal controls, and Catalan localization ([#307](https://github.com/barnolacesc/dockyard/issues/307)) ([37e91a6](https://github.com/barnolacesc/dockyard/commit/37e91a6bf5af2736fdb790ac4199406b18ec5ecd))
+* **companion:** refresh cached assets and verify localized accessible headings ([219ea09](https://github.com/barnolacesc/dockyard/commit/219ea09d585df53cf966afa26aaba0d5b88550ba))
+* **companion:** register all routes before accepting connections ([1165262](https://github.com/barnolacesc/dockyard/commit/11652625bd1dd717f6e96bf2e562e07508242b7a))
+* **terminal:** keep floating and project shells running across restarts ([#317](https://github.com/barnolacesc/dockyard/issues/317)) ([8f1fcf2](https://github.com/barnolacesc/dockyard/commit/8f1fcf2525aa3ff24055653c4a31273163a781bf))
+* **terminal:** prevent use-after-free in ghostty surface close callback ([#309](https://github.com/barnolacesc/dockyard/issues/309)) ([2c28448](https://github.com/barnolacesc/dockyard/commit/2c28448603678d1b919b7ba920c91a0494b4053a))
+* **terminal:** restore tmux scrollback and isolate agy --resume sessions ([#301](https://github.com/barnolacesc/dockyard/issues/301)) ([6aab7df](https://github.com/barnolacesc/dockyard/commit/6aab7dfd227be53acf0c2e74531babc45862ec8c))
+* **updates:** separate background installs from restart in compact notices ([#318](https://github.com/barnolacesc/dockyard/issues/318)) ([81b4df8](https://github.com/barnolacesc/dockyard/commit/81b4df840921b18863ef198888139de29bc391d4))
+* **whats-new:** show the sidebar changes in 0.2.9 ([#305](https://github.com/barnolacesc/dockyard/issues/305)) ([95d2f9e](https://github.com/barnolacesc/dockyard/commit/95d2f9ed0e0f0186a349bae808bffa5666ce1205))
+
+
+### Miscellaneous
+
+* **companion:** verify accessible headings against corrected route registration ([ac012c8](https://github.com/barnolacesc/dockyard/commit/ac012c8b753d928e2689258a1cc72dc6ba6fb534))
+
+
+### Documentation
+
+* **website:** point Dockyard downloads to the latest GitHub release ([#328](https://github.com/barnolacesc/dockyard/issues/328)) ([762d8b7](https://github.com/barnolacesc/dockyard/commit/762d8b749bcc0c849230681a22b50e0fa7030921))
+
 ## [0.2.8](https://github.com/barnolacesc/dockyard/compare/v0.2.7...v0.2.8) (2026-12-13)
 
 
