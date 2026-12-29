@@ -864,6 +864,91 @@ final class GlobalTerminalTests: XCTestCase {
         XCTAssertEqual(clampedOversized.origin.y, mainFrame.minY + padding)
     }
 
+    @MainActor
+    func testEmptyTitleBarAndMinimizeAcceptFirstClickWithoutTakingFocus() throws {
+        let state = GlobalTerminalState(userDefaults: testDefaults)
+        let panel = GlobalTerminalPanel(
+            contentRect: NSRect(x: 100, y: 100, width: 640, height: 400),
+            styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false
+        )
+        panel.titleVisibility = .hidden
+        panel.titlebarAppearsTransparent = true
+        let content = FloatingTerminalPanel(state: state, onClose: {}, onMinimize: {})
+            .environmentObject(TerminalSurfaceCache())
+        let host = FloatingTerminalHostingView(rootView: content)
+        host.sizingOptions = []
+        panel.contentView = host
+        host.layoutSubtreeIfNeeded()
+
+        let parent = try XCTUnwrap(host.superview)
+        func hit(_ x: CGFloat) -> NSView? {
+            host.hitTest(parent.convert(NSPoint(x: x, y: host.bounds.height - 16), from: nil))
+        }
+        let handle = try XCTUnwrap(hit(host.bounds.midX) as? WindowDragHandle.DragView)
+        XCTAssertTrue(handle.acceptsFirstMouse(for: nil))
+        XCTAssertFalse(handle.needsPanelToBecomeKey)
+        XCTAssertFalse(handle.mouseDownCanMoveWindow)
+
+        // The minimize button sits one control to the left of the close button.
+        let minimize = try XCTUnwrap(hit(host.bounds.width - DesignSpacing.lg - 22 - DesignSpacing.xs - 11))
+        XCTAssertFalse(minimize is WindowDragHandle.DragView)
+        XCTAssertTrue(minimize.acceptsFirstMouse(for: nil))
+        XCTAssertFalse(minimize.needsPanelToBecomeKey)
+    }
+
+    @MainActor
+    func testTitleBarDragReversesAtBoundsAndPersistsOnlyOnRelease() throws {
+        let state = GlobalTerminalState(userDefaults: testDefaults)
+        let controller = GlobalTerminalWindowController()
+        controller.setup(state: state, surfaceCache: TerminalSurfaceCache())
+        let main = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: 640),
+            styleMask: .borderless, backing: .buffered, defer: false
+        )
+        let panel = GlobalTerminalPanel(
+            contentRect: NSRect(x: 100, y: 100, width: 400, height: 280),
+            styleMask: .borderless, backing: .buffered, defer: false
+        )
+        panel.delegate = controller
+        panel.dragContainer = main
+        let handle = WindowDragHandle.DragView()
+        panel.contentView = handle
+        func mouse(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(
+                with: type, location: panel.convertPoint(fromScreen: CGPoint(x: x, y: y)),
+                modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1
+            ))
+        }
+        let move = Notification(name: NSWindow.didMoveNotification, object: panel)
+        try handle.mouseDown(with: mouse(.leftMouseDown, 200, 360))
+        try handle.mouseUp(with: mouse(.leftMouseUp, 200, 360))
+        XCTAssertNil(state.position, "A click without movement must not overwrite the default position")
+
+        try handle.mouseDown(with: mouse(.leftMouseDown, 200, 360))
+        for offset in 1 ... 120 {
+            try handle.mouseDragged(with: mouse(.leftMouseDragged, 200 + CGFloat(offset), 360))
+            controller.windowDidMove(move)
+        }
+        XCTAssertEqual(panel.frame.origin, CGPoint(x: 220, y: 100))
+        try handle.mouseDragged(with: mouse(.leftMouseDragged, 2000, -1000))
+        let edge = main.frame.insetBy(dx: GlobalTerminalState.padding, dy: GlobalTerminalState.padding)
+        XCTAssertEqual(panel.frame.maxX, edge.maxX)
+        XCTAssertEqual(panel.frame.minY, edge.minY)
+        try handle.mouseDragged(with: mouse(.leftMouseDragged, 1999, -999))
+        XCTAssertEqual(panel.frame.maxX, edge.maxX - 1)
+        XCTAssertEqual(panel.frame.minY, edge.minY + 1)
+        XCTAssertNil(state.position)
+        XCTAssertNil(GlobalTerminalState(userDefaults: testDefaults).position)
+
+        try handle.mouseUp(with: mouse(.leftMouseUp, 1998, -998))
+        XCTAssertFalse(panel.isDraggingTitleBar)
+        XCTAssertEqual(panel.frame.maxX, edge.maxX - 2)
+        XCTAssertEqual(panel.frame.minY, edge.minY + 2)
+        XCTAssertEqual(state.position, panel.frame.origin)
+        XCTAssertEqual(GlobalTerminalState(userDefaults: testDefaults).position, panel.frame.origin)
+    }
+
     /// Tests that GlobalTerminalPanel enforces key-readiness and remains visible in foreground when Dockyard deactivates.
     @MainActor
     func testGlobalTerminalPanelStaysInForegroundWhenDeactivated() {
@@ -874,6 +959,8 @@ final class GlobalTerminalTests: XCTestCase {
             defer: false
         )
 
+        XCTAssertTrue(panel.styleMask.contains(.nonactivatingPanel))
+        XCTAssertTrue(panel.becomesKeyOnlyIfNeeded)
         XCTAssertTrue(panel.canBecomeKey, "Floating terminal panel must be able to become key for keyboard input")
         XCTAssertFalse(panel.canBecomeMain, "Floating terminal panel should not become main window")
         XCTAssertFalse(panel.hidesOnDeactivate, "Floating terminal panel must not hide when app loses focus")

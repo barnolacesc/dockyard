@@ -172,6 +172,10 @@ final class TerminalView: NSView {
         true
     }
 
+    override var needsPanelToBecomeKey: Bool {
+        window is GlobalTerminalPanel || super.needsPanelToBecomeKey
+    }
+
     override func becomeFirstResponder() -> Bool {
         let result = super.becomeFirstResponder()
         if result, let surface {
