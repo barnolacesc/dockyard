@@ -11,7 +11,7 @@ from report import expected_launches, report
 
 
 def sample(n=5):
-    event = {'gitOutcomes': {}, 'ms': 1, 'phaseMs': {'inventory': 1}, 'launches': {'git': 736, 'tmux': 5}}
+    event = {'gitOutcomes': {}, 'sharedGit': False, 'ms': 1, 'phaseMs': {'inventory': 1}, 'launches': {'tmux': 5}}
     return {
         'build': {'revision': 'one'}, 'platform': {}, 'visible': 3, 'registered': 70, 'watchers': 0,
         'queue': False, 'upstream': False, 'sampleMs': 100, 'cleanup': True, 'headsVerified': True,
@@ -25,9 +25,36 @@ def sample(n=5):
 class ProfileTests(unittest.TestCase):
     def test_scenarios_and_static_counts(self):
         self.assertEqual(len(cases()), 18)
-        self.assertEqual(expected_launches(sample()), {'git': 736, 'tmux': 5})
-        self.assertEqual(expected_launches(dict(sample(), upstream=True, queue=True)),
-                         {'git': 577, 'tmux': 5, 'queue': 1})
+        self.assertEqual(expected_launches(sample()), {'tmux': 5})
+        self.assertEqual(expected_launches(dict(sample(), upstream=True, queue=True)), {'tmux': 5, 'queue': 1})
+        self.assertEqual(expected_launches(sample(), 'watchInitial'), {'git': 235, 'tmux': 5})
+        self.assertEqual(expected_launches(sample(), 'watchInitial', True), {'git': 1, 'tmux': 5})
+        self.assertEqual(expected_launches(sample(), 'watchPolls'), {'git': 36, 'tmux': 5})
+        self.assertEqual(expected_launches(sample(), 'watchPolls', True), {'tmux': 5})
+        self.assertEqual(expected_launches(dict(sample(), registered=4), 'watchInitial'), {'git': 37, 'tmux': 5})
+
+    def test_missing_sharing_probes_and_phantom_joins_are_gaps(self):
+        batch = sample(2)
+        del batch['reads'][0]['sharedGit']
+        batch['reads'][1]['sharedGit'] = True
+        case = report([batch], False)['cases'][PRIMARY]
+        self.assertEqual(case['issues'], {'invalidSharingTrace': 2})
+        self.assertEqual(case['launches']['git']['median'], 0)
+
+    def test_shared_watch_inspection_still_needs_one_real_reader(self):
+        batch = sample(1)
+        joined = dict(batch['warmup'], sharedGit=True)
+        batch.update(watchers=3, watchInitial=[dict(joined, launches={'git': 1, 'tmux': 5})] * 3,
+                     pollsByClient=[2, 2, 2], watchPolls=[joined] * 6,
+                     watchCycles={'pollsPerSec': 3}, watchIdle={'elapsedMs': 2000})
+        case = report([batch], False)['cases']['3-70-3']
+        self.assertEqual(case['issues'], {'missingGitOwner': 2})
+        batch['watchInitial'][0] = dict(joined, sharedGit=False, launches={'git': 235, 'tmux': 5})
+        for i in [0, 3]:
+            batch['watchPolls'][i] = dict(joined, sharedGit=False, launches={'git': 36, 'tmux': 5})
+        case = report([batch], False)['cases']['3-70-3']
+        self.assertFalse(case['issues'])
+        self.assertEqual(case['watchPolls']['joinedGitReads'], 4)
 
     def test_sensitivity_controls_cannot_hide_other_cases(self):
         for batch in (dict(sample(), watchers=1, queue=True), dict(sample(), queue=True, upstream=True)):
@@ -64,13 +91,13 @@ class ProfileTests(unittest.TestCase):
     def test_git_output_deadlines_are_not_silently_accepted(self):
         batch = sample(2)
         batch['reads'][0].update(launches={'git': 725, 'tmux': 5},
-                                 gitOutcomes={'unavailable': 1, 'emptyHeadAfterWait': 1})
-        batch['reads'][1]['gitOutcomes'] = {'otherOutputWait': 2}
+                                 gitOutcomes={'unavailable': 1, 'emptyHead': 1})
+        batch['reads'][1]['gitOutcomes'] = {'outputOrExitDeadline': 2}
         data = report([batch], False)
         self.assertTrue(data['gaps'])
         self.assertEqual(data['cases'][PRIMARY]['issues'], {'launchCounts': 1, 'gitInspection': 2})
         self.assertEqual(data['cases'][PRIMARY]['gitOutcomes'],
-                         {'unavailable': 1, 'emptyHeadAfterWait': 1, 'otherOutputWait': 2})
+                         {'unavailable': 1, 'emptyHead': 1, 'outputOrExitDeadline': 2})
 
     def test_missing_probe_or_checkout_verification_is_a_gap(self):
         batch = sample(1)

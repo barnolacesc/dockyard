@@ -17,6 +17,7 @@ final class ResourceTrace: @unchecked Sendable {
     private var last: UInt64
     private var phases: [String: UInt64] = [:]
     private var launches: [String: Int] = [:]
+    private var sharedGit = false
     private var gitOutcomes: [String: Int] = [:]
 
     init(_ kind: String, stream: String = "") {
@@ -36,6 +37,11 @@ final class ResourceTrace: @unchecked Sendable {
         trace.lock.withLock { trace.gitOutcomes[outcome, default: 0] += 1 }
     }
 
+    static func joined() {
+        guard let trace = current else { return }
+        trace.lock.withLock { trace.sharedGit = true }
+    }
+
     static func mark(_ phase: String) {
         guard let trace = current else { return }
         trace.lock.withLock {
@@ -49,7 +55,7 @@ final class ResourceTrace: @unchecked Sendable {
         let data = lock.withLock {
             try? JSONSerialization.data(withJSONObject: [
                 "kind": kind, "stream": stream, "phasesNs": phases, "launches": launches,
-                "gitOutcomes": gitOutcomes,
+                "gitOutcomes": gitOutcomes, "sharedGit": sharedGit,
                 "startNs": start, "stopNs": last,
             ])
         }

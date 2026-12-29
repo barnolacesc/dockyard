@@ -39,7 +39,7 @@ def compact(row):
     return {
         'ms': milliseconds(row['stopNs'] - row['startNs']),
         'phaseMs': {k: milliseconds(v) for k, v in row['phasesNs'].items()},
-        'launches': row['launches'], 'gitOutcomes': row['gitOutcomes'],
+        'launches': row['launches'], 'gitOutcomes': row['gitOutcomes'], 'sharedGit': row['sharedGit'],
     }
 
 

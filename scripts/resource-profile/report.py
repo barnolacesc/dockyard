@@ -22,15 +22,24 @@ def label(data):
     return variants[0] if variants else case
 
 
-def expected_launches(batch):
-    # Independent check on this revision's clean single-project fixture. A CLI success
-    # alone cannot distinguish complete Git inspection from silently unavailable data.
-    linked = batch['registered'] - 1
+def expected_launches(batch, kind='read', shared=False):
+    # This fixture has no orphan sessions. Only an initial watch needs the path
+    # inventory (one invocation per reader) and details for unoccupied trees.
     visible = batch['visible']
-    discovery, inspection = (2 + 4 * linked, 7) if batch['upstream'] else (5 + 5 * linked, 12)
-    launches = {'git': 2 * discovery + visible * inspection, 'tmux': 2 + visible}
+    launches = {'tmux': 2 + visible}
     if batch['queue']:
         launches['queue'] = 1
+    if kind == 'read':
+        return launches
+    inactive = batch['registered'] - 1 - visible
+    inspection, orphan = (7, 2) if batch['upstream'] else (12, 3)
+    git = 1 if kind == 'watchInitial' else 0
+    if not shared:
+        git += visible * inspection
+        if kind == 'watchInitial':
+            git += inactive * orphan
+    if git:
+        launches['git'] = git
     return launches
 
 
@@ -62,18 +71,26 @@ def summarize(batches):
         for read in b['reads']:
             if 'error' not in read and 'overlappingWatchers' not in read:
                 issues['incompleteDrain'] += 1
-        events = b['reads'] + b.get('watchInitial', []) + b.get('watchPolls', [])
+        events = [('read', row) for row in b['reads']]
+        for key in ('watchInitial', 'watchPolls'):
+            rows = b.get(key, [])
+            if rows and not any(r.get('sharedGit') is False for r in rows):
+                issues['missingGitOwner'] += 1
+            events.extend((key, row) for row in rows)
         if 'warmup' in b:
-            events.append(b['warmup'])
+            events.append(('read', b['warmup']))
         else:
             issues['warmup'] += 1
-        for row in events:
+        for kind, row in events:
+            shared = row.get('sharedGit')
+            if not isinstance(shared, bool) or (shared and (kind == 'read' or b['watchers'] < 2)):
+                issues['invalidSharingTrace'] += 1
             if row.get('gitOutcomes') is None:
                 issues['missingGitTrace'] += 1
             elif row['gitOutcomes']:
                 git_outcomes.update(row['gitOutcomes'])
                 issues['gitInspection'] += 1
-            if row['launches'] != expected_launches(b):
+            if row['launches'] != expected_launches(b, kind, shared):
                 issues['launchCounts'] += 1
             if abs(sum(row['phaseMs'].values()) - row['ms']) > 0.02:
                 issues['phaseAccounting'] += 1
@@ -85,7 +102,8 @@ def summarize(batches):
         return {
             'n': len(items),
             'serverMs': summary(r['ms'] for r in items),
-            'launches': times([r['launches'] for r in items], ['git', 'tmux', 'queue']),
+            'launches': {k: summary(r['launches'].get(k, 0) for r in items) for k in ('git', 'tmux', 'queue')},
+            'joinedGitReads': sum(r.get('sharedGit') is True for r in items),
             'phaseMs': times([r['phaseMs'] for r in items], sorted({k for r in items for k in r['phaseMs']})),
         }
 
