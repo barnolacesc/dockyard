@@ -2,7 +2,27 @@
 // Usage and the physical iPhone procedure are in docs/companion-mobile-qa.md.
 'use strict';
 
+const { parseArgs } = require('node:util');
 const { fixtureHTML, profiles } = require('./companion_fixture');
+
+const viewports = [[320, 568], [393, 852], [430, 932]];
+
+function measurementOptions(args) {
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
+    'compare-main': { type: 'boolean', default: false },
+    language: { type: 'string', default: 'en' },
+    viewport: { type: 'string' },
+    profile: { type: 'string' }
+  } });
+  const count = Number(positionals[0] ?? 5);
+  if (positionals.length > 1 || !Number.isSafeInteger(count) || count < 1) throw new Error('Expected a positive run count');
+  if (!['en', 'ca'].includes(values.language)) throw new Error('Expected en or ca');
+  const sizes = viewports.filter(size => values.viewport === undefined || size.join('x') === values.viewport);
+  if (!sizes.length) throw new Error('Expected 320x568, 393x852 or 430x932');
+  const names = Object.keys(profiles).filter(name => values.profile === undefined || values.profile === name);
+  if (!names.length) throw new Error('Expected wifi, cellular or degraded');
+  return { count, compare: values['compare-main'], language: values.language, sizes, names };
+}
 
 function summary(values) {
   const sorted = [...values].sort((a, b) => a - b);
@@ -35,17 +55,17 @@ async function sample(browser, device, viewport, html) {
   }
 }
 
-async function run(count, compare) {
-  if (!Number.isInteger(count) || count < 1) throw new Error('Expected a positive run count');
+async function run(args) {
+  const { count, compare, language, sizes, names } = measurementOptions(args);
   const playwright = require('playwright');
   const engine = process.env.COMPANION_BROWSER || 'webkit';
   if (!['webkit', 'chromium'].includes(engine)) throw new Error('Expected webkit or chromium');
   const browser = await playwright[engine].launch();
   try {
-    for (const [width, height] of [[320, 568], [393, 852], [430, 932]]) {
-      for (const [name, profile] of Object.entries(profiles)) {
+    for (const [width, height] of sizes) {
+      for (const name of names) {
         const builds = compare ? ['main', 'worktree'] : ['worktree'];
-        const fixtures = new Map(builds.map(build => [build, fixtureHTML(name, 'en', build === 'main')]));
+        const fixtures = new Map(builds.map(build => [build, fixtureHTML(name, language, build === 'main')]));
         const samples = new Map(builds.map(build => [build, []]));
         for (let i = 0; i < count; i++) {
           // Alternate order so that one build does not always start first.
@@ -56,7 +76,7 @@ async function run(count, compare) {
         }
         for (const [build, results] of samples) {
           console.log(JSON.stringify({
-            build, engine, viewport: width + 'x' + height, profile: name, ...profile, count,
+            build, engine, language, viewport: width + 'x' + height, profile: name, ...profiles[name], count,
             firstUsefulMs: summary(results.map(result => result.firstUsefulMs)),
             replyMs: summary(results.map(result => result.replyMs))
           }));
@@ -72,11 +92,11 @@ if (require.main === module) {
   if (process.argv[2] === '--html') {
     process.stdout.write(fixtureHTML(process.argv[3], process.argv[4], process.argv[5] === '--main'));
   } else {
-    run(Number(process.argv[2] || 5), process.argv.includes('--compare-main')).catch(error => {
+    run(process.argv.slice(2)).catch(error => {
       console.error(error.message);
       process.exitCode = 1;
     });
   }
 }
 
-module.exports = { summary };
+module.exports = { summary, measurementOptions };
