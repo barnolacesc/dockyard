@@ -1055,6 +1055,36 @@ mobileTest('browser navigation dismisses task controls and avoids stacking dupli
   assert.deepEqual(fixture.inputs, []);
 });
 
+for (const reducedMotion of ['no-preference', 'reduce']) {
+  mobileTest('#296 drawer and prompts take focus on the opening frame with motion ' + reducedMotion, async page => {
+    await page.emulateMedia({ reducedMotion });
+    const check = async (trigger, panel, close) => {
+      const state = await page.evaluate(async ({ trigger, panel, close }) => {
+        const layer = document.getElementById(panel);
+        const button = document.getElementById(close);
+        const read = () => [getComputedStyle(button).visibility, document.activeElement.id];
+        const before = getComputedStyle(layer).visibility;
+        // Inspect focus during the click, before a frame or key can repair it.
+        document.getElementById(trigger).click();
+        const opening = read();
+        await Promise.all(layer.getAnimations().map(animation => animation.finished));
+        return { before, opening, settled: read() };
+      }, { trigger, panel, close });
+      assert.deepEqual(state, { before: 'hidden', opening: ['visible', close], settled: ['visible', close] });
+      await page.keyboard.press('Escape');
+      const closed = await page.locator('#' + panel).evaluate(async layer => {
+        await Promise.all(layer.getAnimations().map(animation => animation.finished));
+        return [getComputedStyle(layer).visibility, layer.inert, document.activeElement.id];
+      });
+      assert.deepEqual(closed, ['hidden', true, trigger]);
+    };
+    await check('menu-btn', 'sidebar-drawer', 'drawer-close-btn');
+    await page.locator('.inbox-card').first().tap();
+    await page.waitForSelector('#prompts-sheet-btn');
+    await check('prompts-sheet-btn', 'prompts-sheet', 'prompts-close-btn');
+  });
+}
+
 mobileTest('keyboard focus stays in the active sheet or modal and returns to the opener', async page => {
   const active = () => page.evaluate(() => document.activeElement?.id);
   await page.tap('#menu-btn');
