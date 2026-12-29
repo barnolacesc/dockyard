@@ -17,6 +17,8 @@
 
 ## Post-release
 
+- [ ] [Shared files pilot #336](docs/shared-files.md) — Check the native keyboard and spoken VoiceOver walkthrough with a tester. Record the first ten real matches anonymously, including whether each changed review order or prevented repeated work. Keep the comparison on demand pending evidence.
+
 - [x] Auto-update mechanism (Sparkle): in-app update for direct DMG users (Settings → Updates, plus existing Check for Updates menu)
 
 ## Bugs
