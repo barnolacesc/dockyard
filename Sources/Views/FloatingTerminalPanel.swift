@@ -132,7 +132,7 @@ struct DraggableGlobalTerminalBubble: View {
     }
 }
 
-/// An AppKit NSView bridge that routes title-bar mouse drags to smooth real-time dragging constrained inside the Dockyard app boundaries.
+/// Keep the title bar on AppKit's normal, coalesced mouse event path.
 struct WindowDragHandle: NSViewRepresentable {
     func makeNSView(context _: Context) -> DragView {
         DragView()
@@ -141,37 +141,39 @@ struct WindowDragHandle: NSViewRepresentable {
     func updateNSView(_: DragView, context _: Context) {}
 
     final class DragView: NSView {
+        override var mouseDownCanMoveWindow: Bool {
+            false
+        }
+
+        override func acceptsFirstMouse(for _: NSEvent?) -> Bool {
+            true
+        }
+
+        private func screenPoint(for event: NSEvent) -> CGPoint {
+            event.window?.convertPoint(toScreen: event.locationInWindow) ?? event.locationInWindow
+        }
+
         override func mouseDown(with event: NSEvent) {
-            guard let panel = window as? GlobalTerminalPanel,
-                  let mainWindow = GlobalTerminalWindowController.shared.findMainWindow()
-            else {
+            guard let panel = window as? GlobalTerminalPanel, panel.dragContainer != nil else {
                 window?.performDrag(with: event)
                 return
             }
+            panel.beginTitleBarDrag(at: screenPoint(for: event))
+        }
 
-            panel.makeKeyAndOrderFront(nil)
+        override func mouseDragged(with event: NSEvent) {
+            (window as? GlobalTerminalPanel)?.dragTitleBar(to: screenPoint(for: event))
+        }
 
-            let initialMouse = NSEvent.mouseLocation
-            let initialOrigin = panel.frame.origin
-            let panelSize = panel.frame.size
+        override func mouseUp(with event: NSEvent) {
+            guard let panel = window as? GlobalTerminalPanel else { return }
+            panel.dragTitleBar(to: screenPoint(for: event))
+            panel.endTitleBarDrag()
+        }
 
-            while true {
-                guard let nextEvent = panel.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) else { break }
-                if nextEvent.type == .leftMouseUp {
-                    break
-                }
-                let currentMouse = NSEvent.mouseLocation
-                let deltaX = currentMouse.x - initialMouse.x
-                let deltaY = currentMouse.y - initialMouse.y
-                let candidateOrigin = CGPoint(x: initialOrigin.x + deltaX, y: initialOrigin.y + deltaY)
-                let clampedRect = GlobalTerminalState.clampPanelFrame(
-                    NSRect(origin: candidateOrigin, size: panelSize),
-                    inside: mainWindow.frame
-                )
-                panel.setFrameOrigin(clampedRect.origin)
-            }
-
-            GlobalTerminalWindowController.shared.notifyWindowDidMove()
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if window !== newWindow { (window as? GlobalTerminalPanel)?.endTitleBarDrag() }
+            super.viewWillMove(toWindow: newWindow)
         }
     }
 }
@@ -258,46 +260,54 @@ struct FloatingTerminalPanel: View {
         .accessibilityLabel("Global Terminal")
     }
 
+    private var tabStrip: some View {
+        HStack(spacing: DesignSpacing.xxs) {
+            ForEach(Array(state.tabs.enumerated()), id: \.element) { index, tabID in
+                let isActive = tabID == state.activeTabID
+                GlobalTerminalTabButton(
+                    title: state.tabs.count == 1 ? NSLocalizedString("Global Terminal", comment: "") : "\(NSLocalizedString("Terminal", comment: "")) \(index + 1)",
+                    isActive: isActive,
+                    canClose: state.tabs.count > 1,
+                    onSelect: {
+                        state.selectTab(tabID, surfaceCache: surfaceCache)
+                    },
+                    onClose: {
+                        state.closeTab(tabID, surfaceCache: surfaceCache)
+                    }
+                )
+            }
+
+            Button(action: {
+                state.addNewTab(surfaceCache: surfaceCache)
+            }) {
+                Image(systemName: "plus")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 22, height: 22)
+                    .hoverHighlight(radius: DesignRadius.sm)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("New Tab")
+            .help(Text("New Tab") + Text(" (⌘T)"))
+        }
+    }
+
     private var titleBar: some View {
         ZStack {
             WindowDragHandle()
 
             HStack(spacing: DesignSpacing.xs) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: DesignSpacing.xxs) {
-                        ForEach(Array(state.tabs.enumerated()), id: \.element) { index, tabID in
-                            let isActive = tabID == state.activeTabID
-                            GlobalTerminalTabButton(
-                                title: state.tabs.count == 1 ? NSLocalizedString("Global Terminal", comment: "") : "\(NSLocalizedString("Terminal", comment: "")) \(index + 1)",
-                                isActive: isActive,
-                                canClose: state.tabs.count > 1,
-                                onSelect: {
-                                    state.selectTab(tabID, surfaceCache: surfaceCache)
-                                },
-                                onClose: {
-                                    state.closeTab(tabID, surfaceCache: surfaceCache)
-                                }
-                            )
-                        }
-
-                        Button(action: {
-                            state.addNewTab(surfaceCache: surfaceCache)
-                        }) {
-                            Image(systemName: "plus")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 22, height: 22)
-                                .hoverHighlight(radius: DesignRadius.sm)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("New Tab")
-                        .help(Text("New Tab") + Text(" (⌘T)"))
+                // An empty scroll viewport consumes drags. Only install it for overflowing tabs.
+                ViewThatFits(in: .horizontal) {
+                    tabStrip.fixedSize(horizontal: true, vertical: false)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        tabStrip
                     }
+                    .scrollClipDisabled()
                 }
-                .scrollClipDisabled()
 
-                Spacer(minLength: DesignSpacing.md)
+                Spacer(minLength: 44)
 
                 HStack(spacing: DesignSpacing.xs) {
                     Button(action: onMinimize) {
@@ -332,6 +342,13 @@ struct FloatingTerminalPanel: View {
     }
 }
 
+/// The SwiftUI title bar controls must work on the first click over another app.
+final class FloatingTerminalHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for _: NSEvent?) -> Bool {
+        true
+    }
+}
+
 /// A specialized NSPanel that can become key to accept keyboard input in the terminal.
 final class GlobalTerminalPanel: NSPanel {
     override var canBecomeKey: Bool {
@@ -353,8 +370,45 @@ final class GlobalTerminalPanel: NSPanel {
         backing backingStoreType: NSWindow.BackingStoreType,
         defer flag: Bool
     ) {
-        super.init(contentRect: contentRect, styleMask: style, backing: backingStoreType, defer: flag)
+        // Set this at creation so clicking a floating control never activates Dockyard.
+        super.init(contentRect: contentRect, styleMask: style.union(.nonactivatingPanel), backing: backingStoreType, defer: flag)
+        becomesKeyOnlyIfNeeded = true
         hideTrafficLights()
+    }
+
+    private struct TitleBarDrag {
+        let start: CGPoint
+        var pointer: CGPoint
+        var origin: CGPoint
+    }
+
+    weak var dragContainer: NSWindow?
+    private var drag: TitleBarDrag?
+    var isDraggingTitleBar: Bool {
+        drag != nil
+    }
+
+    fileprivate func beginTitleBarDrag(at pointer: CGPoint) {
+        drag = TitleBarDrag(start: frame.origin, pointer: pointer, origin: frame.origin)
+    }
+
+    fileprivate func dragTitleBar(to pointer: CGPoint) {
+        guard let drag, let dragContainer, pointer != drag.pointer else { return }
+        let candidate = NSRect(origin: drag.origin, size: frame.size).offsetBy(
+            dx: pointer.x - drag.pointer.x, dy: pointer.y - drag.pointer.y
+        )
+        let origin = GlobalTerminalState.clampPanelFrame(candidate, inside: dragContainer.frame).origin
+        // Advance the pointer even at a boundary so reversing direction moves immediately.
+        self.drag?.pointer = pointer
+        self.drag?.origin = origin
+        if origin != drag.origin { setFrameOrigin(origin) }
+    }
+
+    fileprivate func endTitleBarDrag() {
+        guard let drag else { return }
+        self.drag = nil
+        guard frame.origin != drag.start else { return }
+        (delegate as? GlobalTerminalWindowController)?.didFinishDragging(self)
     }
 
     func hideTrafficLights() {
@@ -514,8 +568,7 @@ final class GlobalTerminalWindowController: NSObject, NSWindowDelegate {
         return NSApp.windows.first(where: { !($0 is NSPanel) && $0.canBecomeKey })
     }
 
-    func notifyWindowDidMove() {
-        guard let panel else { return }
+    fileprivate func didFinishDragging(_ panel: GlobalTerminalPanel) {
         state?.savePosition(panel.frame.origin)
     }
 
@@ -524,6 +577,7 @@ final class GlobalTerminalWindowController: NSObject, NSWindowDelegate {
 
     func observeMainWindow(_ mainWindow: NSWindow) {
         clearMainWindowObservers()
+        panel?.dragContainer = mainWindow
         lastMainWindowFrame = mainWindow.frame
 
         let center = NotificationCenter.default
@@ -539,7 +593,7 @@ final class GlobalTerminalWindowController: NSObject, NSWindowDelegate {
         )
         mainWindowObservers.append(
             center.addObserver(forName: NSWindow.didMiniaturizeNotification, object: mainWindow, queue: .main) { [weak self] _ in
-                self?.panel?.orderOut(nil)
+                MainActor.assumeIsolated { self?.hidePanel() }
             }
         )
         mainWindowObservers.append(
@@ -606,6 +660,7 @@ final class GlobalTerminalWindowController: NSObject, NSWindowDelegate {
     }
 
     private func hidePanel() {
+        panel?.endTitleBarDrag()
         panel?.orderOut(nil)
     }
 
@@ -682,7 +737,7 @@ final class GlobalTerminalWindowController: NSObject, NSWindowDelegate {
 
         // The panel owns its saved size and minimum bounds. Asking SwiftUI to
         // resize it around the temporary loading view can loop during restoration.
-        let host = NSHostingView(rootView: contentView)
+        let host = FloatingTerminalHostingView(rootView: contentView)
         host.sizingOptions = []
         panel.contentView = host
         self.panel = panel
@@ -697,9 +752,9 @@ final class GlobalTerminalWindowController: NSObject, NSWindowDelegate {
         return NSSize(width: min(frameSize.width, maxW), height: min(frameSize.height, maxH))
     }
 
-    func windowDidMove(_: Notification) {
-        guard let panel else { return }
-        if let mainWindow = findMainWindow() {
+    func windowDidMove(_ notification: Notification) {
+        guard let panel = notification.object as? GlobalTerminalPanel, !panel.isDraggingTitleBar else { return }
+        if let mainWindow = panel.dragContainer ?? findMainWindow() {
             let clamped = GlobalTerminalState.clampPanelFrame(panel.frame, inside: mainWindow.frame)
             if clamped != panel.frame {
                 panel.setFrame(clamped, display: true)
