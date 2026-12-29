@@ -14,6 +14,8 @@ python3 -B scripts/resource-profile/report.py --require-complete > build/resourc
 
 The build and matrix runners take a separate foreground turn with `~/.local/bin/mac-torn` when available. They invoke commands directly on Macs without the queue. No Xcode project or probe is installed. The build uses XcodeGen, Debug, testability and the debug dylib on the host architecture. Run phases `app`, `server` or `lifecycle` separately to retry a build. After a product change rebuild all three.
 
+One worker issues foreground reads sequentially. The workload retains Dockyard's internal concurrency. Each measurement gets a turn of its own. Short control runs use the queue's small or estimated-memory classes. A three-watcher test takes an unrestricted-size exclusive turn. On a shared Mac the matrix can spend much longer waiting for an eligible turn than actually sampling.
+
 To repeat a case without pooling it with earlier observations, choose a fresh output directory. The small control below runs twice, then the primary case takes four turns of five reads. Each turn starts a new server and fixture.
 
 ```sh
@@ -46,6 +48,8 @@ Use `cases` in the JSON report. Each timing distribution shows the sample count,
 | `inventory`, `perWorkstream`, `orphanDetails` | Project Git inventory, visible workstream inspections and the separate orphan worktree pass, respectively. |
 | `launches` | Successful Git, tmux and optional queue subprocess starts in the server. Client creation, fixture setup and test instrumentation are excluded. |
 | `idle`, `foreground`, `watchIdle` | Host CPU, reaped child CPU and host RSS during a quiet second, foreground reads and the watcher-only interval. 100% CPU equals one core. The watch interval can include work that straddles a boundary. |
+
+On this baseline revision, the no-upstream control launches `2 × (5 + 5 × linked trees) + 12 × visible workstreams` Git processes and `2 + visible workstreams` tmux processes per snapshot. With local tracking refs, the Git count is `2 × (2 + 4 × linked trees) + 7 × visible workstreams`. These independent checks catch a silently skipped branch or inventory probe. When profiling a change to the discovery algorithm, update the expected counts and probe anchors to reflect its intended work.
 
 Each watcher requests a 100 ms initial snapshot. Subsequent polls use the controller's existing zero-delay sample after the one-second polling sleep. The driver requires at least two complete idle polls per client. Window counts omit partial boundary polls. For steady rates, `watchCycles` uses each client's full intervals between consecutive poll starts, then sums rates across clients. This includes the natural one-second sleep. A separate 940 ms wait positions foreground reads near the next poll and is outside the idle interval. `overlappingWatchers` counts distinct poll streams that actually intersect each foreground server interval, including polls that finish during shutdown. Watcher startup and shutdown are separate from steady-state rates. Never infer overlap from the requested client count.
 

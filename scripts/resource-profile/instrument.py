@@ -108,8 +108,8 @@ def instrument(path, text):
                        '        nonisolated(unsafe) var results = [WorktreeInfo?](repeating: nil, count: entries.count)')
         loop = keyword.replace('index in', '[entries] index in')
         text = replace(text, keyword, f'let parentTrace = ResourceTrace.current\n        {loop}\n            ResourceTrace.$current.withValue(parentTrace) {{')
-        text = replace(text, '            results[index] = info\n            lock.unlock()',
-                       '            results[index] = info\n            lock.unlock()\n            }')
+        write = '            lock.lock()\n            results[index] = info\n            lock.unlock()'
+        text = replace(text, write, write + '\n            }')
     tool, count = {
         'GitOperations.swift': ('git', 3),
         'CLI/GitInspector.swift': ('git', 1),

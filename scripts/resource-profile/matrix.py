@@ -26,11 +26,11 @@ def batch(name, argv, serial):
     command = [sys.executable, '-B', *argv]
     if os.access(QUEUE, os.X_OK):
         turn = ['--serial'] if serial else []
-        # The short, single-producer controls have at most 20 linked trees and
-        # three reads. Reserve extra room for Git's parallel child processes.
-        if serial and name in ('10-11-0', '20-21-0', 'views-20'):
+        # Reserve extra room for Git's child processes during short, three-read
+        # controls. Larger foreground batches keep the single-worker turn.
+        if serial and name in ('10-11-0', '20-21-0', 'upstream', 'queue', 'views-20'):
             turn = ['--estimate-mib', '960']
-        elif serial and name in ('views-0', 'views-1', 'views-3', 'views-10'):
+        elif serial and name in ('3-4-0', 'views-0', 'views-1', 'views-3', 'views-10'):
             turn = ['--small']
         command = [str(QUEUE), *turn, '--', *command]
     env = dict(os.environ, DY_WORKSTREAM=f'dy-r80-{name}')
@@ -69,7 +69,9 @@ def main():
                 args += ['--' + case]
             if case == PRIMARY:
                 args += ['--reads', '5']
-            runs = [(case, args, watchers == 0)] * (4 if case == PRIMARY else 1)
+            # One foreground producer drives each scenario. Reserve a full turn
+            # when three streaming clients also contend for the control server.
+            runs = [(case, args, watchers <= 1)] * (4 if case == PRIMARY else 1)
         for label, args, serial in runs * opts.repeat:
             print(f'Running {label}', file=sys.stderr, flush=True)
             data = batch(label, args, serial)
