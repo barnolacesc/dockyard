@@ -1,5 +1,6 @@
 // ABOUTME: Read-only Git inventory and path sets for comparing workstreams off the main actor.
 
+import Darwin
 import Foundation
 
 struct OverlapGit: OverlapReading {
@@ -26,6 +27,15 @@ struct OverlapGit: OverlapReading {
         self.environment = environment.filter { !$0.key.hasPrefix("GIT_") }
     }
 
+    /// FSEvents delivers physical paths, including /private/var and /private/tmp.
+    /// Foundation can shorten those to /var or /tmp, breaking event attribution.
+    /// Resolve existing roots on the scanner, never individual (possibly deleted) event paths.
+    static func physicalPath(_ path: String) -> String {
+        guard let resolved = realpath(path, nil) else { return path }
+        defer { free(resolved) }
+        return String(cString: resolved)
+    }
+
     func inventory(at directory: String) throws -> Inventory {
         guard let entries = try GitOperations.readWorktreeInventory(using: { try git($0, in: directory) })
         else { throw Failure.invalid }
@@ -33,10 +43,10 @@ struct OverlapGit: OverlapReading {
         for entry in entries {
             guard let head = entry.head else { continue } // Bare repository.
             guard validOID(head),
-                  heads.updateValue(head, forKey: TmuxInspector.canonicalPath(entry.path)) == nil
+                  heads.updateValue(head, forKey: Self.physicalPath(entry.path)) == nil
             else { throw Failure.invalid }
         }
-        guard let head = heads[TmuxInspector.canonicalPath(directory)] else { throw Failure.stale }
+        guard let head = heads[Self.physicalPath(directory)] else { throw Failure.stale }
         let common = try commonDirectory(at: directory, head: head)
         let base = try defaultBase(at: directory)
         return Inventory(baseName: base.name, baseOID: base.oid, heads: heads, commonDirectory: common)
@@ -98,7 +108,7 @@ struct OverlapGit: OverlapReading {
         ], in: directory)
         let suffix = "\n\n\(head)\n"
         guard output.hasPrefix("/"), output.hasSuffix(suffix) else { throw Failure.stale }
-        return TmuxInspector.canonicalPath(String(output.dropLast(suffix.count)))
+        return Self.physicalPath(String(output.dropLast(suffix.count)))
     }
 
     private func validOID(_ oid: String) -> Bool {

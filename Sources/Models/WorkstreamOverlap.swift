@@ -123,7 +123,7 @@ actor OverlapScanner {
         guard let inventory = try? git.inventory(at: project.directory) else { throw Failure.noBase }
         let baseMatches = previous?.project == project && previous?.baseOID == inventory.baseOID
             && previous?.baseName == inventory.baseName && previous?.commonDirectory == inventory.commonDirectory
-        let directories = project.items.map { TmuxInspector.canonicalPath($0.directory) }
+        let directories = project.items.map { OverlapGit.physicalPath($0.directory) }
         let counts = Dictionary(grouping: directories, by: { $0 }).mapValues(\.count)
         var inputs: [UUID: OverlapReport.Input] = [:]
         var unavailable: [OverlapProject.Item] = []
@@ -135,7 +135,7 @@ actor OverlapScanner {
                 unavailable.append(item)
                 continue
             }
-            let gitDir = WorktreeHeadWatcher.headDirectory(forWorktree: path).map(TmuxInspector.canonicalPath)
+            let gitDir = WorktreeHeadWatcher.headDirectory(forWorktree: path).map(OverlapGit.physicalPath)
             if let common = inventory.commonDirectory,
                gitDir != common, gitDir?.hasPrefix(common + "/worktrees/") != true
             {

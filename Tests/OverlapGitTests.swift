@@ -49,7 +49,7 @@ final class OverlapGitTests: XCTestCase {
     }
 
     private func canonical(_ url: URL) -> String {
-        url.resolvingSymlinksInPath().standardizedFileURL.path
+        OverlapGit.physicalPath(url.path)
     }
 
     private func paths(in directory: URL, using inventory: OverlapGit.Inventory, includeCommits: Bool = true) throws -> Set<String> {
@@ -58,6 +58,23 @@ final class OverlapGitTests: XCTestCase {
             at: directory.path, head: head, baseOID: inventory.baseOID,
             includeCommits: includeCommits, commonDirectory: inventory.commonDirectory
         )
+    }
+
+    func testRawFileEventsUsePhysicalWorktreePathsAfterDeletion() throws {
+        let directory = "/tmp/dy-overlap-event-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let item = OverlapProject.Item(id: UUID(), name: "task", directory: directory)
+        let physical = OverlapGit.physicalPath(directory)
+        XCTAssertEqual(physical, "/private" + directory)
+        let report = OverlapReport(
+            project: .init(id: UUID(), directory: directory, items: [item]),
+            baseName: "main", baseOID: "base",
+            inputs: [item.id: .init(directory: physical, head: "head", paths: ["deleted"])],
+            unavailable: [], pairs: [], checkedAt: Date(),
+            commonDirectory: nil, gitDirectories: [:]
+        )
+        XCTAssertEqual(report.affected(by: ["/private" + directory + "/deleted"]), [item.id])
     }
 
     func testParentGitOverridesCannotSelectAnotherIndexOrRepository() throws {
