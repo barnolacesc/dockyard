@@ -972,14 +972,14 @@ final class CLIAcceptanceAndCoordinationTests: XCTestCase {
         )
     }
 
-    // streamWatch opens and closes one Unix socket per call. Its one-second read
-    // timeout lets the deadline end a silent stream without a blocking XCTest wait.
+    /// streamWatch opens and closes one Unix socket per call. Its one-second read
+    /// timeout lets the deadline end a silent stream without a blocking XCTest wait.
     private func readWatch(
         _ client: CLIUnixSocketClient,
         _ request: CLIRPCRequest,
         stopAfter: @escaping @Sendable (CLIWatchEvent) -> Bool = { $0.type == "snapshot" }
     ) async throws -> (events: [CLIWatchEvent], reachedEOF: Bool) {
-        return try await Task.detached {
+        try await Task.detached {
             let deadline = DispatchTime.now() + .seconds(5)
             let stop = StopFlag()
             var events: [CLIWatchEvent] = []
@@ -1023,7 +1023,7 @@ final class CLIAcceptanceAndCoordinationTests: XCTestCase {
         // Evict the real cursor from the 128-event ring without 129 expensive poll cycles.
         let hub = controller.watchHub
         let scope = CLIWatchScope(request: request, allowedProjectIDs: nil)
-        for _ in 0...128 {
+        for _ in 0 ... 128 {
             _ = await hub.record(scope: scope) { CLIWatchEvent(sequence: $0, type: "workstream_changed") }
         }
         let expired = try await readWatch(client, watchRequest(since: fresh.sequence))

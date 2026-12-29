@@ -9,6 +9,7 @@ final class MockRuntimeBridge: DockyardRuntimeBridge {
     var projects: [Project]
     var prsByKey: [String: LivePRCacheSnapshot] = [:]
     var titlesByPath: [String: String] = [:]
+    var beforeReadingTitle: (() -> Void)?
     var branchesByPath: [String: String] = [:]
     var companionRunning: Bool = false
     var defaultCLI: String = "claude"
@@ -38,7 +39,8 @@ final class MockRuntimeBridge: DockyardRuntimeBridge {
     }
 
     func cachedTaskDescription(worktreePath: String?) -> String? {
-        worktreePath.flatMap { titlesByPath[$0] }
+        beforeReadingTitle?()
+        return worktreePath.flatMap { titlesByPath[$0] }
     }
 
     func companionIsRunning() -> Bool { companionRunning }
@@ -125,10 +127,16 @@ final class CLIDomainAndPolicyTests: XCTestCase {
         return Project(name: name, directory: directory.path, workstreams: [stream])
     }
 
-    private func resourceController(_ projects: [Project]) async -> DockyardCLIController {
-        let bridge = await MainActor.run { MockRuntimeBridge(projects: projects) }
+    private func resourceController(_ projects: [Project], revokeDuringRead: Bool = false) async -> DockyardCLIController {
         let policy = CLIAccessPolicy(defaults: defaults, configDirectory: root)
         policy.setMode(.readOnly)
+        let bridge = await MainActor.run {
+            let bridge = MockRuntimeBridge(projects: projects)
+            if revokeDuringRead {
+                bridge.beforeReadingTitle = { policy.setMode(.disabled) }
+            }
+            return bridge
+        }
         return DockyardCLIController(
             configuration: .init(
                 socketPath: root.appendingPathComponent("ctrl.sock").path,
@@ -203,6 +211,15 @@ final class CLIDomainAndPolicyTests: XCTestCase {
         XCTAssertEqual(denied.error?.code, .permissionDenied)
         XCTAssertEqual(denied.exitCode, CLIExitCode.permissionDenied.rawValue)
         XCTAssertNil(denied.resources)
+    }
+
+    func testResourcesDiscardInFlightResponseWhenAccessIsRevoked() async throws {
+        let project = try resourceProject("revoked")
+        let controller = await resourceController([project], revokeDuringRead: true)
+        let response = await controller.handle(CLIRPCRequest(method: .resources, caller: caller(), sampleMs: 0))
+        XCTAssertEqual(controller.policy.effectiveMode, .disabled)
+        XCTAssertEqual(response.error?.code, .permissionDenied)
+        XCTAssertNil(response.resources)
     }
 
     func testResourcesDiscardRunStateWhenLivePIDHasDifferentStartTime() async throws {

@@ -64,22 +64,38 @@ final class CLIReadSharingTests: XCTestCase {
         XCTAssertTrue(result.events.isEmpty)
     }
 
-    func testOptionalQueueStatusHandlesFastAndSlowProviders() throws {
+    func testOptionalQueueStatusHandlesFastAndSlowProviders() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: directory) }
         let helper = directory.appendingPathComponent("mac-torn")
-        func install(_ command: String) throws {
-            try ("#!/bin/sh\n" + command + "\n").write(to: helper, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
+        try Data("#!/bin/sh\nexec /bin/sleep 4\n".utf8).write(to: helper)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
+
+        let bridge = await MainActor.run { MockRuntimeBridge() }
+        func resources(using executable: String) async throws -> CLIMacTornStatus {
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
+            let controller = DockyardCLIController(
+                configuration: .init(tmuxPathOverride: "", gitPathOverride: "", macTornPathOverride: executable),
+                policy: CLIAccessPolicy(defaults: defaults, configDirectory: directory),
+                bridgeProvider: { bridge }
+            )
+            let response = await controller.handle(CLIRPCRequest(
+                method: .resources, caller: CLICallerContext(clientVersion: "test", pid: getpid()), sampleMs: 0
+            ))
+            XCTAssertTrue(response.ok)
+            return try XCTUnwrap(response.resources?.macTorn)
         }
-        try install("echo available")
-        let quick = SystemMetricsCollector.readMacTornStatus(executablePath: helper.path, timeout: 0.2)
-        XCTAssertEqual(quick?.summary, "available")
-        try install("exec /bin/sleep 4")
-        let slow = SystemMetricsCollector.readMacTornStatus(executablePath: helper.path, timeout: 0.2)
-        XCTAssertEqual(slow?.summary, "timeout")
-        XCTAssertNil(slow?.queueDepth)
-        XCTAssertNil(slow?.isHeld)
+
+        // A system binary avoids first-execution checks on newly created scripts.
+        // Echo responds immediately with the argument passed to the queue helper.
+        let quick = try await resources(using: "/bin/echo")
+        XCTAssertEqual(quick.summary, "status")
+        XCTAssertEqual(quick.queueDepth, 0)
+        XCTAssertEqual(quick.isHeld, false)
+        let slow = try await resources(using: helper.path)
+        XCTAssertEqual(slow.summary, "timeout")
+        XCTAssertNil(slow.queueDepth)
+        XCTAssertNil(slow.isHeld)
     }
 }
