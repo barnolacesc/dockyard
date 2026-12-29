@@ -362,6 +362,16 @@ test('#296 pairing errors use localized reasons and safe Retry-After values, nev
   }
 });
 
+function assertSingleInlineScript(page) {
+  const lower = page.toLowerCase();
+  assert.equal(lower.split('<script').length, 2);
+  assert.equal(lower.split('</script').length, 2);
+  const start = page.indexOf('<script>');
+  const end = page.indexOf('</script>');
+  assert.ok(start >= 0 && end > start);
+  assert.doesNotThrow(() => new vm.Script(page.slice(start + '<script>'.length, end)));
+}
+
 test('#296 the phone measurement fixture is self-contained, synthetic and disconnected from device services', () => {
   const { projects } = syntheticStatus();
   assert.equal(core.buildInboxGroups(projects, {}, 'all').totalVisible, 24);
@@ -369,14 +379,8 @@ test('#296 the phone measurement fixture is self-contained, synthetic and discon
     const page = fixtureHTML(name, 'ca');
     assert.match(page, /<html lang="ca">/);
     assert.match(page, /connect-src 'none'/);
-    const lower = page.toLowerCase();
-    assert.equal(lower.includes('<link '), false);
-    assert.equal(lower.split('<script').length, 2);
-    assert.equal(lower.split('</script').length, 2);
-    const start = page.indexOf('<script>');
-    const end = page.indexOf('</script>');
-    assert.ok(start >= 0 && end > start);
-    assert.doesNotThrow(() => new vm.Script(page.slice(start + '<script>'.length, end)));
+    assert.equal(page.toLowerCase().includes('<link '), false);
+    assertSingleInlineScript(page);
     assert.ok(page.indexOf('window.fetch = async') < page.indexOf('function apiFetch('));
     assert.match(page, /window.WebSocket = class/);
     assert.match(page, /Object.defineProperty\(navigator, 'serviceWorker'/);
@@ -417,7 +421,7 @@ test('#296 device worksheets only link local, language-matched lab pages and nev
     assert.equal(page.match(/rel="noopener noreferrer"/g).length, links.length);
     assert.equal(page.match(/inputmode="numeric"/g).length, 30);
     assert.doesNotMatch(page, /storage|fetch\(|sendBeacon|XMLHttpRequest|WebSocket|clipboard|<form|<iframe|https?:\/\//i);
-    assert.doesNotThrow(() => new vm.Script(page.match(/<script>([\s\S]*?)<\/script>/)[1]));
+    assertSingleInlineScript(page);
   }
   assert.throws(() => worksheetHTML('unknown', 'abc1234'));
   assert.throws(() => worksheetHTML('ca', '<script>'));
