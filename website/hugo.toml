@@ -21,7 +21,7 @@ defaultContentLanguage = "en"
   description = "A native macOS app that manages git worktrees, coding agent sessions, and dev servers from a single window."
   ogImage = "/img/og-image.png"
   githubURL = "https://github.com/barnolacesc/dockyard"
-  downloadURL = "https://github.com/barnolacesc/dockyard/releases/latest/download/Dockyard.dmg"
+  downloadURL = "https://github.com/barnolacesc/dockyard/releases/latest"
 
 [module]
   [[module.mounts]]

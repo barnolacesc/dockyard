@@ -16,7 +16,7 @@ You need two things: a Mac and a vague sense that your current workflow could be
 brew install --cask barnolacesc/tap/dockyard
 ```
 
-<a href="https://github.com/barnolacesc/dockyard/releases/latest/download/Dockyard.dmg" class="docs-download"><svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> Download DMG</a>
+<a href="{{< param "downloadURL" >}}" class="docs-download"><svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> Get the DMG on GitHub</a>
 
 Dockyard works best when these are installed (it'll tell you if they're missing):
 
@@ -340,17 +340,19 @@ Keep Dockyard and the Companion server running. Apple delivers the encrypted ale
 
 ### Updates
 
-Dockyard shows a badge in the sidebar when a newer version is available. You can also check manually from **Dockyard > Check for Updates...**
+**Homebrew**
 
-**Homebrew users:**
-
-```
-brew upgrade dockyard
+```sh
+brew update && brew upgrade --cask dockyard
 ```
 
-**DMG users:** updates are handled automatically via [Sparkle](https://sparkle-project.org). Check manually from the menu: **Dockyard > Check for Updates...**
+**DMG installation**
 
-Enable **Bleeding edge updates** in Settings > Advanced for pre-release builds. For those who like to live on the edge and file bug reports.
+Open the [latest GitHub release]({{< param "downloadURL" >}}) and check the signing notes. Under **Assets**, look for the `.dmg` file and its `.sha256` checksum. Save your work and quit Dockyard before replacing the app.
+
+**Source build**
+
+In Settings, choose whether to get notified about official releases or every commit to `main`. Dockyard can install the update in the background. Restart when you’re ready to apply it.
 
 ---
 

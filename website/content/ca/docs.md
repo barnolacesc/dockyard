@@ -15,7 +15,7 @@ Necessites dues coses: un Mac i la vaga sensació que el teu flux de treball pod
 brew install --cask barnolacesc/tap/dockyard
 ```
 
-<a href="https://github.com/barnolacesc/dockyard/releases/latest/download/Dockyard.dmg" class="docs-download"><svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> Download DMG</a>
+<a href="{{< param "downloadURL" >}}" class="docs-download"><svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> Descarrega el DMG des de GitHub</a>
 
 Dockyard funciona millor quan tens instal·lat el següent (t'avisarà si falta alguna cosa):
 
@@ -328,17 +328,19 @@ Mantén el Dockyard i el servidor del company mòbil en marxa. Apple lliura els 
 
 ### Actualitzacions {#updates}
 
-Dockyard mostra un badge al sidebar quan hi ha una versió més nova disponible. També pots comprovar-ho manualment des de **Dockyard > Check for Updates...**
+**Homebrew**
 
-**Usuaris de Homebrew:**
-
-```
-brew upgrade dockyard
+```sh
+brew update && brew upgrade --cask dockyard
 ```
 
-**Usuaris de DMG:** les actualitzacions es gestionen automàticament via [Sparkle](https://sparkle-project.org). Comprova manualment des del menú: **Dockyard > Check for Updates...**
+**Instal·lació amb DMG**
 
-Activa **Bleeding edge updates** a Settings > Advanced per a builds de pre-llançament. Per als que els agrada viure al límit i enviar informes d'errors.
+Obre la [darrera versió a GitHub]({{< param "downloadURL" >}}) i comprova les notes sobre la signatura. A **Assets** trobaràs el fitxer `.dmg` i la suma de verificació `.sha256`. Desa la feina i tanca el Dockyard abans de substituir l’app.
+
+**Compilació des del codi font**
+
+A la configuració, tria si vols rebre avisos de les versions oficials o de cada canvi a `main`. El Dockyard pot instal·lar l’actualització en segon pla. Reinicia’l quan vulguis aplicar-la.
 
 ---
 
