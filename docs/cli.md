@@ -82,6 +82,8 @@ dy sessions list --project trailtrace-next --orphans --json
 - Read queries accept UUID, canonical path, or unambiguous name. Ambiguous names return `ambiguous_target` (exit `4`) with `error.candidates`.
 - `--include-orphans` separates `workstreams`, `orphanSessions` (live tmux sessions on Dockyard's own socket not attached to a visible workstream), and `orphanWorktrees` (git worktrees on disk with neither a UI row nor a tmux session).
 
+For isolated timings of `dy resources --sample-ms 100` and simultaneous `dy watch` clients, see [Profiling resource queries](resource-profile.md).
+
 ### Safe Closing (Preview → Verify → Apply)
 
 `--if-idle` and `--keep-worktree` are enabled by default. The CLI **only** performs non-destructive removal (`WorkstreamArchiver.remove`) and **never** runs `purge`, `teardown`, `tmux kill-server`, branch deletion, file deletion, or PR edits.
