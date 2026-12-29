@@ -39,7 +39,7 @@ def compact(row):
     return {
         'ms': milliseconds(row['stopNs'] - row['startNs']),
         'phaseMs': {k: milliseconds(v) for k, v in row['phasesNs'].items()},
-        'launches': row['launches'],
+        'launches': row['launches'], 'gitOutcomes': row['gitOutcomes'],
     }
 
 
@@ -300,6 +300,9 @@ def main():
             finally:
                 result['quitMs'] = experiment.close()
                 experiment.add_overlap(result)
+            result['stage'] = 'verifyHeads'
+            fixture.verify_heads()
+            result['headsVerified'] = True
             result['stage'] = 'cleanup'
         del result['stage']
         result['cleanup'] = True

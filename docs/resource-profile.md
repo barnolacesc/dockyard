@@ -36,7 +36,7 @@ Run `python3 -B -m unittest discover -s scripts/resource-profile` for the fast a
 
 ## Interpretation
 
-Use `cases` in the JSON report. Each timing distribution shows the sample count, minimum, median, nearest-rank p95 and maximum. At three observations the p95 equals the maximum. Treat these small control samples as diagnostics. Compare like builds, pressure, hardware and case definitions. Check `batchNice` alongside memory pressure, since the local queue may lower scheduling priority under pressure. The report rejects mixed resource builds, failed reads, bad counts, incomplete watcher coverage and unverified cleanup. With `--require-complete` it also checks the primary sample size, the rest of the matrix, the upstream control and five lifecycle counts. Retain failed batches for review. A failed or short batch cannot certify the baseline.
+Use `cases` in the JSON report. Each timing distribution shows the sample count, minimum, median, nearest-rank p95 and maximum. At three observations the p95 equals the maximum. Treat these small control samples as diagnostics. Compare like builds, pressure, hardware and case definitions. Check `batchNice` alongside memory pressure, since the local queue may lower scheduling priority under pressure. The report rejects mixed resource builds, failed reads, bad counts, incomplete watcher coverage, incomplete Git inspection and unverified cleanup. With `--require-complete` it also checks the primary sample size, the rest of the matrix, the upstream control and five lifecycle counts. Retain failed batches for review. A failed or short batch cannot certify the baseline.
 
 | Field | Boundary |
 | --- | --- |
@@ -47,11 +47,22 @@ Use `cases` in the JSON report. Each timing distribution shows the sample count,
 | `phaseMs` | Consecutive elapsed intervals inside one request. Concurrent work is measured at the enclosing barrier. `processes` includes the requested sampling delay. `ports` covers the subsequent port scan. |
 | `inventory`, `perWorkstream`, `orphanDetails` | Project Git inventory, visible workstream inspections and the separate orphan worktree pass, respectively. |
 | `launches` | Successful Git, tmux and optional queue subprocess starts in the server. Client creation, fixture setup and test instrumentation are excluded. |
+| `gitOutcomes` | Abnormal Git inspection outcomes across warm-up, foreground reads, initial snapshots and whole idle watch reads. `unavailable` counts visible workstreams without Git status. `emptyHeadAfterWait` counts successful HEAD processes whose stdout was still empty when the 500 ms read wait expired. `otherOutputWait`, `headExitError` and `processTimeout` keep other read waits, nonzero HEAD exits and process timeouts separate. |
 | `idle`, `foreground`, `watchIdle` | Host CPU, reaped child CPU and host RSS during a quiet second, foreground reads and the watcher-only interval. 100% CPU equals one core. The watch interval can include work that straddles a boundary. |
 
 On this baseline revision, the no-upstream control launches `2 × (5 + 5 × linked trees) + 12 × visible workstreams` Git processes and `2 + visible workstreams` tmux processes per snapshot. With local tracking refs, the Git count is `2 × (2 + 4 × linked trees) + 7 × visible workstreams`. These independent checks catch a silently skipped branch or inventory probe. When profiling a change to the discovery algorithm, update the expected counts and probe anchors to reflect its intended work.
 
 Each watcher requests a 100 ms initial snapshot. Subsequent polls use the controller's existing zero-delay sample after the one-second polling sleep. The driver requires at least two complete idle polls per client. Window counts omit partial boundary polls. For steady rates, `watchCycles` uses each client's full intervals between consecutive poll starts, then sums rates across clients. This includes the natural one-second sleep. A separate 940 ms wait positions foreground reads near the next poll and is outside the idle interval. `overlappingWatchers` counts distinct poll streams that actually intersect each foreground server interval, including polls that finish during shutdown. Watcher startup and shutdown are separate from steady-state rates. Never infer overlap from the requested client count.
+
+## Initial baseline
+
+The [pilot evidence](https://github.com/barnolacesc/dockyard/pull/355) uses product revision `a95c802`, Debug on an Apple M4 with 16 GiB, macOS 26.7, Xcode 26.2, Git 2.49.0 and tmux 3.6a. Reproduce the original case with the harness from this PR before comparing a later implementation.
+
+With three visible workstreams and 70 registered trees, the first 20 reads had a median of 842.922 ms and nearest-rank p95 of 912.144 ms. Fifteen ran under normal memory pressure and five under warning pressure. Git launched 736 processes per read. Two detailed passes over the worktree inventory consumed 76.1% of the total elapsed time. The 100 ms sample, client startup and IPC together accounted for much less. The bounded next step is to use path-only discovery when needed for ownership and avoid inspecting branches and status that the resources response omits.
+
+In the separate queue control, all three timed reads returned resource data with `macTorn.summary` set to `timeout`. The installed status command waits one second to sample system load before printing. That already consumes the server's one-second timeout. Keep that cost visible when comparing the core matrix with a real installation.
+
+An incomplete Git inspection can drop 11 subsequent launches in a clean workstream without upstream tracking, even when resource ownership is correct. The driver rechecks every visible HEAD against the fixture commit after timing. It stores only the Boolean `headsVerified`. If a batch fails the count or Git outcome checks, report the observed timing, mismatches and affected snapshots separately. Keep the failed results when rerunning the scenario.
 
 ## Isolation and cleanup
 

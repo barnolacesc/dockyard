@@ -11,10 +11,10 @@ from report import expected_launches, report
 
 
 def sample(n=5):
-    event = {'ms': 1, 'phaseMs': {'inventory': 1}, 'launches': {'git': 736, 'tmux': 5}}
+    event = {'gitOutcomes': {}, 'ms': 1, 'phaseMs': {'inventory': 1}, 'launches': {'git': 736, 'tmux': 5}}
     return {
         'build': {'revision': 'one'}, 'platform': {}, 'visible': 3, 'registered': 70, 'watchers': 0,
-        'queue': False, 'upstream': False, 'sampleMs': 100, 'cleanup': True,
+        'queue': False, 'upstream': False, 'sampleMs': 100, 'cleanup': True, 'headsVerified': True,
         'requested': n, 'attempted': n, 'passed': n, 'errors': 0,
         'attribution': {'verifiedOwners': 3, 'attributedProcesses': 3, 'listeners': 1},
         'warmup': dict(event, roundTripMs=1000),
@@ -60,6 +60,23 @@ class ProfileTests(unittest.TestCase):
         case = result['cases'][PRIMARY]
         self.assertEqual(case['errors'], 1)
         self.assertEqual(case['issues'], {'launchCounts': 1, 'phaseAccounting': 1, 'cleanup': 1, 'incomplete': 1})
+
+    def test_git_output_deadlines_are_not_silently_accepted(self):
+        batch = sample(2)
+        batch['reads'][0].update(launches={'git': 725, 'tmux': 5},
+                                 gitOutcomes={'unavailable': 1, 'emptyHeadAfterWait': 1})
+        batch['reads'][1]['gitOutcomes'] = {'otherOutputWait': 2}
+        data = report([batch], False)
+        self.assertTrue(data['gaps'])
+        self.assertEqual(data['cases'][PRIMARY]['issues'], {'launchCounts': 1, 'gitInspection': 2})
+        self.assertEqual(data['cases'][PRIMARY]['gitOutcomes'],
+                         {'unavailable': 1, 'emptyHeadAfterWait': 1, 'otherOutputWait': 2})
+
+    def test_missing_probe_or_checkout_verification_is_a_gap(self):
+        batch = sample(1)
+        del batch['headsVerified'], batch['reads'][0]['gitOutcomes']
+        case = report([batch], False)['cases'][PRIMARY]
+        self.assertEqual(case['issues'], {'missingGitTrace': 1, 'verifyHeads': 1})
 
     def test_missing_drain_is_not_counted_as_no_overlap(self):
         batch = sample(1)

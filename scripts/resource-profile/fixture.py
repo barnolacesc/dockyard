@@ -77,6 +77,8 @@ class Fixture:
         self.run(self.git, '-C', self.repo, 'add', 'README.md')
         self.run(self.git, '-C', self.repo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
                  'commit', '-q', '-m', 'Initial commit')
+        self.commit = self.run(self.git, '-C', self.repo, 'rev-parse', '--verify', 'HEAD').stdout.strip()
+        require(bool(self.commit), 'Missing fixture commit')
         if self.upstream:
             # Local refs exercise upstream lookups without a fetch or a remote server.
             self.run(self.git, '-C', self.repo, 'remote', 'add', 'origin', self.root / 'mirror')
@@ -108,6 +110,12 @@ class Fixture:
         self.listener = int((self.root / 'port').read_text())
         require(len(self.tmux('list-sessions', '-F', '#{session_id}').stdout.splitlines()) == self.active,
                 'Wrong number of tmux sessions')
+
+    def verify_heads(self):
+        # Validate outside the timed interval. Do not retain commit or path data in the result.
+        for index in range(self.active):
+            head = self.run(self.git, '-C', self.root / f'tree-{index}', 'rev-parse', '--verify', 'HEAD')
+            require(head.stdout.strip() == self.commit, 'Active worktree HEAD changed')
 
     def validate(self, data):
         require(data['sampleIntervalMs'] == 100, 'Wrong sample interval')

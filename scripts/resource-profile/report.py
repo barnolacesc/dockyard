@@ -42,11 +42,14 @@ def summarize(batches):
     failures = Counter(b['failure'] for b in batches if 'failure' in b)
     failures.update(r['error'] for b in batches for r in b['reads'] if 'error' in r)
     issues = Counter()
+    git_outcomes = Counter()
     for b in batches:
         if not b.get('cleanup'):
             issues['cleanup'] += 1
         if b['sampleMs'] != 100 or b['attempted'] != b['requested'] or b['passed'] != len(b['reads']):
             issues['incomplete'] += 1
+        if not b.get('headsVerified'):
+            issues['verifyHeads'] += 1
         owners = b.get('attribution', {})
         if (owners.get('verifiedOwners'), owners.get('attributedProcesses'), owners.get('listeners')) != (
             b['visible'], b['visible'], 1
@@ -65,6 +68,11 @@ def summarize(batches):
         else:
             issues['warmup'] += 1
         for row in events:
+            if row.get('gitOutcomes') is None:
+                issues['missingGitTrace'] += 1
+            elif row['gitOutcomes']:
+                git_outcomes.update(row['gitOutcomes'])
+                issues['gitInspection'] += 1
             if row['launches'] != expected_launches(b):
                 issues['launchCounts'] += 1
             if abs(sum(row['phaseMs'].values()) - row['ms']) > 0.02:
@@ -85,6 +93,7 @@ def summarize(batches):
         'batches': len(batches), 'attempted': sum(b['attempted'] for b in batches), 'passed': len(reads),
         'errors': sum(b['errors'] for b in batches), 'failures': failures, 'issues': issues,
         'pressure': Counter(r['pressure'] for r in reads),
+        'gitOutcomes': git_outcomes,
         'batchNice': Counter(b['nice'] for b in batches if 'nice' in b),
         'queueResult': Counter(r['queueResult'] for r in reads if 'queueResult' in r),
         'attribution': [b['attribution'] for b in batches if 'attribution' in b],

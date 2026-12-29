@@ -17,6 +17,7 @@ final class ResourceTrace: @unchecked Sendable {
     private var last: UInt64
     private var phases: [String: UInt64] = [:]
     private var launches: [String: Int] = [:]
+    private var gitOutcomes: [String: Int] = [:]
 
     init(_ kind: String, stream: String = "") {
         self.kind = kind
@@ -27,6 +28,12 @@ final class ResourceTrace: @unchecked Sendable {
     static func launched(_ command: String) {
         guard let trace = current else { return }
         trace.lock.withLock { trace.launches[command, default: 0] += 1 }
+    }
+
+    // Only fixed outcome names. Never copy a path, branch, Git output or command arguments.
+    static func observed(_ outcome: String) {
+        guard let trace = current else { return }
+        trace.lock.withLock { trace.gitOutcomes[outcome, default: 0] += 1 }
     }
 
     static func mark(_ phase: String) {
@@ -42,6 +49,7 @@ final class ResourceTrace: @unchecked Sendable {
         let data = lock.withLock {
             try? JSONSerialization.data(withJSONObject: [
                 "kind": kind, "stream": stream, "phasesNs": phases, "launches": launches,
+                "gitOutcomes": gitOutcomes,
                 "startNs": start, "stopNs": last,
             ])
         }

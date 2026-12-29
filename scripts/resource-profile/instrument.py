@@ -41,6 +41,9 @@ def controller(text):
         ('        return .success(CLIWorkstreamListData(', 'queue'),
     ]:
         body = mark_before(body, anchor, label)
+    body = replace(body, '                    return (ws.id, status)',
+                   '''                    if !status.available { ResourceTrace.observed("unavailable") }
+                    return (ws.id, status)''')
     return text[:start] + body + text[stop:]
 
 
@@ -90,6 +93,29 @@ def transport(text):
         FileHandle.standardError.write(Data("rpcNs=\(cost)\n".utf8))''')
 
 
+def inspector(text):
+    # Report the difference between process exit and asynchronous stdout drain.
+    # Preserve the production timeout values, wait order and returned bytes.
+    text = replace(text, '        let process = Process()',
+                   '''        let isHeadCheck = args == ["rev-parse", "--verify", "HEAD"]
+        let process = Process()''')
+    text = replace(text, '            _ = readDone.wait(timeout: .now() + timeout)\n            return lock.withLock { buffer }',
+                   '''            let waitResult = readDone.wait(timeout: .now() + timeout)
+            let result = lock.withLock { buffer }
+            if waitResult == .timedOut {
+                ResourceTrace.observed(headSucceeded && result.isEmpty ? "emptyHeadAfterWait" : "otherOutputWait")
+            }
+            return result''')
+    text = replace(text, '        func waitAndCollect(timeout: TimeInterval)',
+                   '        func waitAndCollect(timeout: TimeInterval, headSucceeded: Bool = false)')
+    text = replace(text, '            process.terminate()', '''            ResourceTrace.observed("processTimeout")
+            process.terminate()''')
+    return replace(text, '        let collected = collector.waitAndCollect(timeout: 0.5)',
+                   '''        let headOK = isHeadCheck && process.terminationStatus == 0
+        let collected = collector.waitAndCollect(timeout: 0.5, headSucceeded: headOK)
+        if isHeadCheck && !headOK { ResourceTrace.observed("headExitError") }''')
+
+
 def instrument(path, text):
     if path == 'CLI/DockyardCLIController.swift':
         return controller(text)
@@ -97,6 +123,8 @@ def instrument(path, text):
         return server(text)
     if path == 'CLIShared/CLIUnixSocketTransport.swift':
         return transport(text)
+    if path == 'CLI/GitInspector.swift':
+        text = inspector(text)
     if path == 'CLI/SystemMetricsCollector.swift':
         text = mark_before(text, '        var portsByPID:', 'processes')
     if path == 'GitOperations.swift':
