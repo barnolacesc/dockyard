@@ -14,6 +14,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { fixtureHTML, mobileStrings, profiles } = require('./companion_fixture');
+const { worksheetHTML } = require('./companion_mobile_lab');
 
 const web = path.resolve(__dirname, '../Resources/Web');
 const id = '11111111-2222-4333-a444-000000000001';
@@ -500,6 +501,85 @@ mobileTest('#296 the isolated measurement page records painted data and reply co
   assert.deepEqual(Object.keys(result), ['firstUsefulMs', 'replyMs']);
   assert.ok(result.firstUsefulMs >= profiles.degraded.rttMs);
   assert.ok(result.replyMs >= profiles.degraded.rttMs);
+  assert.equal(await page.textContent('#lab-result'),
+    '393 × 852 CSS px\nContent ' + result.firstUsefulMs + ' ms\nReply ' + result.replyMs + ' ms');
+  await page.reload();
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  assert.equal(await page.textContent('#lab-result'), 'Run interrupted. Start again.');
+  assert.equal(await page.locator('#lab-result').count(), 1);
+  assert.equal(await page.evaluate(() => window.companionTimings.invalid), true);
+  assert.deepEqual(fixture.inputs, []);
+});
+
+mobileTest('#296 the phone worksheet aggregates five valid pairs per profile and discards stale totals', async page => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  for (const language of ['en', 'ca']) {
+    const url = 'http://companion.test/sheet-' + language;
+    await page.route(url, route => route.fulfill({
+      contentType: 'text/html; charset=utf-8', body: worksheetHTML(language, 'abc1234')
+    }));
+    await page.goto(url);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const sheet = page.locator('[data-profile=degraded]');
+    const cells = sheet.locator('input');
+    const result = sheet.locator('output');
+    const times = [920, 685, 805, 700, 866, 677, 876, 690, 810, 689];
+    for (const [i, time] of times.entries()) await cells.nth(i).fill(String(time));
+    assert.match(await result.innerText(), /5\/5[\s\S]+805 \/ 866 \/ 920 ms[\s\S]+677 \/ 689 \/ 700 ms/);
+    assert.equal(await page.locator('[data-profile=wifi] output').innerText(), '0/5');
+    await cells.first().fill('1');
+    assert.equal(await cells.first().getAttribute('aria-invalid'), 'true');
+    assert.match(await result.innerText(), /^4\/5[\s\S]+600 ms/);
+    assert.doesNotMatch(await result.innerText(), /866/);
+    await cells.first().fill('');
+    assert.equal(await result.innerText(), '4/5');
+  }
+});
+
+mobileTest('#296 the phone lab can recover from a rejected pairing code in both languages', async (page, fixture) => {
+  for (const language of ['en', 'ca']) {
+    const url = 'http://companion.test/lab-' + language;
+    await page.route(url, route => route.fulfill({
+      contentType: 'text/html; charset=utf-8', body: fixtureHTML('wifi', language)
+    }));
+    await page.goto(url + '#expired');
+    await page.waitForSelector('#pair-code-input:focus');
+    await page.fill('#pair-code-input', '123');
+    await page.tap('#pair-code-submit-btn');
+    assert.equal(await page.getAttribute('#pair-code-input', 'aria-invalid'), 'true');
+    await page.fill('#pair-code-input', '123456');
+    await page.waitForFunction(text => document.querySelector('#pair-error').textContent.includes(text),
+      language === 'ca' ? 'caducat' : 'expired');
+    assert.equal(await page.getAttribute('#pair-error', 'role'), 'alert');
+    await page.fill('#pair-code-input', '654321');
+    await page.waitForSelector('.inbox-card');
+    assert.ok(await page.isHidden('#token-modal'));
+    assert.equal(await page.evaluate(() => window.companionTimings), undefined);
+    await page.locator('.inbox-card').first().tap();
+    const counter = language === 'ca' ? 'Respostes rebudes · ' : 'Replies received · ';
+    const mirror = page.locator('#terminal-mirror');
+    await mirror.getByText(counter + '0', { exact: true }).waitFor();
+    await page.fill('#prompt-input', 'ok');
+    const dropped = await page.evaluate(async () => {
+      // Only the in-memory fixture handles this synthetic endpoint.
+      const post = () => fetch('/api/fixture/input', { method: 'POST' }).then(() => false, () => true);
+      const pending = post();
+      window.dispatchEvent(new Event('offline'));
+      return Promise.all([pending, post()]);
+    });
+    assert.deepEqual(dropped, [true, true]);
+    await page.tap('#send-btn');
+    await page.waitForSelector('#composer-retry-btn');
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await page.waitForSelector('#connection-pill.connected');
+    assert.equal(await page.inputValue('#prompt-input'), 'ok');
+    await page.tap('#composer-retry-btn');
+    await mirror.getByText(counter + '1', { exact: true }).waitFor();
+  }
   assert.deepEqual(fixture.inputs, []);
 });
 
@@ -978,9 +1058,20 @@ mobileTest('browser navigation dismisses task controls and avoids stacking dupli
 mobileTest('keyboard focus stays in the active sheet or modal and returns to the opener', async page => {
   const active = () => page.evaluate(() => document.activeElement?.id);
   await page.tap('#menu-btn');
+  assert.equal(await page.getAttribute('#menu-btn', 'aria-expanded'), 'true');
+  assert.equal(await page.getAttribute('#sidebar-drawer', 'aria-hidden'), 'false');
+  await page.keyboard.press('Shift+Tab');
+  assert.ok(await page.evaluate(() => Boolean(document.activeElement.closest('#sidebar-drawer'))));
+  await page.keyboard.press('Tab');
+  assert.equal(await active(), 'drawer-close-btn');
   await page.focus('#home-new-ws-btn');
   assert.equal(await active(), 'drawer-close-btn');
   await page.keyboard.press('Escape');
+  assert.equal(await active(), 'menu-btn');
+  assert.equal(await page.getAttribute('#menu-btn', 'aria-expanded'), 'false');
+  assert.equal(await page.getAttribute('#sidebar-drawer', 'aria-hidden'), 'true');
+  assert.ok(await page.locator('#sidebar-drawer').evaluate(node => node.inert));
+  await page.focus('#drawer-close-btn');
   assert.equal(await active(), 'menu-btn');
   await page.tap('#home-new-ws-btn');
   await page.focus('#menu-btn');
