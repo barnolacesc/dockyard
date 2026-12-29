@@ -10,7 +10,7 @@ final class CLIAcceptanceAndCoordinationTests: XCTestCase {
     private var testTmuxSocket: String!
     private var tmuxPath: String?
     private var server: CLIControlServer?
-    private var spawnedProcesses: [Process] = []
+    private var spawnedProcesses: [(process: Process, exited: DispatchSemaphore)] = []
     private var defaultsSuiteName: String!
     private var defaults: UserDefaults!
 
@@ -25,14 +25,21 @@ final class CLIAcceptanceAndCoordinationTests: XCTestCase {
         defaults = UserDefaults(suiteName: defaultsSuiteName)!
     }
 
+    private func startFixtureProcess(_ process: Process) throws {
+        // The test can start a child on a different thread from synchronous XCTest teardown.
+        // Observe exit before launch so cleanup never waits on the launching thread's run loop.
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
+        try process.run()
+        spawnedProcesses.append((process, exited))
+    }
+
     override func tearDownWithError() throws {
         server?.stop()
         server = nil
-        for proc in spawnedProcesses {
-            if proc.isRunning {
-                proc.terminate()
-                proc.waitUntilExit()
-            }
+        for (process, exited) in spawnedProcesses {
+            if process.isRunning { process.terminate() }
+            XCTAssertEqual(exited.wait(timeout: .now() + 5), .success, "Fixture child did not exit")
         }
         spawnedProcesses.removeAll()
         if let tmuxPath {
@@ -254,8 +261,7 @@ final class CLIAcceptanceAndCoordinationTests: XCTestCase {
         ]
         pyServer.standardOutput = FileHandle.nullDevice
         pyServer.standardError = FileHandle.nullDevice
-        try pyServer.run()
-        spawnedProcesses.append(pyServer)
+        try startFixtureProcess(pyServer)
 
         var reviewPort = 0
         for _ in 0 ..< 40 {
@@ -633,8 +639,7 @@ final class CLIAcceptanceAndCoordinationTests: XCTestCase {
         lingerProc.arguments = ["30"]
         lingerProc.standardOutput = FileHandle.nullDevice
         lingerProc.standardError = FileHandle.nullDevice
-        try lingerProc.run()
-        spawnedProcesses.append(lingerProc)
+        try startFixtureProcess(lingerProc)
 
         let wsPartial = Workstream(name: "partial-ws", worktreePath: repo.path, codingCLI: "claude")
         try writeAgentState(
