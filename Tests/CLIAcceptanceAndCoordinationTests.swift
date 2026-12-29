@@ -320,6 +320,10 @@ final class CLIAcceptanceAndCoordinationTests: XCTestCase {
             env: ["DY_WORKSTREAM_ID": ws2.id.uuidString.lowercased(), "DY_PROJECT_DIR": mainRepo.path, "DY_WORKTREE_DIR": wt2.path]
         )
 
+        // Inactive registered trees belong in the initial listing only.
+        let inactive = addWorktree(dirName: "inactive", branch: "dy/inactive")
+        try Data("pending".utf8).write(to: inactive.appendingPathComponent("pending.txt"))
+
         // --- 6 ORPHAN TMUX SESSIONS for trailtrace-next ---
         // Orphan 1 (ELIGIBLE): verified ownership, pushed worktree, demonstrable idle via idle hook
         let orphWT1 = addWorktree(dirName: "orphan-eligible-1", branch: "dy/orphan-e1")
@@ -340,7 +344,8 @@ final class CLIAcceptanceAndCoordinationTests: XCTestCase {
         try createTmuxSession(
             name: "\(testTmuxSocket!)/trailtrace-next/old-finished/agent",
             cwd: orphWT2,
-            env: ["DY_WORKSTREAM_ID": orphID2.uuidString.lowercased(), "DY_PROJECT_DIR": mainRepo.path, "DY_WORKTREE_DIR": orphWT2.path]
+            // Resolve ownership from the registered Git path without a project environment hint.
+            env: ["DY_WORKSTREAM_ID": orphID2.uuidString.lowercased(), "DY_WORKTREE_DIR": orphWT2.path]
         )
 
         // Orphan 3 (BLOCKED): uncommitted files
@@ -453,6 +458,32 @@ final class CLIAcceptanceAndCoordinationTests: XCTestCase {
         let beforeData = try XCTUnwrap(beforeEnv.data)
         XCTAssertEqual(beforeData.workstreams.count, 4)
         XCTAssertEqual(beforeData.orphanSessions.count, 6)
+        let diskOnly = try XCTUnwrap(beforeData.orphanWorktrees.first { $0.branch == "dy/inactive" })
+        XCTAssertTrue(diskOnly.isDirty)
+        XCTAssertTrue(diskOnly.hasUnpushedCommits)
+        XCTAssertEqual(beforeData.orphanWorktrees.count, 1)
+
+        // The narrow projection must match the full listing, including verified
+        // worktree ownership, the unknown session and the active review server.
+        let resourceResult = try await runCLI(["resources", "--project", "trailtrace-next", "--json"], socketPath: socketPath)
+        XCTAssertEqual(resourceResult.exitCode, 0, resourceResult.stderr)
+        let envelope = try decoder.decode(CLIEnvelope<CLIResourcesData>.self, from: Data(resourceResult.stdout.utf8))
+        let rows = try XCTUnwrap(envelope.data?.entries)
+        XCTAssertEqual(rows.count, beforeData.workstreams.count + beforeData.orphanSessions.count)
+        XCTAssertEqual(rows.map(\.resources.rssBytes), rows.map(\.resources.rssBytes).sorted(by: >))
+        for ws in beforeData.workstreams {
+            let item = try XCTUnwrap(rows.first { $0.targetId == ws.identity.workstreamId })
+            XCTAssertEqual(item.label, ws.identity.uiTitle)
+            XCTAssertEqual(item.projectName, ws.identity.projectName)
+            XCTAssertEqual(item.resources.partialReason, ws.resources.partialReason)
+            XCTAssertEqual(item.resources.listeningPorts, ws.resources.listeningPorts)
+        }
+        for session in beforeData.orphanSessions {
+            let item = try XCTUnwrap(rows.first { $0.targetId == session.sessionId })
+            XCTAssertEqual(item.label, session.sessionName)
+            XCTAssertEqual(item.projectName, session.projectName)
+            XCTAssertEqual(item.resources.partialReason, session.resources.partialReason)
+        }
 
         let r1 = try XCTUnwrap(beforeData.workstreams.first { $0.identity.workstreamId == ws1.id.uuidString.lowercased() })
         let r2 = try XCTUnwrap(beforeData.workstreams.first { $0.identity.workstreamId == ws2.id.uuidString.lowercased() })

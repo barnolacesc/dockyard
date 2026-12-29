@@ -271,7 +271,7 @@ final class CLIControlServer: @unchecked Sendable {
             } catch {
                 return
             }
-            guard canStream(), !watchDisconnected(fd) else { break }
+            guard canStream(), !Self.watchDisconnected(fd) else { break }
 
             let nextResult = await controller.buildWorkstreamListSnapshot(
                 caller: request.caller,
@@ -306,8 +306,10 @@ final class CLIControlServer: @unchecked Sendable {
     }
 
     /// A quiet watch may never have a diff to write. Stop polling when its peer is gone.
-    private func watchDisconnected(_ fd: Int32) -> Bool {
-        var socket = pollfd(fd: fd, events: 0, revents: 0)
+    static func watchDisconnected(_ fd: Int32) -> Bool {
+        // Darwin requires an interest mask to surface hangups. Observing the write
+        // direction also accepts clients that only half-close their request side.
+        var socket = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
         return Darwin.poll(&socket, 1, 0) > 0 && socket.revents & Int16(POLLHUP | POLLERR | POLLNVAL) != 0
     }
 

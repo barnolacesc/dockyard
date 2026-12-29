@@ -41,6 +41,17 @@ final class CLIReadSharingTests: XCTestCase {
         XCTAssertEqual(firstValue, 1)
     }
 
+    func testIdleSocketDetectsFullDisconnectAndAllowsHalfClose() {
+        var sockets = [Int32](repeating: -1, count: 2)
+        guard socketpair(AF_UNIX, SOCK_STREAM, 0, &sockets) == 0 else { return XCTFail("Could not open socket pair") }
+        defer { Darwin.close(sockets[0]) }
+        XCTAssertFalse(CLIControlServer.watchDisconnected(sockets[0]))
+        XCTAssertEqual(Darwin.shutdown(sockets[1], SHUT_WR), 0)
+        XCTAssertFalse(CLIControlServer.watchDisconnected(sockets[0]))
+        XCTAssertEqual(Darwin.close(sockets[1]), 0)
+        XCTAssertTrue(CLIControlServer.watchDisconnected(sockets[0]))
+    }
+
     func testCursorFromBroaderAuthorizationRequiresResynchronization() async {
         let hub = CLIWatchHub()
         let request = CLIRPCRequest(method: .watch, caller: CLICallerContext(clientVersion: "test", pid: getpid()))
