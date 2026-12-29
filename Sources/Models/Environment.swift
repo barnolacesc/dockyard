@@ -87,6 +87,7 @@ enum TaskDescriptionReader {
 final class AppEnvironment: ObservableObject {
     // Published backing values are mutated through `commitChanges` so a batch of
     // cache updates produces a single `objectWillChange` notification.
+    let overlapMutes = OverlapMutes()
     var toolStatus = ToolStatus()
     var installedTerminals: [AppInfo] = []
     var installedBrowsers: [AppInfo] = []

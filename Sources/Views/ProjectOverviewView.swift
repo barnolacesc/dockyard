@@ -71,6 +71,14 @@ struct ProjectOverviewView: View {
             .padding(.bottom, 8)
 
             Form {
+                let overlap = OverlapProject.active(in: project, environment: appEnv)
+                if overlap.items.count >= 2, appEnv.isGitRepo(project.directory) || appEnv.repoInfo(for: project.directory)?.isRepo == true {
+                    Section {
+                        WorkstreamOverlapView(project: overlap, mutes: appEnv.overlapMutes, onSelect: onSelectWorkstream)
+                            .id(overlap.id)
+                    }
+                }
+
                 // MARK: - Repository
 
                 if let info = appEnv.repoInfo(for: project.directory) {
@@ -1518,5 +1526,23 @@ private struct PRBadge: View {
         } else {
             label
         }
+    }
+}
+
+extension OverlapProject {
+    @MainActor
+    static func active(in project: Project, environment: AppEnvironment) -> OverlapProject {
+        let items = project.workstreams.compactMap { workstream -> Item? in
+            let branch = environment.branchName(for: workstream.worktreePath)
+            let pr = branch.flatMap { environment.githubPR(for: project.directory, branch: $0) }
+            guard workstream.displayStage(prState: pr?.state) != .done else { return nil }
+            let title = pr?.title ?? environment.taskDescription(for: workstream.worktreePath)
+            let name = title.map { $0 + " · " + (branch ?? workstream.name) } ?? workstream.name
+            return Item(
+                id: workstream.id, name: name,
+                directory: workstream.workingDirectory(projectDirectory: project.directory)
+            )
+        }
+        return OverlapProject(id: project.id, directory: project.directory, items: items)
     }
 }

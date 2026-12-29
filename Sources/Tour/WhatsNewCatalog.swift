@@ -84,6 +84,29 @@ enum WhatsNewCatalog {
                 bodyKey: "Run Pi (@earendil-works/pi-coding-agent) in the Agent tab as a first-class coding agent."
             ),
         ]),
+        WhatsNewRelease(version: "0.2.10", entries: [
+            WhatsNewEntry(
+                symbol: "square.on.square",
+                titleKey: "Find shared files before review",
+                bodyKey: "Compare active workstreams in the project overview. See which files they both changed, open either task or mute a pair.",
+                tourFlowID: SharedFilesFlow.id
+            ),
+            WhatsNewEntry(
+                symbol: "rectangle.on.rectangle",
+                titleKey: "Smoother floating terminal",
+                bodyKey: "Drag the floating terminal more smoothly and hide it without bringing the main Dockyard window to the front."
+            ),
+            WhatsNewEntry(
+                symbol: "gauge.with.needle",
+                titleKey: "Faster resource checks",
+                bodyKey: "The dy resources command skips unnecessary Git checks, even when your project has many inactive worktrees."
+            ),
+            WhatsNewEntry(
+                symbol: "iphone",
+                titleKey: "Reliable focus on iPhone",
+                bodyKey: "In Mobile Companion, the side menu and quick prompts now focus the close button as they open."
+            ),
+        ]),
         WhatsNewRelease(version: "0.2.9", entries: [
             WhatsNewEntry(
                 symbol: "arrow.down.circle",

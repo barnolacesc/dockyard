@@ -1,41 +1,53 @@
-// ABOUTME: Watches directory trees for changes using macOS FSEventStream.
-// ABOUTME: Calls onChange on the main thread when files are created, deleted, or renamed.
+// ABOUTME: Watches directory trees for coalesced file events on the main queue.
+// ABOUTME: A nil batch means events were lost and cached paths cannot be trusted.
 
 import Darwin
 import Foundation
 
-/// Watches a directory tree for changes using macOS FSEventStream.
-/// Calls `onChange` on the main thread when files are created, deleted, or renamed.
-final class DirectoryWatcher: @unchecked Sendable {
+final class DirectoryWatcher {
+    private final class Handler: Sendable {
+        let deliver: @MainActor @Sendable ([String]?) -> Void
+
+        init(_ deliver: @escaping @MainActor @Sendable ([String]?) -> Void) {
+            self.deliver = deliver
+        }
+    }
+
     private var stream: FSEventStreamRef?
-    private let onChange: () -> Void
 
-    init(path: String, onChange: @escaping () -> Void) {
-        self.onChange = onChange
-
-        let pathsToWatch = [path] as CFArray
+    @MainActor
+    init?(
+        paths: [String],
+        since: FSEventStreamEventId,
+        onChange: @escaping @MainActor @Sendable ([String]?) -> Void
+    ) {
+        let handler = Handler(onChange)
         var context = FSEventStreamContext()
-        context.info = Unmanaged.passUnretained(self).toOpaque()
+        context.info = Unmanaged.passUnretained(handler).toOpaque()
+        context.retain = { pointer in
+            guard let pointer else { return nil }
+            return UnsafeRawPointer(Unmanaged<Handler>.fromOpaque(pointer).retain().toOpaque())
+        }
+        context.release = { pointer in
+            if let pointer { Unmanaged<Handler>.fromOpaque(pointer).release() }
+        }
 
         let flags = UInt32(
-            kFSEventStreamCreateFlagUseCFTypes |
-                kFSEventStreamCreateFlagFileEvents |
-                kFSEventStreamCreateFlagNoDefer
+            kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagFileEvents |
+                kFSEventStreamCreateFlagWatchRoot
         )
-
-        guard let stream = FSEventStreamCreate(
-            nil,
-            DirectoryWatcher.callback,
-            &context,
-            pathsToWatch,
-            FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
-            1.0, // 1 second coalescing latency
-            FSEventStreamCreateFlags(flags)
-        ) else { return }
+        guard !paths.isEmpty, let stream = withExtendedLifetime(handler, {
+            FSEventStreamCreate(nil, Self.callback, &context, paths as CFArray, since, 0.25, flags)
+        }) else { return nil }
 
         self.stream = stream
-        FSEventStreamScheduleWithRunLoop(stream, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
-        FSEventStreamStart(stream)
+        FSEventStreamSetDispatchQueue(stream, .main)
+        guard FSEventStreamStart(stream) else {
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+            self.stream = nil
+            return nil
+        }
     }
 
     func stop() {
@@ -51,11 +63,25 @@ final class DirectoryWatcher: @unchecked Sendable {
     }
 
     private static let callback: FSEventStreamCallback = {
-        _, clientCallBackInfo, _, _, _, _ in
-        guard let info = clientCallBackInfo else { return }
-        let watcher = Unmanaged<DirectoryWatcher>.fromOpaque(info).takeUnretainedValue()
-        DispatchQueue.main.async {
-            watcher.onChange()
+        _, context, count, rawPaths, flags, _ in
+        guard let context else { return }
+        let handler = Unmanaged<Handler>.fromOpaque(context).takeUnretainedValue()
+        let paths = unsafeBitCast(rawPaths, to: NSArray.self)
+        let lost = UInt32(kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagRootChanged |
+            kFSEventStreamEventFlagKernelDropped | kFSEventStreamEventFlagUserDropped)
+        var batch: [String]? = []
+        for index in 0 ..< count {
+            if flags[index] & lost != 0 || count > 4096 {
+                batch = nil
+                break
+            }
+            if flags[index] & UInt32(kFSEventStreamEventFlagHistoryDone) == 0,
+               let path = paths[index] as? String
+            {
+                batch?.append(path)
+            }
         }
+        if batch?.isEmpty == true { return }
+        MainActor.assumeIsolated { handler.deliver(batch) }
     }
 }

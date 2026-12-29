@@ -338,9 +338,12 @@ enum GitInspector {
         gitPath: String,
         args: [String],
         in directory: String,
-        timeout: TimeInterval = defaultTimeoutSeconds
+        timeout: TimeInterval = defaultTimeoutSeconds,
+        environment: [String: String]? = nil
     ) -> String? {
-        guard let data = runGitData(gitPath: gitPath, args: args, in: directory, timeout: timeout) else {
+        guard let data = runGitData(
+            gitPath: gitPath, args: args, in: directory, timeout: timeout, environment: environment
+        ) else {
             return nil
         }
         return String(data: data, encoding: .utf8)
@@ -350,12 +353,13 @@ enum GitInspector {
         gitPath: String,
         args: [String],
         in directory: String,
-        timeout: TimeInterval
+        timeout: TimeInterval,
+        environment: [String: String]? = nil
     ) -> Data? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: gitPath)
         process.arguments = ["-C", directory] + args
-        var env = ProcessInfo.processInfo.environment
+        var env = environment ?? ProcessInfo.processInfo.environment
         env["GIT_TERMINAL_PROMPT"] = "0"
         env["GIT_OPTIONAL_LOCKS"] = "0"
         process.environment = env

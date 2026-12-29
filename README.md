@@ -53,6 +53,7 @@ Dockyard is a native macOS app built on [Ghostty](https://ghostty.org)'s GPU-ren
 ### Features
 
 - **Git Worktrees** &mdash; Each workstream gets its own branch and worktree. Switch between tasks without stashing.
+- **[Shared files](docs/shared-files.md)** &mdash; In Project Overview, choose **Compare workstreams** to find shared paths before review. Open either task or mute a pair while the overlap stays the same.
 - **Selectable Coding CLI** &mdash; Run Claude Code, Codex, OpenCode, Antigravity CLI, or Pi in the Agent tab. Capabilities vary by CLI as documented below.
 - **Tmux Persistence** &mdash; Coding Agents, floating tabs and project terminals can keep running while Dockyard restarts.
 - **Setup & Run Scripts** &mdash; Configure setup, run, and teardown scripts per project via `.dockyard.json`. Environment tab with split-pane terminals, Start/Rerun (⌘⇧⏎).

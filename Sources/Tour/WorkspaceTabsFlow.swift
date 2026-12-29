@@ -45,6 +45,8 @@ enum TourFlowCatalog {
     @MainActor
     static func make(flowID: String) -> TourFlow? {
         switch flowID {
+        case SharedFilesFlow.id:
+            SharedFilesFlow.make()
         case CompanionContinuityFlow.id:
             CompanionContinuityFlow.make()
         case AttentionBrowserFlow.id:
