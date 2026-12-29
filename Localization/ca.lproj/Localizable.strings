@@ -1,3 +1,47 @@
+/* Workstream comparison and release notes */
+"Live changes are unavailable. Refresh to check for edits." = "No es poden detectar els canvis en directe. Actualitza la comparació per comprovar si hi ha hagut modificacions.";
+"Unmute %@ and %@" = "Reactiva %@ i %@";
+"Mute %@ and %@" = "Silencia %@ i %@";
+"Return this pair to the comparison." = "Torna a mostrar aquesta parella a la comparació.";
+"Shared files" = "Fitxers en comú";
+"Comparing workstreams" = "S’estan comparant els fluxos de treball";
+"Hide comparison" = "Amaga la comparació";
+"Compare workstreams" = "Compara els fluxos de treball";
+"Check which active workstreams changed the same files." = "Comprova quins fluxos de treball actius han canviat els mateixos fitxers.";
+"Changes detected. Refresh to check the latest paths." = "S’han detectat canvis. Actualitza la comparació per veure els camins actuals.";
+"This project has more than 24 active workstreams. Mark finished workstreams as done to compare the rest." = "Aquest projecte té més de 24 fluxos de treball actius. Marca els que ja hagis acabat com a fets per comparar la resta.";
+"Git couldn’t verify the project and its base branch. Check the repository and try again." = "Git no ha pogut verificar el projecte i la branca base. Comprova el repositori i torna-ho a provar.";
+"Base %@ · %@" = "Base %@ · %@";
+"Checked %@" = "Comprovat a les %@";
+"No shared files" = "Cap fitxer en comú";
+"Couldn’t compare %@. Check the worktrees, Git history and size of the changes." = "No s’ha pogut comparar %@. Comprova els arbres de treball, l’historial de Git i la mida dels canvis.";
+"Maintenance only (%d)" = "Només manteniment (%d)";
+"Muted pairs (%d)" = "Parelles silenciades (%d)";
+"Two workstreams can edit different lines in the same file without a merge conflict." = "Dos fluxos de treball poden editar línies diferents del mateix fitxer sense que hi hagi cap conflicte de fusió.";
+"Show more pairs" = "Mostra més parelles";
+"Unmute pair" = "Reactiva la parella";
+"Mute pair" = "Silencia la parella";
+"Muted until the shared paths or base change, or Dockyard quits." = "La parella queda silenciada fins que canviïn els fitxers en comú o la base, o fins que tanquis Dockyard.";
+"Show fewer paths" = "Mostra menys camins";
+"Show %d more paths" = "Mostra %d camins més";
+"Showing the first 40 of %d shared paths." = "Es mostren els primers 40 dels %d camins en comú.";
+"Open workstream %@" = "Obre el flux de treball %@";
+"Compare active workstreams" = "Compara els fluxos de treball actius";
+"Open a project with at least two active workstreams. Under Shared files, choose Compare workstreams to check changes in Git and on disk." = "Obre un projecte amb dos fluxos de treball actius o més. A «Fitxers en comú», tria «Compara els fluxos de treball» per consultar els canvis a Git i al disc.";
+"Decide what to review first" = "Decideix què vols revisar primer";
+"Check the base branch and shared paths. Choose either task to open it. Edits to different lines can share a path without conflicting." = "Comprova la branca base i els camins en comú. Tria una de les tasques per obrir-la. Es poden modificar línies diferents d’un fitxer sense provocar cap conflicte.";
+"Set a pair aside" = "Deixa una parella per a més tard";
+"Choose Mute pair to move it below the other matches. It returns when the shared paths or base change, or when Dockyard restarts." = "Tria «Silencia la parella» per moure-la al final de la llista. Tornarà a aparèixer quan canviïn els fitxers en comú o la base, o quan reiniciïs Dockyard.";
+"Find shared files before review" = "Troba fitxers en comú abans de la revisió";
+"Compare active workstreams in the project overview. See which files they both changed, open either task or mute a pair." = "Compara els fluxos de treball actius des de la vista general del projecte. Consulta quins fitxers han modificat tots dos, obre una de les tasques o silencia la parella.";
+"Smoother floating terminal" = "Una terminal flotant més fluida";
+"Drag the floating terminal more smoothly and hide it without bringing the main Dockyard window to the front." = "Arrossega la terminal flotant amb més fluïdesa i amaga-la sense portar la finestra principal de Dockyard al davant.";
+"Faster resource checks" = "Consultes de recursos més ràpides";
+"The dy resources command skips unnecessary Git checks, even when your project has many inactive worktrees." = "L’ordre dy resources s’estalvia comprovacions de Git innecessàries, fins i tot si el projecte té molts arbres de treball inactius.";
+"Reliable focus on iPhone" = "Millores del focus a l’iPhone";
+"In Mobile Companion, the side menu and quick prompts now focus the close button as they open." = "A Mobile Companion, el menú lateral i els missatges ràpids ara situen el focus al botó de tancar quan s’obren.";
+"Show one more path" = "Mostra un camí més";
+
 /* What's New — Mobile Companion */
 "Help when Companion loses its connection" = "Ajuda quan el Companion perd la connexió";
 "Open connection help to check pairing, Tailscale or a custom address. If you lose the connection, Companion labels the last confirmed state and keeps your draft." = "Obre l’ajuda de connexió per revisar la vinculació, Tailscale o una adreça personalitzada. Si es perd la connexió, el Company mòbil indica l’últim estat confirmat i conserva l’esborrany.";

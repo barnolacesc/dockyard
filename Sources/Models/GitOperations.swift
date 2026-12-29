@@ -612,31 +612,30 @@ enum GitOperations {
     /// Registered paths and branches are sufficient to establish tmux ownership.
     /// No status, remote or merge inspection is needed for this inventory.
     static func listWorktreeEntries(at projectPath: String) -> [(path: String, branch: String?)] {
-        guard let output = run(args: ["worktree", "list", "--porcelain"], in: projectPath) else {
-            return []
-        }
+        let entries = readWorktreeInventory { run(args: $0, in: projectPath) }
+        return entries?.map { ($0.path, $0.branch) } ?? []
+    }
 
-        var entries: [(path: String, branch: String?)] = []
-        var currentPath: String?
-        var currentBranch: String?
-
-        for line in output.components(separatedBy: "\n") {
-            if line.hasPrefix("worktree ") {
-                // Flush previous entry
-                if let path = currentPath {
-                    entries.append((path: path, branch: currentBranch))
-                }
-                currentPath = String(line.dropFirst("worktree ".count))
-                currentBranch = nil
-            } else if line.hasPrefix("branch refs/heads/") {
-                currentBranch = String(line.dropFirst("branch refs/heads/".count))
-            }
+    /// NUL-delimited records preserve spaces, Unicode and newlines in registered paths.
+    static func readWorktreeInventory(
+        using git: ([String]) throws -> String?
+    ) rethrows -> [(path: String, branch: String?, head: String?)]? {
+        guard let output = try git(["worktree", "list", "--porcelain", "-z"]),
+              output.hasSuffix("\0\0")
+        else { return nil }
+        var entries: [(path: String, branch: String?, head: String?)] = []
+        for record in output.components(separatedBy: "\0\0").dropLast() {
+            let fields = record.split(separator: "\0")
+            guard let first = fields.first, first.hasPrefix("worktree /") else { return nil }
+            let branch = fields.first { $0.hasPrefix("branch refs/heads/") }
+            let head = fields.first { $0.hasPrefix("HEAD ") }
+            guard head != nil || fields.contains("bare") else { return nil }
+            entries.append((
+                String(first.dropFirst("worktree ".count)),
+                branch.map { String($0.dropFirst("branch refs/heads/".count)) },
+                head.map { String($0.dropFirst("HEAD ".count)) }
+            ))
         }
-        // Flush last entry
-        if let path = currentPath {
-            entries.append((path: path, branch: currentBranch))
-        }
-
         return entries
     }
 

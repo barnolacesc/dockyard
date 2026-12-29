@@ -1,3 +1,47 @@
+/* Workstream comparison and release notes */
+"Live changes are unavailable. Refresh to check for edits." = "Live changes are unavailable. Refresh to check for edits.";
+"Unmute %@ and %@" = "Unmute %@ and %@";
+"Mute %@ and %@" = "Mute %@ and %@";
+"Return this pair to the comparison." = "Return this pair to the comparison.";
+"Shared files" = "Shared files";
+"Comparing workstreams" = "Comparing workstreams";
+"Hide comparison" = "Hide comparison";
+"Compare workstreams" = "Compare workstreams";
+"Check which active workstreams changed the same files." = "Check which active workstreams changed the same files.";
+"Changes detected. Refresh to check the latest paths." = "Changes detected. Refresh to check the latest paths.";
+"This project has more than 24 active workstreams. Mark finished workstreams as done to compare the rest." = "This project has more than 24 active workstreams. Mark finished workstreams as done to compare the rest.";
+"Git couldn’t verify the project and its base branch. Check the repository and try again." = "Git couldn’t verify the project and its base branch. Check the repository and try again.";
+"Base %@ · %@" = "Base %@ · %@";
+"Checked %@" = "Checked %@";
+"No shared files" = "No shared files";
+"Couldn’t compare %@. Check the worktrees, Git history and size of the changes." = "Couldn’t compare %@. Check the worktrees, Git history and size of the changes.";
+"Maintenance only (%d)" = "Maintenance only (%d)";
+"Muted pairs (%d)" = "Muted pairs (%d)";
+"Two workstreams can edit different lines in the same file without a merge conflict." = "Two workstreams can edit different lines in the same file without a merge conflict.";
+"Show more pairs" = "Show more pairs";
+"Unmute pair" = "Unmute pair";
+"Mute pair" = "Mute pair";
+"Muted until the shared paths or base change, or Dockyard quits." = "Muted until the shared paths or base change, or Dockyard quits.";
+"Show fewer paths" = "Show fewer paths";
+"Show %d more paths" = "Show %d more paths";
+"Showing the first 40 of %d shared paths." = "Showing the first 40 of %d shared paths.";
+"Open workstream %@" = "Open workstream %@";
+"Compare active workstreams" = "Compare active workstreams";
+"Open a project with at least two active workstreams. Under Shared files, choose Compare workstreams to check changes in Git and on disk." = "Open a project with at least two active workstreams. Under Shared files, choose Compare workstreams to check changes in Git and on disk.";
+"Decide what to review first" = "Decide what to review first";
+"Check the base branch and shared paths. Choose either task to open it. Edits to different lines can share a path without conflicting." = "Check the base branch and shared paths. Choose either task to open it. Edits to different lines can share a path without conflicting.";
+"Set a pair aside" = "Set a pair aside";
+"Choose Mute pair to move it below the other matches. It returns when the shared paths or base change, or when Dockyard restarts." = "Choose Mute pair to move it below the other matches. It returns when the shared paths or base change, or when Dockyard restarts.";
+"Find shared files before review" = "Find shared files before review";
+"Compare active workstreams in the project overview. See which files they both changed, open either task or mute a pair." = "Compare active workstreams in the project overview. See which files they both changed, open either task or mute a pair.";
+"Smoother floating terminal" = "Smoother floating terminal";
+"Drag the floating terminal more smoothly and hide it without bringing the main Dockyard window to the front." = "Drag the floating terminal more smoothly and hide it without bringing the main Dockyard window to the front.";
+"Faster resource checks" = "Faster resource checks";
+"The dy resources command skips unnecessary Git checks, even when your project has many inactive worktrees." = "The dy resources command skips unnecessary Git checks, even when your project has many inactive worktrees.";
+"Reliable focus on iPhone" = "Reliable focus on iPhone";
+"In Mobile Companion, the side menu and quick prompts now focus the close button as they open." = "In Mobile Companion, the side menu and quick prompts now focus the close button as they open.";
+"Show one more path" = "Show one more path";
+
 /* What's New — Mobile Companion */
 "Help when Companion loses its connection" = "Help when Companion loses its connection";
 "Open connection help to check pairing, Tailscale or a custom address. If you lose the connection, Companion labels the last confirmed state and keeps your draft." = "Open connection help to check pairing, Tailscale or a custom address. If you lose the connection, Companion labels the last confirmed state and keeps your draft.";
