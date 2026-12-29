@@ -580,15 +580,36 @@ final class CLIAcceptanceAndCoordinationTests: XCTestCase {
                 socketPath: root.appendingPathComponent("race.sock").path,
                 tmuxSocket: testTmuxSocket,
                 tmuxPathOverride: tmuxPath,
+                macTornPathOverride: "",
                 agentStateDirectory: agentDir,
                 runStateDirectory: root.appendingPathComponent("run-state", isDirectory: true),
                 defaultSampleMs: 0
             ),
             policy: CLIAccessPolicy(defaults: defaults, configDirectory: root),
+            pauseStore: CLIPauseStore(directoryURL: root.appendingPathComponent("cli-pause")),
             bridgeProvider: { bridge }
         )
 
         let caller = CLICallerContext(clientVersion: "test", pid: getpid())
+
+        // Even without --expect-revision, close must not reuse a recently eligible read.
+        let target = ws.id.uuidString.lowercased()
+        let listing = await controller.handle(CLIRPCRequest(
+            method: .workstreamList, caller: caller, includeOrphans: true, sampleMs: 0
+        ))
+        let idle = try XCTUnwrap(listing.workstreamList?.workstreams.first)
+        XCTAssertEqual(idle.identity.workstreamId, target)
+        XCTAssertEqual(idle.closeEvaluation.decision, .eligible)
+        try writeAgentState(AgentStateSnapshot(state: .working, updatedAt: Date(), pid: getpid()), id: ws.id, in: agentDir)
+        let blocked = await controller.handle(CLIRPCRequest(
+            method: .workstreamClose, caller: caller, target: target, ifIdle: true, dryRun: false, sampleMs: 0
+        ))
+        XCTAssertEqual(blocked.error?.code, .blocked)
+        XCTAssertTrue(blocked.closeResult?.reasons.contains("agent_working") == true)
+        XCTAssertEqual(blocked.closeResult?.closed, false)
+        let removed = await MainActor.run { bridge.removedWorkstreamIDs }
+        XCTAssertTrue(removed.isEmpty)
+        try writeAgentState(AgentStateSnapshot(state: .idle, updatedAt: Date(), pid: getpid()), id: ws.id, in: agentDir)
 
         // 1. State change between dry-run and apply -> state_changed (exit 6)
         let preview = await controller.handle(CLIRPCRequest(method: .workstreamClose, caller: caller, target: ws.id.uuidString.lowercased(), dryRun: true))
@@ -732,6 +753,7 @@ final class CLIAcceptanceAndCoordinationTests: XCTestCase {
                 socketPath: socketPath,
                 tmuxSocket: testTmuxSocket,
                 tmuxPathOverride: tmuxPath,
+                macTornPathOverride: "",
                 agentStateDirectory: agentDir,
                 runStateDirectory: root.appendingPathComponent("run-state", isDirectory: true),
                 defaultSampleMs: 0
@@ -784,7 +806,16 @@ final class CLIAcceptanceAndCoordinationTests: XCTestCase {
         )
         XCTAssertEqual(msgShell.exitCode, CLIExitCode.unsupported.rawValue)
 
-        // 5. Refuses messaging an agent waiting on permission_prompt (busy, exit 6)
+        // 5. Read a clean idle snapshot, then require both controls to observe a new approval prompt.
+        try writeAgentState(AgentStateSnapshot(state: .idle, updatedAt: Date(), pid: getpid()), id: ws.id, in: agentDir)
+        let caller = CLICallerContext(clientVersion: "test", pid: getpid())
+        let target = ws.id.uuidString.lowercased()
+        let listing = await controller.handle(CLIRPCRequest(
+            method: .workstreamList, caller: caller, includeOrphans: true, sampleMs: 0
+        ))
+        let idle = try XCTUnwrap(listing.workstreamList?.workstreams.first { $0.identity.workstreamId == target })
+        XCTAssertEqual(idle.activity.observedState, "idle")
+        XCTAssertFalse(idle.activity.decayed)
         try writeAgentState(
             AgentStateSnapshot(state: .waiting, updatedAt: Date(), pid: getpid(), reason: AgentStateReason.permissionPrompt),
             id: ws.id,
@@ -795,6 +826,18 @@ final class CLIAcceptanceAndCoordinationTests: XCTestCase {
             socketPath: socketPath
         )
         XCTAssertEqual(msgPerm.exitCode, CLIExitCode.stateChangedOrConflict.rawValue)
+        let denied = try decoder.decode(CLIEnvelope<CLIMessageResultData>.self, from: Data(msgPerm.stdout.utf8))
+        XCTAssertEqual(denied.error?.code, .busy)
+        XCTAssertEqual(denied.error?.reasons, ["approval_prompt_active"])
+        XCTAssertNil(denied.data)
+
+        let deferred = await controller.handle(CLIRPCRequest(
+            method: .workstreamPause, caller: caller, target: target, pauseMode: "after_current"
+        ))
+        XCTAssertEqual(deferred.pauseResult?.pause.state, .pauseRequested)
+        XCTAssertEqual(deferred.pauseResult?.pause.advisoryDelivery, "recorded_only")
+        let cleared = await controller.handle(CLIRPCRequest(method: .workstreamResume, caller: caller, target: target))
+        XCTAssertEqual(cleared.pauseResult?.pause.state, CLIPauseState.none)
 
         // 6. Cooperative pause while working -> pause_requested (NOT paused)
         try writeAgentState(AgentStateSnapshot(state: .working, updatedAt: Date(), pid: getpid()), id: ws.id, in: agentDir)
@@ -818,7 +861,7 @@ final class CLIAcceptanceAndCoordinationTests: XCTestCase {
         let resumeEnv = try decoder.decode(CLIEnvelope<CLIPauseResultData>.self, from: Data(resumeRes.stdout.utf8))
         XCTAssertEqual(resumeEnv.data?.pause.state, CLIPauseState.none)
 
-        // 7. Watch streaming: initial snapshot + diff on pause + reconnect with stale sinceSequence triggers resync_required
+        // 7. Unknown future cursor, initial snapshot and a live pause diff.
         let client = CLIUnixSocketClient(socketPath: socketPath, timeoutSeconds: 5.0)
         let collector = WatchEventCollector()
         let watchReq = CLIRPCRequest(
@@ -826,7 +869,7 @@ final class CLIAcceptanceAndCoordinationTests: XCTestCase {
             caller: CLICallerContext(clientVersion: "test", pid: getpid()),
             projectFilter: "CoordProj",
             sampleMs: 0,
-            sinceSequence: 9999 // stale sequence to verify resync_required emission!
+            sinceSequence: 9999
         )
         let stopBox = StopFlag()
         let streamTask = Task.detached {
@@ -851,9 +894,127 @@ final class CLIAcceptanceAndCoordinationTests: XCTestCase {
         await streamTask.value
 
         let collected = collector.snapshot()
-        XCTAssertTrue(collected.contains { $0.type == "resync_required" }, "Expected resync_required for stale sinceSequence")
+        XCTAssertTrue(collected.contains { $0.type == "resync_required" }, "Expected resync_required for a future cursor")
         XCTAssertTrue(collected.contains { $0.type == "snapshot" }, "Expected initial snapshot")
         XCTAssertTrue(collected.contains { $0.type == "pause_changed" }, "Expected pause_changed diff event")
+    }
+
+    // MARK: - Watch cursor lifetime and access
+
+    private func watchFixture() async throws -> (DockyardCLIController, CLIUnixSocketClient) {
+        let socketPath = root.appendingPathComponent("watch.sock").path
+        let projects = try ["WatchFixture", "OtherFixture"].map { name in
+            let directory = root.appendingPathComponent(name, isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let ws = Workstream(name: "watched", worktreePath: directory.path, codingCLI: "claude")
+            return Project(name: name, directory: directory.path, workstreams: [ws])
+        }
+        let bridge = await MainActor.run { MockRuntimeBridge(projects: projects) }
+        let controller = DockyardCLIController(
+            configuration: .init(
+                socketPath: socketPath,
+                tmuxSocket: testTmuxSocket,
+                tmuxPathOverride: "",
+                gitPathOverride: "",
+                macTornPathOverride: "",
+                agentStateDirectory: root.appendingPathComponent("agent-state"),
+                runStateDirectory: root.appendingPathComponent("run-state"),
+                defaultSampleMs: 0
+            ),
+            policy: CLIAccessPolicy(defaults: defaults, configDirectory: root),
+            pauseStore: CLIPauseStore(directoryURL: root.appendingPathComponent("cli-pause")),
+            bridgeProvider: { bridge }
+        )
+        let srv = CLIControlServer(socketPath: socketPath, controller: controller, watchPollIntervalSeconds: 0.15)
+        try srv.start()
+        server = srv
+        return (controller, CLIUnixSocketClient(socketPath: socketPath))
+    }
+
+    private func watchRequest(project: String = "WatchFixture", since sequence: UInt64? = nil) -> CLIRPCRequest {
+        CLIRPCRequest(
+            method: .watch,
+            caller: CLICallerContext(clientVersion: "test", pid: getpid()),
+            projectFilter: project,
+            sampleMs: 0,
+            sinceSequence: sequence
+        )
+    }
+
+    // streamWatch opens and closes one Unix socket per call. Its one-second read
+    // timeout lets the deadline end a silent stream without a blocking XCTest wait.
+    private func readWatch(
+        _ client: CLIUnixSocketClient,
+        _ request: CLIRPCRequest,
+        stopAfter: @escaping @Sendable (CLIWatchEvent) -> Bool = { $0.type == "snapshot" }
+    ) async throws -> (events: [CLIWatchEvent], reachedEOF: Bool) {
+        return try await Task.detached {
+            let deadline = DispatchTime.now() + .seconds(5)
+            let stop = StopFlag()
+            var events: [CLIWatchEvent] = []
+            do {
+                try client.streamWatch(request: request, shouldStop: { stop.isStopped || DispatchTime.now() >= deadline }) { event in
+                    events.append(event)
+                    if stopAfter(event) { stop.stop() }
+                }
+            } catch CLITransportError.connectionClosed {
+                return (events, true)
+            }
+            guard stop.isStopped else { throw CLITransportError.timeout }
+            return (events, false)
+        }.value
+    }
+
+    func testWatchReplaysOnlyMatchingProjectAndResyncsAfterCursorEviction() async throws {
+        let (controller, client) = try await watchFixture()
+        let request = watchRequest()
+        let first = try await readWatch(client, request)
+        let cursor = try XCTUnwrap(first.events.last?.sequence)
+        XCTAssertFalse(first.reachedEOF)
+
+        // Two readers create real events while the first reader is disconnected.
+        let second = try await readWatch(client, request)
+        let missed = try XCTUnwrap(second.events.last)
+        XCTAssertGreaterThan(missed.sequence, cursor)
+        let other = try await readWatch(client, watchRequest(project: "OtherFixture"))
+        let unrelated = try XCTUnwrap(other.events.last)
+        XCTAssertEqual(unrelated.snapshot?.workstreams.first?.identity.projectName, "OtherFixture")
+        let replay = try await readWatch(client, watchRequest(since: cursor)) { event in
+            event.type == "snapshot" && event.sequence > missed.sequence && event.snapshot?.projectFilter == request.projectFilter
+        }
+        XCTAssertEqual(replay.events.map(\.type), ["snapshot", "snapshot"])
+        XCTAssertEqual(replay.events.first?.eventId, missed.eventId)
+        XCTAssertFalse(replay.events.contains { $0.eventId == unrelated.eventId })
+        let fresh = try XCTUnwrap(replay.events.last)
+        XCTAssertGreaterThan(fresh.sequence, missed.sequence)
+        XCTAssertEqual(fresh.snapshot?.projectFilter, "WatchFixture")
+
+        // Evict the real cursor from the 128-event ring without 129 expensive poll cycles.
+        let hub = controller.watchHub
+        let scope = CLIWatchScope(request: request, allowedProjectIDs: nil)
+        for _ in 0...128 {
+            _ = await hub.record(scope: scope) { CLIWatchEvent(sequence: $0, type: "workstream_changed") }
+        }
+        let expired = try await readWatch(client, watchRequest(since: fresh.sequence))
+        XCTAssertEqual(expired.events.map(\.type), ["resync_required", "snapshot"])
+        XCTAssertEqual(expired.events.first?.reason, "missed_events_buffer_exceeded")
+        XCTAssertEqual(expired.events.last?.snapshot?.workstreams.count, 1)
+        XCTAssertGreaterThan(try XCTUnwrap(expired.events.last?.sequence), try XCTUnwrap(expired.events.first?.sequence))
+    }
+
+    func testRevokingReadAccessEndsAnIdleWatchAndRejectsReconnect() async throws {
+        let (controller, client) = try await watchFixture()
+        let policy = controller.policy
+        let live = try await readWatch(client, watchRequest()) { event in
+            if event.type == "snapshot" { policy.setMode(.disabled) }
+            return false // The server must disconnect the client even without a new diff.
+        }
+        XCTAssertTrue(live.reachedEOF)
+        XCTAssertEqual(live.events.map(\.type), ["snapshot"])
+        let cursor = try XCTUnwrap(live.events.first?.sequence)
+        let denied = try await readWatch(client, watchRequest(since: cursor))
+        XCTAssertTrue(denied.reachedEOF)
+        XCTAssertTrue(denied.events.isEmpty)
     }
 
     // MARK: - Performance Benchmark (32 Workstreams)

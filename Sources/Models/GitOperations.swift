@@ -609,13 +609,12 @@ enum GitOperations {
         }
     }
 
-    /// List existing worktrees for a project with branch and dirty status.
-    static func listWorktreesWithInfo(at projectPath: String) -> [WorktreeInfo] {
+    /// Registered paths and branches are sufficient to establish tmux ownership.
+    /// No status, remote or merge inspection is needed for this inventory.
+    static func listWorktreeEntries(at projectPath: String) -> [(path: String, branch: String?)] {
         guard let output = run(args: ["worktree", "list", "--porcelain"], in: projectPath) else {
             return []
         }
-
-        let mainPath = URL(fileURLWithPath: projectPath).standardizedFileURL.path
 
         var entries: [(path: String, branch: String?)] = []
         var currentPath: String?
@@ -637,6 +636,15 @@ enum GitOperations {
         if let path = currentPath {
             entries.append((path: path, branch: currentBranch))
         }
+
+        return entries
+    }
+
+    /// List existing worktrees for a project with branch and dirty status.
+    static func listWorktreesWithInfo(at projectPath: String) -> [WorktreeInfo] {
+        let entries = listWorktreeEntries(at: projectPath)
+        guard !entries.isEmpty else { return [] }
+        let mainPath = URL(fileURLWithPath: projectPath).standardizedFileURL.path
 
         // Resolve the base ref once; the per-worktree status checks spawn several
         // git processes each, so run them concurrently to keep large repos fast.

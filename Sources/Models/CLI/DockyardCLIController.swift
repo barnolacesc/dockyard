@@ -116,43 +116,52 @@ actor TargetOperationSerializer {
 
 // MARK: - Watch Event Hub
 
+/// A reconnect may have a new client PID. Its project visibility, caller context
+/// and requested sampling must still match the original stream.
+struct CLIWatchScope: Equatable, Sendable {
+    let projectFilter: String?
+    let allowedProjectIDs: Set<String>?
+    let workstreamID: String?
+    let tmuxSession: String?
+    let sampleMs: Int
+
+    init(request: CLIRPCRequest, allowedProjectIDs: Set<String>?) {
+        projectFilter = request.projectFilter
+        self.allowedProjectIDs = allowedProjectIDs
+        workstreamID = request.caller.workstreamId
+        tmuxSession = request.caller.tmuxSession
+        sampleMs = request.sampleMs ?? 50
+    }
+}
+
 actor CLIWatchHub {
     private var sequence: UInt64 = 0
-    private var history: [CLIWatchEvent] = []
+    private var history: [(scope: CLIWatchScope, event: CLIWatchEvent)] = []
     private let maxHistory = 128
-
-    init() {}
 
     func nextSequence() -> UInt64 {
         sequence += 1
         return sequence
     }
 
-    func currentSequence() -> UInt64 {
-        sequence
-    }
-
-    func record(_ event: CLIWatchEvent) {
-        history.append(event)
+    /// Assign and publish the sequence in one actor turn, including simultaneous subscribers.
+    func record(scope: CLIWatchScope, makeEvent: @Sendable (UInt64) -> CLIWatchEvent) -> CLIWatchEvent {
+        let event = makeEvent(nextSequence())
+        history.append((scope, event))
         if history.count > maxHistory {
             history.removeFirst(history.count - maxHistory)
         }
+        return event
     }
 
-    func events(since seq: UInt64) -> (needsResync: Bool, events: [CLIWatchEvent]) {
-        if seq == 0 || seq > sequence {
+    func events(since seq: UInt64, scope: CLIWatchScope) -> (needsResync: Bool, events: [CLIWatchEvent]) {
+        guard seq > 0, seq <= sequence, let oldest = history.first,
+              seq >= oldest.event.sequence - 1
+        else { return (true, []) }
+        if let cursor = history.first(where: { $0.event.sequence == seq }), cursor.scope != scope {
             return (true, [])
         }
-        if seq == sequence {
-            return (false, [])
-        }
-        guard let oldest = history.first else {
-            return (true, [])
-        }
-        if seq + 1 < oldest.sequence {
-            return (true, [])
-        }
-        return (false, history.filter { $0.sequence > seq })
+        return (false, history.compactMap { $0.scope == scope && $0.event.sequence > seq ? $0.event : nil })
     }
 }
 
@@ -401,57 +410,223 @@ final class DockyardCLIController: @unchecked Sendable {
 
     // MARK: - Workstream List & Snapshot Builder
 
-    func buildWorkstreamListSnapshot(
+    /// Each reader samples its own tmux server, processes and authorization. Only
+    /// simultaneous Git queries with identical inputs can join the same task.
+    private struct ReadContext {
+        let now: Date
+        let allProjects: [Project]
+        let selectedProjects: [Project]
+        let allowedIDs: Set<String>?
+        let classification: TmuxClassificationResult
+        let sample: ProcessTableSample
+
+        var targets: [(project: Project, workstream: Workstream)] {
+            selectedProjects.flatMap { p in p.workstreams.map { (p, $0) } }
+        }
+    }
+
+    private struct Orphan {
+        let session: InspectedTmuxSession
+        let confidence: CLISessionOwnershipConfidence
+        let project: Project?
+    }
+
+    private struct Worktree: Hashable, Sendable {
+        let projectID: UUID
+        let projectName: String
+        let path: String
+        let branch: String?
+    }
+
+    private struct GitTarget: Hashable, Sendable {
+        let id: UUID
+        let directory: String
+        let projectID: UUID
+        let projectDirectory: String
+    }
+
+    private struct GitRequest: Hashable, Sendable {
+        let targets: [GitTarget]
+        let orphanWorktrees: [Worktree]
+        let gitPath: String?
+        let projectFilter: String?
+        let allowedIDs: Set<String>?
+        let sampleMs: Int
+    }
+
+    private struct GitReports: Sendable {
+        let statuses: [UUID: CLIGitStatus]
+        let orphanWorktrees: [CLIOrphanWorktreeReport]
+    }
+
+    private let gitReads = CLIInFlightReads<GitRequest, GitReports>()
+
+    private func prepareRead(
         caller: CLICallerContext,
         projectFilter: String?,
-        includeOrphans: Bool,
         sampleMs: Int?
-    ) async -> Result<CLIWorkstreamListData, CLIErrorPayload> {
+    ) async throws(CLIErrorPayload) -> ReadContext {
         let now = Date()
+        let allowedIDs = policy.allowedProjectIDs
+        try checkReadAccess(caller, allowedIDs: allowedIDs)
         let allProjects = await MainActor.run { bridgeProvider().currentProjects() }
-        let authorizedProjects = policy.filterAuthorizedProjects(allProjects)
-
+        let authorizedProjects = allProjects.filter { allowedIDs?.contains($0.id.uuidString.lowercased()) ?? true }
         let selectedProjects: [Project]
         if let projectFilter, !projectFilter.isEmpty {
-            switch resolveProjectFilter(projectFilter, in: authorizedProjects) {
-            case let .success(project):
-                selectedProjects = [project]
-            case let .failure(err):
-                return .failure(err)
-            }
+            selectedProjects = [try resolveProjectFilter(projectFilter, in: authorizedProjects).get()]
         } else {
             selectedProjects = authorizedProjects
         }
 
         let tmuxPath = resolvedTmuxPath()
-        let gitPath = resolvedGitPath()
         let allTmuxSessions = TmuxInspector.inspectAllSessions(tmuxPath: tmuxPath, socket: configuration.tmuxSocket)
         let classification = TmuxInspector.classify(sessions: allTmuxSessions, projects: allProjects)
 
-        let effectiveSampleMs = sampleMs ?? configuration.defaultSampleMs
         let allPanePIDs = allTmuxSessions.flatMap { $0.panes.map(\.panePid) }.filter { $0 > 1 }
         let runStatePIDs = selectedProjects.flatMap(\.workstreams).compactMap { loadValidatedRunState(for: $0.id)?.pid }.filter { $0 > 1 }
         let sample = SystemMetricsCollector.sampleProcessTable(
-            sampleIntervalMs: effectiveSampleMs,
+            sampleIntervalMs: sampleMs ?? configuration.defaultSampleMs,
             portInspectionRootPIDs: allPanePIDs + runStatePIDs
         )
-        let callerAncestors = SystemMetricsCollector.ancestorPIDs(of: caller.pid, in: sample)
+        return ReadContext(
+            now: now, allProjects: allProjects, selectedProjects: selectedProjects,
+            allowedIDs: allowedIDs, classification: classification, sample: sample
+        )
+    }
 
-        // Precompute registered git worktrees per selected project (for orphan ownership & orphan worktrees)
-        var worktreePathsByProject: [UUID: Set<String>] = [:]
-        var orphanWorktrees: [CLIOrphanWorktreeReport] = []
-        if includeOrphans {
-            for project in allProjects where GitOperations.isGitRepo(at: project.directory) {
-                let wts = GitOperations.listWorktreesWithInfo(at: project.directory)
-                let canonicalSet = Set(wts.filter { !$0.isMain }.map { TmuxInspector.canonicalPath($0.path) })
-                worktreePathsByProject[project.id] = canonicalSet
+    private func checkReadAccess(_ caller: CLICallerContext, allowedIDs: Set<String>?) throws(CLIErrorPayload) {
+        if case let .denied(code, message, hint) = policy.evaluateRead(caller: caller) {
+            throw CLIErrorPayload(code: code, message: message, hint: hint)
+        }
+        guard allowedIDs == policy.allowedProjectIDs else {
+            throw CLIErrorPayload(code: .permissionDenied, message: "Project is not in the authorized CLI project list.")
+        }
+    }
+
+    private func inventory(_ projects: [Project]) -> [Worktree] {
+        var entries: [Worktree] = []
+        for project in projects where GitOperations.isGitRepo(at: project.directory) {
+            let main = URL(fileURLWithPath: project.directory).standardizedFileURL.path
+            for entry in GitOperations.listWorktreeEntries(at: project.directory) {
+                guard URL(fileURLWithPath: entry.path).standardizedFileURL.path != main else { continue }
+                entries.append(Worktree(projectID: project.id, projectName: project.name, path: entry.path, branch: entry.branch))
             }
         }
+        return entries
+    }
 
-        // Gather workstream items to inspect with bounded concurrency
-        let targets: [(project: Project, workstream: Workstream)] = selectedProjects.flatMap { p in
-            p.workstreams.map { (p, $0) }
+    private func ownershipPaths(_ entries: [Worktree]) -> [UUID: Set<String>] {
+        var paths: [UUID: Set<String>] = [:]
+        for entry in entries {
+            paths[entry.projectID, default: []].insert(TmuxInspector.canonicalPath(entry.path))
         }
+        return paths
+    }
+
+    /// Check all projects for ambiguous ownership, then apply the caller's visibility.
+    private func discoverOrphans(
+        _ context: ReadContext,
+        projectFilter: String?,
+        includeDisk: Bool
+    ) -> (sessions: [Orphan], worktrees: [Worktree]) {
+        let candidates = context.classification.orphanSessions
+        guard includeDisk || !candidates.isEmpty else { return ([], []) }
+        let entries = inventory(candidates.isEmpty ? context.selectedProjects : context.allProjects)
+        let paths = ownershipPaths(entries)
+        let selectedIDs = Set(context.selectedProjects.map(\.id))
+        var sessions: [Orphan] = []
+        for session in candidates {
+            let (confidence, project) = TmuxInspector.resolveOrphanOwnership(
+                session: session, projects: context.allProjects, worktreePathsByProject: paths
+            )
+            if let project {
+                guard selectedIDs.contains(project.id) else { continue }
+            } else if let projectFilter, !projectFilter.isEmpty {
+                // A matching slug can surface an unknown session, never authorize a close.
+                let slug = TmuxSession.sanitize(context.selectedProjects.first?.name ?? projectFilter).lowercased()
+                guard session.parsedProjectSlug?.lowercased() == slug
+                    || session.sessionName.lowercased().contains("/\(slug)/")
+                else { continue }
+            }
+            sessions.append(Orphan(session: session, confidence: confidence, project: project))
+        }
+
+        guard includeDisk else { return (sessions, []) }
+        let registered = context.allProjects.flatMap(\.workstreams).compactMap(\.worktreePath)
+        let inUse = Set((registered + candidates.compactMap(\.primaryWorkingDirectory)).map(TmuxInspector.canonicalPath))
+        let worktrees = entries.filter { selectedIDs.contains($0.projectID) && !inUse.contains(TmuxInspector.canonicalPath($0.path)) }
+        return (sessions, worktrees)
+    }
+
+    private static func inspectGit(_ request: GitRequest, now: Date, workers: Int) async -> GitReports {
+        // Preserve the registered order, even when individual inspections finish out of order.
+        let statuses = await inspect(request.targets, workers: workers) { target in
+            GitInspector.inspect(
+                directory: target.directory,
+                projectDirectory: target.projectDirectory,
+                gitPath: request.gitPath,
+                now: now
+            )
+        }
+        let reports = await inspect(request.orphanWorktrees, workers: workers) { entry in
+            CLIOrphanWorktreeReport(
+                projectId: entry.projectID.uuidString.lowercased(),
+                projectName: entry.projectName,
+                path: entry.path,
+                branch: entry.branch,
+                isDirty: GitOperations.hasUncommittedChanges(at: entry.path),
+                hasUnpushedCommits: GitOperations.hasUnpushedCommits(at: entry.path)
+            )
+        }
+        return GitReports(
+            statuses: Dictionary(zip(request.targets.map(\.id), statuses), uniquingKeysWith: { _, latest in latest }),
+            orphanWorktrees: reports
+        )
+    }
+
+    private static func inspect<Input: Sendable, Output: Sendable>(
+        _ items: [Input],
+        workers: Int,
+        using operation: @escaping @Sendable (Input) -> Output
+    ) async -> [Output] {
+        await withTaskGroup(of: (Int, Output).self) { group in
+            var results = [Output?](repeating: nil, count: items.count)
+            var remaining = items.indices.makeIterator()
+            func enqueueNext() {
+                guard let index = remaining.next() else { return }
+                group.addTask { (index, operation(items[index])) }
+            }
+            for _ in 0 ..< min(workers, items.count) { enqueueNext() }
+            for await (index, result) in group {
+                results[index] = result
+                enqueueNext()
+            }
+            return results.compactMap { $0 }
+        }
+    }
+
+    func buildWorkstreamListSnapshot(
+        caller: CLICallerContext,
+        projectFilter: String?,
+        includeOrphans: Bool,
+        sampleMs: Int?,
+        watchPoll: Bool = false
+    ) async -> Result<CLIWorkstreamListData, CLIErrorPayload> {
+        let context: ReadContext
+        do {
+            context = try await prepareRead(caller: caller, projectFilter: projectFilter, sampleMs: sampleMs)
+        } catch {
+            return .failure(error)
+        }
+        let now = context.now
+        let sample = context.sample
+        let classification = context.classification
+        let callerAncestors = SystemMetricsCollector.ancestorPIDs(of: caller.pid, in: sample)
+        let gitPath = resolvedGitPath()
+        // Watch diffs only contain workstreams and orphan sessions. Only an initial
+        // snapshot needs the extra orphan worktree fields and optional queue status.
+        let orphans = includeOrphans ? discoverOrphans(context, projectFilter: projectFilter, includeDisk: !watchPoll) : (sessions: [], worktrees: [])
+        let targets = context.targets
 
         let defaultCLIRaw = await MainActor.run { bridgeProvider().defaultCodingCLIRaw() }
 
@@ -474,35 +649,25 @@ final class DockyardCLIController: @unchecked Sendable {
             metaByID[ws.id] = meta
         }
 
-        // Run Git inspections concurrently with bounded worker count
-        var gitByWorkstreamID: [UUID: CLIGitStatus] = [:]
-        let maxWorkers = configuration.maxConcurrentInspectors
-        await withTaskGroup(of: (UUID, CLIGitStatus).self) { group in
-            var nextIndex = 0
-            func enqueueNext() {
-                guard nextIndex < targets.count else { return }
-                let (project, ws) = targets[nextIndex]
-                nextIndex += 1
-                let workDir = ws.workingDirectory(projectDirectory: project.directory)
-                let projDir = project.directory
-                group.addTask {
-                    let status = GitInspector.inspect(
-                        directory: workDir,
-                        projectDirectory: projDir,
-                        gitPath: gitPath,
-                        now: now
-                    )
-                    return (ws.id, status)
-                }
-            }
-            for _ in 0 ..< min(maxWorkers, targets.count) {
-                enqueueNext()
-            }
-            for await (wsID, status) in group {
-                gitByWorkstreamID[wsID] = status
-                enqueueNext()
-            }
+        let gitRequest = GitRequest(
+            targets: targets.map { project, ws in
+                GitTarget(
+                    id: ws.id, directory: ws.workingDirectory(projectDirectory: project.directory),
+                    projectID: project.id, projectDirectory: project.directory
+                )
+            },
+            orphanWorktrees: orphans.worktrees,
+            gitPath: gitPath,
+            projectFilter: projectFilter,
+            allowedIDs: context.allowedIDs,
+            sampleMs: sampleMs ?? configuration.defaultSampleMs
+        )
+        let workers = configuration.maxConcurrentInspectors
+        let inspection = await gitReads.begin(key: gitRequest) {
+            await Self.inspectGit(gitRequest, now: now, workers: workers)
         }
+        let reports = await inspection.value
+        let gitByWorkstreamID = reports.statuses
 
         // Also resolve PR from real branch if cachedBranch was nil
         for (project, ws) in targets {
@@ -547,80 +712,33 @@ final class DockyardCLIController: @unchecked Sendable {
             workstreamReports.append(report)
         }
 
-        // Build orphan session reports and orphan worktrees when requested
-        var orphanSessionReports: [CLIOrphanSessionReport] = []
-        if includeOrphans {
-            let selectedProjectIDs = Set(selectedProjects.map(\.id))
-            for session in classification.orphanSessions {
-                let (confidence, ownerProject) = TmuxInspector.resolveOrphanOwnership(
-                    session: session,
-                    projects: allProjects,
-                    worktreePathsByProject: worktreePathsByProject
-                )
-
-                // If a project filter is active, include verified sessions belonging to that project,
-                // PLUS unknown-ownership sessions ONLY when their session name/slug references the filtered project
-                // (marked clearly as ownershipConfidence: .unknown and excluded from close!).
-                if let projectFilter, !projectFilter.isEmpty {
-                    if let ownerProject {
-                        guard selectedProjectIDs.contains(ownerProject.id) else { continue }
-                    } else {
-                        let filterSlug = TmuxSession.sanitize(selectedProjects.first?.name ?? projectFilter).lowercased()
-                        let slugMatches = session.parsedProjectSlug?.lowercased() == filterSlug
-                        let nameContainsSlug = session.sessionName.lowercased().contains("/\(filterSlug)/")
-                        guard slugMatches || nameContainsSlug else { continue }
-                    }
-                } else if let ownerProject {
-                    guard policy.isProjectAuthorized(ownerProject) else { continue }
-                }
-
-                let orphanReport = buildOrphanSessionReport(
-                    session: session,
-                    ownershipConfidence: confidence,
-                    project: ownerProject,
-                    sample: sample,
-                    claimedPIDs: &claimedPIDs,
-                    caller: caller,
-                    callerAncestors: callerAncestors,
-                    gitPath: gitPath,
-                    now: now
-                )
-                orphanSessionReports.append(orphanReport)
-            }
-
-            // Orphan worktrees on disk (neither registered as a workstream nor hosting an orphan tmux session)
-            let registeredWTPaths = Set(allProjects.flatMap(\.workstreams).compactMap(\.worktreePath).map(TmuxInspector.canonicalPath))
-            let orphanSessionDirs = Set(classification.orphanSessions.compactMap(\.primaryWorkingDirectory).map(TmuxInspector.canonicalPath))
-
-            for project in selectedProjects where GitOperations.isGitRepo(at: project.directory) {
-                let wts = GitOperations.listWorktreesWithInfo(at: project.directory)
-                for wt in wts where !wt.isMain {
-                    let canonical = TmuxInspector.canonicalPath(wt.path)
-                    guard !registeredWTPaths.contains(canonical),
-                          !orphanSessionDirs.contains(canonical)
-                    else { continue }
-                    orphanWorktrees.append(CLIOrphanWorktreeReport(
-                        projectId: project.id.uuidString.lowercased(),
-                        projectName: project.name,
-                        path: wt.path,
-                        branch: wt.branch,
-                        isDirty: wt.isDirty,
-                        hasUnpushedCommits: wt.hasUnpushedCommits
-                    ))
-                }
-            }
+        let orphanSessionReports = orphans.sessions.map { orphan in
+            buildOrphanSessionReport(
+                session: orphan.session,
+                ownershipConfidence: orphan.confidence,
+                project: orphan.project,
+                sample: sample,
+                claimedPIDs: &claimedPIDs,
+                caller: caller,
+                callerAncestors: callerAncestors,
+                gitPath: gitPath,
+                now: now
+            )
         }
 
-        _ = allPanePIDs // kept for clarity
         let systemMemory = SystemMetricsCollector.systemMemoryPressure(now: now)
-        let macTorn = SystemMetricsCollector.readMacTornStatus(executablePath: configuration.macTornPathOverride, now: now)
-
+        let macTorn = watchPoll ? nil : SystemMetricsCollector.readMacTornStatus(executablePath: configuration.macTornPathOverride, now: now)
+        do {
+            try checkReadAccess(caller, allowedIDs: context.allowedIDs)
+        } catch {
+            return .failure(error)
+        }
         return .success(CLIWorkstreamListData(
             generatedAt: now,
             projectFilter: projectFilter,
             workstreams: workstreamReports,
             orphanSessions: orphanSessionReports,
-            orphanWorktrees: orphanWorktrees,
+            orphanWorktrees: reports.orphanWorktrees,
             systemMemory: systemMemory,
             macTorn: macTorn
         ))
@@ -676,47 +794,65 @@ final class DockyardCLIController: @unchecked Sendable {
     // MARK: - Resources
 
     private func handleResources(_ request: CLIRPCRequest) async -> CLIRPCResponse {
-        let snapshotResult = await buildWorkstreamListSnapshot(
-            caller: request.caller,
-            projectFilter: request.projectFilter,
-            includeOrphans: true,
-            sampleMs: request.sampleMs
-        )
-        guard case let .success(list) = snapshotResult else {
-            if case let .failure(err) = snapshotResult {
-                return CLIRPCResponse(ok: false, exitCode: err.code.exitCode, error: err)
-            }
-            return CLIRPCResponse(ok: false, exitCode: .internalError)
+        let context: ReadContext
+        do {
+            context = try await prepareRead(caller: request.caller, projectFilter: request.projectFilter, sampleMs: request.sampleMs)
+        } catch {
+            return CLIRPCResponse(ok: false, exitCode: error.code.exitCode, error: error)
         }
 
+        // Resource rows need labels and process ownership, never publication, merge,
+        // PR or close eligibility. Keep the same attribution order as the full list.
+        let orphans = discoverOrphans(context, projectFilter: request.projectFilter, includeDisk: false)
+        let targets = context.targets
+        let titles = await MainActor.run {
+            let bridge = bridgeProvider()
+            return targets.map { bridge.cachedTaskDescription(worktreePath: $0.workstream.worktreePath) }
+        }
         var entries: [CLIResourcesEntry] = []
-        for ws in list.workstreams {
+        var claimedPIDs = Set<Int32>()
+        for ((project, ws), title) in zip(targets, titles) {
+            let workDir = ws.workingDirectory(projectDirectory: project.directory)
+            let resources = workstreamResources(
+                workstreamID: ws.id, session: context.classification.workstreamSessions[ws.id],
+                rawSnapshot: loadAgentSnapshot(for: ws.id), sample: context.sample, claimedPIDs: &claimedPIDs
+            )
             entries.append(CLIResourcesEntry(
                 targetKind: "workstream",
-                targetId: ws.identity.workstreamId,
-                label: ws.identity.uiTitle,
-                projectName: ws.identity.projectName,
-                resources: ws.resources
+                targetId: ws.id.uuidString.lowercased(),
+                label: title ?? TaskDescriptionReader.read(for: workDir) ?? ws.name,
+                projectName: project.name,
+                resources: resources
             ))
         }
-        for orphan in list.orphanSessions {
+        for orphan in orphans.sessions {
             entries.append(CLIResourcesEntry(
                 targetKind: "orphan_session",
-                targetId: orphan.sessionId,
-                label: orphan.sessionName,
-                projectName: orphan.projectName,
-                resources: orphan.resources
+                targetId: orphan.session.sessionId,
+                label: orphan.session.sessionName,
+                projectName: orphan.project?.name,
+                resources: orphanResources(session: orphan.session, sample: context.sample, claimedPIDs: &claimedPIDs)
             ))
         }
-
         entries.sort { $0.resources.rssBytes > $1.resources.rssBytes }
 
+        let systemMemory = SystemMetricsCollector.systemMemoryPressure(now: context.now)
+        // The optional queue helper may take a full second to sample the system.
+        // Keep the existing timeout representation without delaying process telemetry.
+        let macTorn = SystemMetricsCollector.readMacTornStatus(
+            executablePath: configuration.macTornPathOverride, now: context.now, timeout: 0.2
+        )
+        do {
+            try checkReadAccess(request.caller, allowedIDs: context.allowedIDs)
+        } catch {
+            return CLIRPCResponse(ok: false, exitCode: error.code.exitCode, error: error)
+        }
         let data = CLIResourcesData(
-            generatedAt: list.generatedAt,
+            generatedAt: context.now,
             cpuScale: "single_core_100",
             sampleIntervalMs: request.sampleMs ?? configuration.defaultSampleMs,
-            systemMemory: list.systemMemory,
-            macTorn: list.macTorn,
+            systemMemory: systemMemory,
+            macTorn: macTorn,
             entries: entries,
             unattributedServices: []
         )
@@ -1228,11 +1364,7 @@ final class DockyardCLIController: @unchecked Sendable {
             )
         }
 
-        var worktreePathsByProject: [UUID: Set<String>] = [:]
-        for project in allProjects where GitOperations.isGitRepo(at: project.directory) {
-            let wts = GitOperations.listWorktreesWithInfo(at: project.directory)
-            worktreePathsByProject[project.id] = Set(wts.filter { !$0.isMain }.map { TmuxInspector.canonicalPath($0.path) })
-        }
+        let worktreePathsByProject = ownershipPaths(inventory(allProjects))
 
         let (confidence, ownerProject) = TmuxInspector.resolveOrphanOwnership(
             session: session,
@@ -1828,6 +1960,42 @@ final class DockyardCLIController: @unchecked Sendable {
 
     // MARK: - Helpers
 
+    private func workstreamResources(
+        workstreamID: UUID,
+        session: InspectedTmuxSession?,
+        rawSnapshot: AgentStateSnapshot?,
+        sample: ProcessTableSample,
+        claimedPIDs: inout Set<Int32>
+    ) -> CLIWorkstreamResources {
+        let rootPIDs = collectRootPIDs(workstreamID: workstreamID, session: session, agentSnapshot: rawSnapshot)
+        let runSnapshot = loadValidatedRunState(for: workstreamID)
+        return SystemMetricsCollector.attributeResources(
+            rootPIDs: rootPIDs,
+            agentPID: rawSnapshot?.pid,
+            runStatePorts: runSnapshot?.detectedPorts ?? [],
+            runStatePID: runSnapshot?.pid,
+            sample: sample,
+            claimedPIDs: &claimedPIDs,
+            hasIncompleteRoots: session == nil
+        )
+    }
+
+    private func orphanResources(
+        session: InspectedTmuxSession,
+        sample: ProcessTableSample,
+        claimedPIDs: inout Set<Int32>
+    ) -> CLIWorkstreamResources {
+        let panePIDs = session.panes.map(\.panePid).filter { $0 > 1 }
+        return SystemMetricsCollector.attributeResources(
+            rootPIDs: panePIDs,
+            runStatePorts: [],
+            runStatePID: nil,
+            sample: sample,
+            claimedPIDs: &claimedPIDs,
+            hasIncompleteRoots: false
+        )
+    }
+
     private func buildWorkstreamReport(
         project: Project,
         workstream: Workstream,
@@ -1910,16 +2078,9 @@ final class DockyardCLIController: @unchecked Sendable {
         let waitingReason = (observedState == "waiting" || rawSnapshot?.state == .waiting) ? rawSnapshot?.reason : nil
         let needsHumanAttention = (observedState == "waiting") || (waitingReason == AgentStateReason.permissionPrompt) || (waitingReason == AgentStateReason.elicitationDialog)
 
-        let rootPIDs = collectRootPIDs(workstreamID: workstream.id, session: session, agentSnapshot: rawSnapshot)
-        let runSnapshot = loadValidatedRunState(for: workstream.id)
-        let resources = SystemMetricsCollector.attributeResources(
-            rootPIDs: rootPIDs,
-            agentPID: rawSnapshot?.pid,
-            runStatePorts: runSnapshot?.detectedPorts ?? [],
-            runStatePID: runSnapshot?.pid,
-            sample: sample,
-            claimedPIDs: &claimedPIDs,
-            hasIncompleteRoots: session == nil
+        let resources = workstreamResources(
+            workstreamID: workstream.id, session: session, rawSnapshot: rawSnapshot,
+            sample: sample, claimedPIDs: &claimedPIDs
         )
 
         let earliestProcessStart = resources.processes.compactMap(\.startedAt).min()
@@ -2036,15 +2197,7 @@ final class DockyardCLIController: @unchecked Sendable {
         now: Date,
         acceptedUntrackedExceptions: Set<String> = []
     ) -> CLIOrphanSessionReport {
-        let panePIDs = session.panes.map(\.panePid).filter { $0 > 1 }
-        let resources = SystemMetricsCollector.attributeResources(
-            rootPIDs: panePIDs,
-            runStatePorts: [],
-            runStatePID: nil,
-            sample: sample,
-            claimedPIDs: &claimedPIDs,
-            hasIncompleteRoots: false
-        )
+        let resources = orphanResources(session: session, sample: sample, claimedPIDs: &claimedPIDs)
 
         let git: CLIGitStatus?
         if let dir = session.primaryWorkingDirectory, !dir.isEmpty, FileManager.default.fileExists(atPath: dir) {
@@ -2123,12 +2276,7 @@ final class DockyardCLIController: @unchecked Sendable {
 
     private func loadValidatedRunState(for workstreamID: UUID) -> RunStateSnapshot? {
         let url = configuration.runStateDirectory.appendingPathComponent("\(workstreamID.uuidString.lowercased()).json")
-        guard let state = RunStateStore.load(from: url),
-              state.workstreamID == workstreamID,
-              state.status == .starting || state.status == .running,
-              RunStateStore.isProcessRunning(pid: state.pid)
-        else { return nil }
-        return state
+        return RunStateStore.loadValidated(for: workstreamID, from: url)
     }
 
     private func collectRootPIDs(

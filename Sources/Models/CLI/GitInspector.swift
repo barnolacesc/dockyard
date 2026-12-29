@@ -364,7 +364,6 @@ enum GitInspector {
         process.standardOutput = outPipe
         process.standardError = FileHandle.nullDevice
 
-        let collector = OutputCollector(handle: outPipe.fileHandleForReading, maxBytes: maximumOutputBytes)
         let exitDone = DispatchSemaphore(value: 0)
 
         process.terminationHandler = { _ in
@@ -377,51 +376,47 @@ enum GitInspector {
             return nil
         }
 
-        collector.start()
-
-        if exitDone.wait(timeout: .now() + timeout) == .timedOut {
-            process.terminate()
-            _ = exitDone.wait(timeout: .now() + 0.3)
+        let deadline = DispatchTime.now() + timeout
+        guard let collected = collectOutput(from: outPipe.fileHandleForReading, until: deadline),
+              exitDone.wait(timeout: deadline) == .success
+        else {
             if process.isRunning {
-                Darwin.kill(process.processIdentifier, SIGKILL)
+                process.terminate()
+                _ = exitDone.wait(timeout: .now() + 0.3)
+                if process.isRunning {
+                    Darwin.kill(process.processIdentifier, SIGKILL)
+                }
             }
-            _ = collector.waitAndCollect(timeout: 0.3)
             return nil
         }
 
-        let collected = collector.waitAndCollect(timeout: 0.5)
         guard process.terminationStatus == 0 else { return nil }
         return collected
     }
 
-    private final class OutputCollector: @unchecked Sendable {
-        private let handle: FileHandle
-        private let lock = NSLock()
-        private let maxBytes: Int
-        private let readDone = DispatchSemaphore(value: 0)
-        private var buffer = Data()
+    /// Drain on the inspector's worker. A queued reader can be starved by other
+    /// synchronous inspections even after Git exits with bytes still in its pipe.
+    private static func collectOutput(from handle: FileHandle, until deadline: DispatchTime) -> Data? {
+        var source = pollfd(fd: handle.fileDescriptor, events: Int16(POLLIN), revents: 0)
+        var chunk = [UInt8](repeating: 0, count: 16 * 1024)
+        var buffer = Data()
+        while true {
+            let now = DispatchTime.now().uptimeNanoseconds
+            guard now < deadline.uptimeNanoseconds else { return nil }
+            let milliseconds = Int32(clamping: (deadline.uptimeNanoseconds - now) / 1_000_000 + 1)
+            let ready = Darwin.poll(&source, 1, milliseconds)
+            if ready < 0, errno == EINTR { continue }
+            guard ready > 0, source.revents & Int16(POLLIN | POLLHUP) != 0 else { return nil }
 
-        init(handle: FileHandle, maxBytes: Int) {
-            self.handle = handle
-            self.maxBytes = maxBytes
-        }
-
-        func start() {
-            DispatchQueue.global(qos: .utility).async { [self] in
-                defer { readDone.signal() }
-                while let chunk = try? handle.read(upToCount: 16 * 1024), !chunk.isEmpty {
-                    lock.lock()
-                    if buffer.count < maxBytes {
-                        buffer.append(chunk.prefix(maxBytes - buffer.count))
-                    }
-                    lock.unlock()
-                }
+            // A hangup can still have unread bytes. Keep draining past the
+            // retention limit so Git can finish writing and exit normally.
+            let n = Darwin.read(handle.fileDescriptor, &chunk, chunk.count)
+            if n < 0, errno == EINTR { continue }
+            guard n >= 0 else { return nil }
+            if n == 0 { return buffer }
+            if buffer.count < maximumOutputBytes {
+                buffer.append(contentsOf: chunk.prefix(min(n, maximumOutputBytes - buffer.count)))
             }
-        }
-
-        func waitAndCollect(timeout: TimeInterval) -> Data {
-            _ = readDone.wait(timeout: .now() + timeout)
-            return lock.withLock { buffer }
         }
     }
 }
