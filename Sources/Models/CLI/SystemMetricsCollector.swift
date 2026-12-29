@@ -320,7 +320,8 @@ enum SystemMetricsCollector {
 
     static func readMacTornStatus(
         executablePath: String? = nil,
-        now: Date = Date()
+        now: Date = Date(),
+        timeout: TimeInterval = 1
     ) -> CLIMacTornStatus? {
         let candidate = executablePath
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/mac-torn").path
@@ -344,7 +345,7 @@ enum SystemMetricsCollector {
             return CLIMacTornStatus(available: false, summary: nil, queueDepth: nil, isHeld: nil, sampledAt: now)
         }
 
-        if exitSem.wait(timeout: .now() + 1.0) == .timedOut {
+        if exitSem.wait(timeout: .now() + timeout) == .timedOut {
             process.terminate()
             return CLIMacTornStatus(available: true, summary: "timeout", queueDepth: nil, isHeld: nil, sampledAt: now)
         }

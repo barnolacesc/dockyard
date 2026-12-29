@@ -109,7 +109,11 @@ enum RunStateStore {
     }
 
     static func loadValidated(for workstreamID: UUID) -> RunStateSnapshot? {
-        guard let state = load(for: workstreamID),
+        loadValidated(for: workstreamID, from: fileURL(for: workstreamID))
+    }
+
+    static func loadValidated(for workstreamID: UUID, from url: URL) -> RunStateSnapshot? {
+        guard let state = load(from: url),
               state.workstreamID == workstreamID,
               state.status == .starting || state.status == .running,
               isProcessRunning(pid: state.pid),

@@ -221,16 +221,20 @@ final class CLIControlServer: @unchecked Sendable {
 
     private func streamWatch(request: CLIRPCRequest, to fd: Int32) async {
         // Check read permissions before streaming
-        if case .denied = controller.policy.evaluateRead(caller: request.caller) {
-            return
+        let scope = CLIWatchScope(request: request, allowedProjectIDs: controller.policy.allowedProjectIDs)
+        func canStream() -> Bool {
+            stateLock.withLock { isRunning }
+                && controller.policy.evaluateRead(caller: request.caller) == .allowed
+                && scope.allowedProjectIDs == controller.policy.allowedProjectIDs
         }
+        guard canStream() else { return }
 
         let encoder = CLIJSONCoding.makeEncoder()
         let hub = controller.watchHub
 
         // If client reconnected with sinceSequence, replay missed events or emit resync_required
         if let since = request.sinceSequence, since > 0 {
-            let (needsResync, missed) = await hub.events(since: since)
+            let (needsResync, missed) = await hub.events(since: since, scope: scope)
             if needsResync {
                 let seq = await hub.nextSequence()
                 let resyncEvent = CLIWatchEvent(
@@ -238,10 +242,10 @@ final class CLIControlServer: @unchecked Sendable {
                     type: "resync_required",
                     reason: "missed_events_buffer_exceeded"
                 )
-                guard writeEvent(resyncEvent, encoder: encoder, to: fd) else { return }
+                guard canStream(), writeEvent(resyncEvent, encoder: encoder, to: fd) else { return }
             } else {
                 for ev in missed {
-                    guard writeEvent(ev, encoder: encoder, to: fd) else { return }
+                    guard canStream(), writeEvent(ev, encoder: encoder, to: fd) else { return }
                 }
             }
         }
@@ -250,48 +254,63 @@ final class CLIControlServer: @unchecked Sendable {
             caller: request.caller,
             projectFilter: request.projectFilter,
             includeOrphans: true,
-            sampleMs: request.sampleMs ?? 50
+            sampleMs: scope.sampleMs
         )
-        guard case var .success(previousSnapshot) = initial else { return }
+        guard case let .success(first) = initial, canStream() else { return }
 
-        let snapSeq = await hub.nextSequence()
-        let snapEvent = CLIWatchEvent(sequence: snapSeq, type: "snapshot", snapshot: previousSnapshot)
-        await hub.record(snapEvent)
-        guard writeEvent(snapEvent, encoder: encoder, to: fd) else { return }
-
+        let snapEvent = await hub.record(scope: scope) { sequence in
+            CLIWatchEvent(sequence: sequence, type: "snapshot", snapshot: first)
+        }
+        guard canStream(), writeEvent(snapEvent, encoder: encoder, to: fd) else { return }
+        var previousSnapshot = first
         let sleepNs = UInt64(watchPollIntervalSeconds * 1_000_000_000)
 
         while true {
-            let running = stateLock.withLock { isRunning }
-            guard running else { break }
-
-            try? await Task.sleep(nanoseconds: sleepNs)
+            do {
+                try await Task.sleep(nanoseconds: sleepNs)
+            } catch {
+                return
+            }
+            guard canStream(), !Self.watchDisconnected(fd) else { break }
 
             let nextResult = await controller.buildWorkstreamListSnapshot(
                 caller: request.caller,
                 projectFilter: request.projectFilter,
                 includeOrphans: true,
-                sampleMs: 0
+                sampleMs: 0,
+                watchPoll: true
             )
-            guard case let .success(currentSnapshot) = nextResult else { continue }
+            guard case let .success(currentSnapshot) = nextResult else {
+                if case let .failure(error) = nextResult, error.code == .permissionDenied { return }
+                continue
+            }
+            guard canStream() else { return }
 
             let diffs = computeDiffEvents(previous: previousSnapshot, current: currentSnapshot)
             for diff in diffs {
-                let seq = await hub.nextSequence()
-                let event = CLIWatchEvent(
-                    sequence: seq,
-                    type: diff.type,
-                    workstreamId: diff.workstreamId,
-                    sessionId: diff.sessionId,
-                    workstream: diff.workstream,
-                    orphanSession: diff.orphanSession,
-                    reason: diff.reason
-                )
-                await hub.record(event)
-                guard writeEvent(event, encoder: encoder, to: fd) else { return }
+                let event = await hub.record(scope: scope) { sequence in
+                    CLIWatchEvent(
+                        sequence: sequence,
+                        type: diff.type,
+                        workstreamId: diff.workstreamId,
+                        sessionId: diff.sessionId,
+                        workstream: diff.workstream,
+                        orphanSession: diff.orphanSession,
+                        reason: diff.reason
+                    )
+                }
+                guard canStream(), writeEvent(event, encoder: encoder, to: fd) else { return }
             }
             previousSnapshot = currentSnapshot
         }
+    }
+
+    /// A quiet watch may never have a diff to write. Stop polling when its peer is gone.
+    static func watchDisconnected(_ fd: Int32) -> Bool {
+        // Darwin requires an interest mask to surface hangups. Observing the write
+        // direction also accepts clients that only half-close their request side.
+        var socket = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+        return Darwin.poll(&socket, 1, 0) > 0 && socket.revents & Int16(POLLHUP | POLLERR | POLLNVAL) != 0
     }
 
     private struct DiffDescriptor {

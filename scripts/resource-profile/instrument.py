@@ -23,27 +23,40 @@ def mark_before(text, anchor, label):
 
 
 def controller(text):
-    start = text.index('    func buildWorkstreamListSnapshot(')
+    start = text.index('    private func prepareRead(')
     stop = text.index('    private func handleWorkstreamList(', start)
     body = text[start:stop]
     for anchor, label in [
         ('        let allTmuxSessions =', 'prepare'),
-        ('        let classification =', 'tmux'),
+        ('        let classification = TmuxInspector.', 'tmux'),
         ('        let sample = SystemMetricsCollector.', 'ownership'),
-        ('        let callerAncestors =', 'ports'),
-        ('        var worktreePathsByProject:', 'ancestors'),
-        ('        let targets:', 'inventory'),
-        ('        var gitByWorkstreamID:', 'metadata'),
-        ('        // Also resolve PR', 'perWorkstream'),
-        ('            let registeredWTPaths =', 'attribution'),
-        ('        let systemMemory =', 'orphanDetails'),
+        ('        return ReadContext(', 'ports'),
+        ('        let orphans = includeOrphans', 'ancestors'),
+        ('        let targets = context.targets', 'inventory'),
+        ('        let inspection = await gitReads.', 'metadata'),
+        ('        let reports = await inspect(request.orphanWorktrees', 'perWorkstream'),
+        ('        return GitReports(', 'orphanDetails'),
+        ('        let gitByWorkstreamID =', 'gitWait'),
+        ('        let systemMemory =', 'attribution'),
         ('        let macTorn =', 'pressure'),
         ('        return .success(CLIWorkstreamListData(', 'queue'),
     ]:
         body = mark_before(body, anchor, label)
-    body = replace(body, '                    return (ws.id, status)',
-                   '''                    if !status.available { ResourceTrace.observed("unavailable") }
-                    return (ws.id, status)''')
+    body = replace(body, '        let gitByWorkstreamID = reports.statuses',
+                   '''        let gitByWorkstreamID = reports.statuses
+        for status in reports.statuses.values where !status.available { ResourceTrace.observed("unavailable") }''')
+    text = text[:start] + body + text[stop:]
+    start = text.index('    private func handleResources(')
+    stop = text.index('    // MARK: - Sessions List', start)
+    body = text[start:stop]
+    for anchor, label in [
+        ('        let targets = context.targets', 'inventory'),
+        ('        var entries:', 'metadata'),
+        ('        let systemMemory =', 'attribution'),
+        ('        let macTorn =', 'pressure'),
+        ('        let data = CLIResourcesData(', 'queue'),
+    ]:
+        body = mark_before(body, anchor, label)
     return text[:start] + body + text[stop:]
 
 
@@ -94,26 +107,20 @@ def transport(text):
 
 
 def inspector(text):
-    # Report the difference between process exit and asynchronous stdout drain.
-    # Preserve the production timeout values, wait order and returned bytes.
+    # The reader now drains stdout on the inspection worker before one deadline.
     text = replace(text, '        let process = Process()',
                    '''        let isHeadCheck = args == ["rev-parse", "--verify", "HEAD"]
         let process = Process()''')
-    text = replace(text, '            _ = readDone.wait(timeout: .now() + timeout)\n            return lock.withLock { buffer }',
-                   '''            let waitResult = readDone.wait(timeout: .now() + timeout)
-            let result = lock.withLock { buffer }
-            if waitResult == .timedOut {
-                ResourceTrace.observed(headSucceeded && result.isEmpty ? "emptyHeadAfterWait" : "otherOutputWait")
-            }
-            return result''')
-    text = replace(text, '        func waitAndCollect(timeout: TimeInterval)',
-                   '        func waitAndCollect(timeout: TimeInterval, headSucceeded: Bool = false)')
-    text = replace(text, '            process.terminate()', '''            ResourceTrace.observed("processTimeout")
-            process.terminate()''')
-    return replace(text, '        let collected = collector.waitAndCollect(timeout: 0.5)',
-                   '''        let headOK = isHeadCheck && process.terminationStatus == 0
-        let collected = collector.waitAndCollect(timeout: 0.5, headSucceeded: headOK)
-        if isHeadCheck && !headOK { ResourceTrace.observed("headExitError") }''')
+    text = replace(text, '            if process.isRunning {\n                process.terminate()',
+                   '''            ResourceTrace.observed("outputOrExitDeadline")
+            if process.isRunning {
+                process.terminate()''')
+    return replace(text, '        guard process.terminationStatus == 0 else { return nil }',
+                   '''        guard process.terminationStatus == 0 else {
+            if isHeadCheck { ResourceTrace.observed("headExitError") }
+            return nil
+        }
+        if isHeadCheck && collected.isEmpty { ResourceTrace.observed("emptyHead") }''')
 
 
 def instrument(path, text):
@@ -127,17 +134,9 @@ def instrument(path, text):
         text = inspector(text)
     if path == 'CLI/SystemMetricsCollector.swift':
         text = mark_before(text, '        var portsByPID:', 'processes')
-    if path == 'GitOperations.swift':
-        # DispatchQueue workers do not inherit task-local values.
-        keyword = 'DispatchQueue.concurrentPerform(iterations: entries.count) { index in'
-        # Freeze the input captured by the nested closure. The existing lock still
-        # covers all result writes, and concurrentPerform returns before the read.
-        text = replace(text, '        var results = [WorktreeInfo?](repeating: nil, count: entries.count)',
-                       '        nonisolated(unsafe) var results = [WorktreeInfo?](repeating: nil, count: entries.count)')
-        loop = keyword.replace('index in', '[entries] index in')
-        text = replace(text, keyword, f'let parentTrace = ResourceTrace.current\n        {loop}\n            ResourceTrace.$current.withValue(parentTrace) {{')
-        write = '            lock.lock()\n            results[index] = info\n            lock.unlock()'
-        text = replace(text, write, write + '\n            }')
+    if path == 'CLI/CLIInFlightReads.swift':
+        return replace(text, '            return entry.task',
+                       '            ResourceTrace.joined()\n            return entry.task')
     tool, count = {
         'GitOperations.swift': ('git', 3),
         'CLI/GitInspector.swift': ('git', 1),
@@ -182,6 +181,7 @@ def main():
         models = stage / 'Sources/Models'
         for name in ['GitOperations.swift', 'CLI/DockyardCLIController.swift', 'CLI/CLIControlServer.swift',
                      'CLI/SystemMetricsCollector.swift', 'CLI/TmuxInspector.swift', 'CLI/GitInspector.swift',
+                     'CLI/CLIInFlightReads.swift',
                      'CLIShared/CLIUnixSocketTransport.swift']:
             file = models / name
             file.write_text(instrument(name, file.read_text()))
