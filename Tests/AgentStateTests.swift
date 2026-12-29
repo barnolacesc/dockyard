@@ -636,21 +636,55 @@ final class AgentHookActionTests: XCTestCase {
         XCTAssertEqual(try child("one"), original)
     }
 
-    func testConcurrentActivityCannotResurrectStoppedChild() throws {
-        try receive(#"{"hook_event_name":"SubagentStart","agent_id":"one","agent_type":"Explore"}"#, event: .start)
-        let actions = [AgentHookAction.update("one", .requestedApproval), .stop(["one"])]
+    private func applyConcurrently(_ actions: [(action: AgentHookAction, pid: Int32, offset: TimeInterval)]) {
         let id = workstream
         let stateDirectory = directory
-        let timestamp = now.addingTimeInterval(1)
+        let timestamp = now
         DispatchQueue.concurrentPerform(iterations: actions.count) { index in
+            let (action, pid, offset) = actions[index]
             do {
-                try actions[index].apply(for: id, pid: getpid(), now: timestamp, directoryURL: stateDirectory)
+                try action.apply(for: id, pid: pid, now: timestamp.addingTimeInterval(offset), directoryURL: stateDirectory)
             } catch {
                 XCTFail("Concurrent hook failed: \(error)")
             }
         }
-        XCTAssertNil(try child("one"))
+    }
+
+    func testConcurrentActivityCannotResurrectStoppedChild() throws {
+        for stop in [AgentHookAction.stop(["one"]), .stopAll] {
+            for _ in 0 ..< 16 {
+                try receive(#"{"hook_event_name":"SubagentStart","agent_id":"one","agent_type":"Explore"}"#, event: .start)
+                applyConcurrently([(.update("one", .requestedApproval), getpid(), 1), (stop, getpid(), 1)])
+                XCTAssertNil(try child("one"))
+            }
+        }
         XCTAssertNil(parent)
+    }
+
+    func testConcurrentActivityKeepsTheNewestEvent() throws {
+        for _ in 0 ..< 16 {
+            try receive(#"{"hook_event_name":"SubagentStart","agent_id":"one","agent_type":"Explore"}"#, event: .start)
+            applyConcurrently([
+                (.update("one", .requestedApproval), getpid(), 1),
+                (.update("one", .working), getpid(), 2),
+            ])
+            let latest = try XCTUnwrap(child("one"))
+            XCTAssertEqual(latest.activity, .working)
+            XCTAssertEqual(latest.updatedAt, now.addingTimeInterval(2))
+        }
+    }
+
+    func testConcurrentOldHooksCannotReplaceOrRemoveANewProcess() throws {
+        let replacement = AgentSubagentHookInput(agentID: "one", agentType: "Plan")
+        for oldHook in [AgentHookAction.update("one", .requestedApproval), .stop(["one"])] {
+            for _ in 0 ..< 16 {
+                try receive(#"{"hook_event_name":"SubagentStart","agent_id":"one","agent_type":"Explore"}"#, event: .start)
+                applyConcurrently([(oldHook, getpid(), 1), (.start([replacement], .codex), getpid() + 1, 2)])
+                let latest = try XCTUnwrap(child("one"))
+                XCTAssertEqual(latest.pid, getpid() + 1)
+                XCTAssertEqual(latest.activity, .started)
+            }
+        }
     }
 
     func testMalformedOrUnidentifiedHooksCannotCreateOrClearAgentState() throws {

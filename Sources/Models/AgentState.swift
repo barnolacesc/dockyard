@@ -533,6 +533,29 @@ enum AgentSubagentFiles {
         return snapshot
     }
 
+    /// Hooks run in separate processes. Lock the stable directory, since a
+    /// snapshot's inode changes on replacement. Readers still see atomic files.
+    private static func withMutationLock(
+        in directoryURL: URL,
+        createDirectory: Bool = false,
+        _ body: () throws -> Void
+    ) throws {
+        if createDirectory {
+            try FilePersistence.preparePrivateDirectory(at: directoryURL)
+        }
+        let flags = O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW | O_EXLOCK
+        var descriptor: Int32
+        repeat {
+            descriptor = open(directoryURL.path, flags)
+        } while descriptor < 0 && errno == EINTR
+        guard descriptor >= 0 else {
+            if !createDirectory, errno == ENOENT { return }
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        defer { close(descriptor) }
+        try body()
+    }
+
     static func write(
         _ snapshot: AgentSubagentSnapshot,
         directoryURL: URL = AgentStateFiles.directoryURL
@@ -545,7 +568,9 @@ enum AgentSubagentFiles {
             throw CocoaError(.fileWriteInvalidFileName)
         }
         let data = try encoder.encode(snapshot)
-        try FilePersistence.writeAtomically(data, to: url)
+        try withMutationLock(in: directoryURL, createDirectory: true) {
+            try FilePersistence.writeAtomically(data, to: url)
+        }
     }
 
     static func update(
@@ -556,19 +581,19 @@ enum AgentSubagentFiles {
         now: Date,
         directoryURL: URL
     ) throws {
-        guard let url = fileURL(for: workstreamID, agentID: agentID, directoryURL: directoryURL),
-              var snapshot = load(from: url), snapshot.pid == pid, snapshot.updatedAt <= now
-        else { return }
-        snapshot.activity = activity
-        snapshot.updatedAt = now
+        guard let url = fileURL(for: workstreamID, agentID: agentID, directoryURL: directoryURL) else { return }
+        try withMutationLock(in: directoryURL) {
+            guard var snapshot = load(from: url), snapshot.pid == pid, snapshot.updatedAt <= now else { return }
+            snapshot.activity = activity
+            snapshot.updatedAt = now
 
-        // A Stop can unlink the row after our read. Swap only if both files
-        // still exist, so a late activity hook can never recreate a row.
-        let temporary = directoryURL.appendingPathComponent(".\(UUID().uuidString).tmp")
-        try FilePersistence.writeAtomically(encoder.encode(snapshot), to: temporary)
-        defer { unlink(temporary.path) }
-        if renamex_np(temporary.path, url.path, UInt32(RENAME_SWAP)) != 0, errno != ENOENT {
-            throw CocoaError(.fileWriteUnknown)
+            // An external cache cleanup can still remove a file without taking the lock.
+            let temporary = directoryURL.appendingPathComponent(".\(UUID().uuidString).tmp")
+            try FilePersistence.writeAtomically(encoder.encode(snapshot), to: temporary)
+            defer { unlink(temporary.path) }
+            if renamex_np(temporary.path, url.path, UInt32(RENAME_SWAP)) != 0, errno != ENOENT {
+                throw CocoaError(.fileWriteUnknown)
+            }
         }
     }
 
@@ -585,9 +610,11 @@ enum AgentSubagentFiles {
         ) else {
             throw CocoaError(.fileWriteInvalidFileName)
         }
-        if let pid, load(from: url)?.pid != pid { return }
-        if unlink(url.path) != 0, errno != ENOENT {
-            throw CocoaError(.fileWriteUnknown)
+        try withMutationLock(in: directoryURL) {
+            if let pid, load(from: url)?.pid != pid { return }
+            if unlink(url.path) != 0, errno != ENOENT {
+                throw CocoaError(.fileWriteUnknown)
+            }
         }
     }
 
@@ -595,15 +622,12 @@ enum AgentSubagentFiles {
         for workstreamID: UUID,
         directoryURL: URL = AgentStateFiles.directoryURL
     ) {
-        guard let entries = try? FileManager.default.contentsOfDirectory(
-            at: directoryURL,
-            includingPropertiesForKeys: nil
-        ) else {
-            return
-        }
-        let prefix = "\(workstreamID.uuidString.lowercased())--"
-        for url in entries where url.lastPathComponent.hasPrefix(prefix) && isSubagentFile(url) {
-            try? FileManager.default.removeItem(at: url)
+        try? withMutationLock(in: directoryURL) {
+            let entries = try FileManager.default.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: nil)
+            let prefix = "\(workstreamID.uuidString.lowercased())--"
+            for url in entries where url.lastPathComponent.hasPrefix(prefix) && isSubagentFile(url) {
+                try? FileManager.default.removeItem(at: url)
+            }
         }
     }
 
