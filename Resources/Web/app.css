@@ -2620,6 +2620,8 @@ select:focus-visible {
 .sidebar-drawer.open {
   transform: translateX(0);
   visibility: visible;
+  /* The close button must be focusable on the first frame in Safari. */
+  transition-property: transform;
 }
 
 .drawer-header {
@@ -3450,6 +3452,7 @@ select.modal-input {
   transform: translateY(0);
   visibility: visible;
   pointer-events: auto;
+  transition-property: transform;
 }
 
 .sheet-handle-bar {

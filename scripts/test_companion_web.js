@@ -8,7 +8,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { fixtureHTML, profiles, syntheticStatus, mobileStrings } = require('./companion_fixture');
-const { summary } = require('./measure_companion_mobile');
+const { summary, measurementOptions } = require('./measure_companion_mobile');
+const { worksheetHTML } = require('./companion_mobile_lab');
 require('./companion_browser_preview_tests.js');
 require('./companion_browser_control_tests.js');
 
@@ -361,6 +362,16 @@ test('#296 pairing errors use localized reasons and safe Retry-After values, nev
   }
 });
 
+function assertSingleInlineScript(page) {
+  const lower = page.toLowerCase();
+  assert.equal(lower.split('<script').length, 2);
+  assert.equal(lower.split('</script').length, 2);
+  const start = page.indexOf('<script>');
+  const end = page.indexOf('</script>');
+  assert.ok(start >= 0 && end > start);
+  assert.doesNotThrow(() => new vm.Script(page.slice(start + '<script>'.length, end)));
+}
+
 test('#296 the phone measurement fixture is self-contained, synthetic and disconnected from device services', () => {
   const { projects } = syntheticStatus();
   assert.equal(core.buildInboxGroups(projects, {}, 'all').totalVisible, 24);
@@ -368,14 +379,8 @@ test('#296 the phone measurement fixture is self-contained, synthetic and discon
     const page = fixtureHTML(name, 'ca');
     assert.match(page, /<html lang="ca">/);
     assert.match(page, /connect-src 'none'/);
-    const lower = page.toLowerCase();
-    assert.equal(lower.includes('<link '), false);
-    assert.equal(lower.split('<script').length, 2);
-    assert.equal(lower.split('</script').length, 2);
-    const start = page.indexOf('<script>');
-    const end = page.indexOf('</script>');
-    assert.ok(start >= 0 && end > start);
-    assert.doesNotThrow(() => new vm.Script(page.slice(start + '<script>'.length, end)));
+    assert.equal(page.toLowerCase().includes('<link '), false);
+    assertSingleInlineScript(page);
     assert.ok(page.indexOf('window.fetch = async') < page.indexOf('function apiFetch('));
     assert.match(page, /window.WebSocket = class/);
     assert.match(page, /Object.defineProperty\(navigator, 'serviceWorker'/);
@@ -385,6 +390,41 @@ test('#296 the phone measurement fixture is self-contained, synthetic and discon
   assert.doesNotMatch(jsSource, /companionTimings|sendBeacon/);
   assert.deepEqual(summary([9, 3, 6, 8]), { min: 3, median: 7, max: 9 });
   assert.deepEqual(summary([200, 70, 90]), { min: 70, median: 90, max: 200 });
+});
+
+test('#296 measurements can run one profile, viewport and language without changing the default matrix', () => {
+  assert.deepEqual(measurementOptions([]), {
+    count: 5, compare: false, language: 'en', sizes: [[320, 568], [393, 852], [430, 932]], names: Object.keys(profiles)
+  });
+  assert.deepEqual(measurementOptions(['3', '--compare-main', '--language', 'ca', '--viewport', '393x852', '--profile', 'degraded']), {
+    count: 3, compare: true, language: 'ca', sizes: [[393, 852]], names: ['degraded']
+  });
+  for (const args of [['0'], ['2', '3'], ['--language', 'unknown'], ['--profile', 'fast'], ['--viewport', '393']]) {
+    assert.throws(() => measurementOptions(args));
+  }
+});
+
+test('#296 device worksheets only link local, language-matched lab pages and never submit or save input', () => {
+  for (const language of ['en', 'ca']) {
+    const page = worksheetHTML(language, 'abc1234');
+    const suffix = language === 'ca' ? '-ca.html' : '.html';
+    const links = [...page.matchAll(/href="([^"]+)"/g)].map(match => match[1]);
+    assert.deepEqual(links, [
+      language === 'ca' ? 'index.html' : 'index-ca.html',
+      ...Object.keys(profiles).flatMap(name => [name + suffix, name + suffix + '#manual']),
+      'wifi' + suffix + '#expired'
+    ]);
+    assert.ok(page.includes('<html lang="' + language + '">'));
+    assert.match(page, /abc1234/);
+    assert.match(page, /connect-src 'none'/);
+    assert.match(page, /form-action 'none'/);
+    assert.equal(page.match(/rel="noopener noreferrer"/g).length, links.length);
+    assert.equal(page.match(/inputmode="numeric"/g).length, 30);
+    assert.doesNotMatch(page, /storage|fetch\(|sendBeacon|XMLHttpRequest|WebSocket|clipboard|<form|<iframe|https?:\/\//i);
+    assertSingleInlineScript(page);
+  }
+  assert.throws(() => worksheetHTML('unknown', 'abc1234'));
+  assert.throws(() => worksheetHTML('ca', '<script>'));
 });
 
 test('ansiToHtml escapes HTML injection payloads cleanly', () => {

@@ -47,7 +47,8 @@ function mobileStrings(language, fromMain = false) {
 // Serialized into the fixture before app.js. Never inspect a request body,
 // forward a request, access device storage or subscribe to any OS service.
 function installFixture(profile, status, strings) {
-  const manual = location.hash === '#manual';
+  let expireNextCode = location.hash === '#expired';
+  const manual = expireNextCode || location.hash === '#manual';
   let paired = !manual;
   for (const name of ['localStorage', 'sessionStorage']) {
     const memory = new Map();
@@ -64,19 +65,37 @@ function installFixture(profile, status, strings) {
   window.WebSocket = class { close() {} };
   if (strings) window.DOCKYARD_STRINGS = strings;
 
-  const output = Array.from({ length: 150 }, (_, n) => 'Line ' + n + ' · ' + 'x'.repeat(64)).join('\n');
+  // In manual mode use the final synthetic line to count replies without
+  // recording messages. This makes accidental resends visible on the phone.
+  let replies = 0, drops = 0, offline = false;
+  if (manual) {
+    window.addEventListener('offline', () => { offline = true; drops++; });
+    window.addEventListener('online', () => { offline = false; });
+  }
+  const output = Array.from({ length: manual ? 149 : 150 }, (_, n) => 'Line ' + n + ' · ' + 'x'.repeat(64)).join('\n');
   window.fetch = async (url, options = {}) => {
     const endpoint = new URL(url, location.origin).pathname;
+    const reply = endpoint.endsWith('/input') && options.method === 'POST';
+    const started = drops;
+    if (offline) throw new TypeError('Fixture offline');
     let response, code = 200;
     if (endpoint === '/api/pair') {
-      paired = true;
-      response = { ok: true, token: 'fixture' };
+      // Simulate expiry once without reading or retaining any input.
+      if (expireNextCode) {
+        expireNextCode = false;
+        code = 401;
+        response = { reason: 'invalid_code' };
+      } else {
+        paired = true;
+        response = { ok: true, token: 'fixture' };
+      }
     } else if (endpoint === '/api/status') {
       if (!paired) code = 401;
       response = paired ? status : {};
     } else if (endpoint.endsWith('/activity')) response = { tmuxActive: true, lines: ['Ready'] };
-    else if (endpoint.endsWith('/terminal')) response = output;
-    else if (endpoint.endsWith('/input') && options.method === 'POST') response = { delivered: true };
+    else if (endpoint.endsWith('/terminal')) {
+      response = manual ? output + '\n' + (strings ? 'Respostes rebudes' : 'Replies received') + ' · ' + replies : output;
+    } else if (reply) response = { delivered: true };
     else return new Response(null, { status: 404 });
 
     const body = typeof response === 'string' ? response : JSON.stringify(response);
@@ -84,12 +103,25 @@ function installFixture(profile, status, strings) {
     const delay = profile.rttMs + Math.ceil(8 * bytes / (profile.downMbps * 1000));
     await new Promise(resolve => setTimeout(resolve, delay));
     options.signal?.throwIfAborted();
+    if (drops !== started) throw new TypeError('Fixture disconnected');
+    if (manual && reply) replies++;
     return new Response(body, { status: code });
   };
 
   if (manual) return;
   const timings = window.companionTimings = {};
-  let sendingAt, measuringInbox = false, measuringReply = false;
+  let sendingAt, viewport, measuringInbox = false, measuringReply = false;
+  function showResult() {
+    const result = document.createElement('output');
+    result.id = 'lab-result';
+    result.style.cssText = 'position:fixed;inset:0;padding:max(24px,env(safe-area-inset-top)) 24px;' +
+      'z-index:200;background:#11141c;color:white;white-space:pre-line;font:1.125rem/1.6 system-ui';
+    result.textContent = timings.invalid || !timings.firstUsefulMs
+      ? (strings ? 'Prova interrompuda. Torna a començar.' : 'Run interrupted. Start again.')
+      : [viewport, (strings ? 'Contingut ' : 'Content ') + timings.firstUsefulMs + ' ms',
+        (strings ? 'Resposta ' : 'Reply ') + timings.replyMs + ' ms'].join('\n');
+    document.body.append(result);
+  }
   const afterFrame = fn => requestAnimationFrame(() => requestAnimationFrame(fn));
   const visible = node => {
     if (!node || node.closest('[hidden], [inert]')) return false;
@@ -110,8 +142,10 @@ function installFixture(profile, status, strings) {
       if (!visible(card) || card.disabled) return;
       measuringInbox = true;
       afterFrame(() => {
-        if (visible(document.querySelector('.inbox-card:enabled'))) timings.firstUsefulMs = Math.round(performance.now());
-        else measuringInbox = false;
+        if (visible(document.querySelector('.inbox-card:enabled'))) {
+          timings.firstUsefulMs = Math.round(performance.now());
+          viewport = document.documentElement.clientWidth + ' × ' + document.documentElement.clientHeight + ' CSS px';
+        } else measuringInbox = false;
       });
     }
     if (sendingAt === undefined || measuringReply) return;
@@ -119,22 +153,22 @@ function installFixture(profile, status, strings) {
     if (!visible(delivered)) return;
     measuringReply = true;
     afterFrame(() => {
-      if (!visible(delivered) || !delivered.classList.contains('delivered')) return;
+      if (timings.invalid || !visible(delivered) || !delivered.classList.contains('delivered')) return;
       timings.replyMs = Math.round(performance.now() - sendingAt);
       observer.disconnect();
-      const result = document.createElement('pre');
-      result.style.cssText = 'position:fixed;inset:0;padding:24px;z-index:200;background:#11141c';
-      result.textContent = JSON.stringify(timings, null, 2);
-      document.body.append(result);
+      showResult();
     });
   });
   observer.observe(document.getElementById('app'), { childList: true, attributes: true, subtree: true });
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden && timings.replyMs === undefined) {
+  function checkVisibility() {
+    if (document.hidden && !timings.invalid && timings.replyMs === undefined) {
       observer.disconnect();
       timings.invalid = true;
+      showResult();
     }
-  });
+  }
+  document.addEventListener('visibilitychange', checkVisibility);
+  checkVisibility();
 }
 
 function fixtureHTML(name, language = 'en', fromMain = false) {
