@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.2.10](https://github.com/barnolacesc/dockyard/compare/v0.2.9...v0.2.10) (2026-12-29)
+
+
+### Features
+
+* **project:** compare shared files across active workstreams ([#357](https://github.com/barnolacesc/dockyard/issues/357)) ([87f2792](https://github.com/barnolacesc/dockyard/commit/87f279290fe2dfdc56f5205a47dfa3b0309c265f))
+
+
+### Bug Fixes
+
+* **companion:** focus the drawer and quick prompts as they open on iPhone ([#354](https://github.com/barnolacesc/dockyard/issues/354)) ([b8d0ac5](https://github.com/barnolacesc/dockyard/commit/b8d0ac5b8d1ec72507397ccd695f7f6b8190a6b5))
+* **terminal:** keep the active app focused and smooth floating terminal drags ([#331](https://github.com/barnolacesc/dockyard/issues/331)) ([a95c802](https://github.com/barnolacesc/dockyard/commit/a95c802f788f2d3dc62201337a30b7958b072b04)), closes [#330](https://github.com/barnolacesc/dockyard/issues/330)
+
+
+### Performance
+
+* **cli:** keep resource queries independent of inactive worktree status ([#356](https://github.com/barnolacesc/dockyard/issues/356)) ([1669e33](https://github.com/barnolacesc/dockyard/commit/1669e3373920d97a7a7de206787281fcd29a11c4))
+* **cli:** profile resource queries and retained terminals in isolation ([#355](https://github.com/barnolacesc/dockyard/issues/355)) ([251a195](https://github.com/barnolacesc/dockyard/commit/251a19515325c0222f7be9c3de3929e7d4469f3d))
+
 ## [0.2.9](https://github.com/barnolacesc/dockyard/compare/v0.2.8...v0.2.9) (2026-12-29)
 
 
