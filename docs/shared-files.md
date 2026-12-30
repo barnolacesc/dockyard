@@ -27,9 +27,40 @@ These captures show the native comparison in a grouped macOS form with five synt
 
 ![Fitxers en comú en català amb els dos fluxos de cerca i la ruta compartida](images/shared-files-ca.png)
 
-Use a disposable local repository with a `main` branch and five linked worktrees. Start with a file named `Sources/Cerca ràpida.swift` containing three lines and a file named `Sources/Tour/WhatsNewCatalog.swift`. Use five unrelated task names, including two search tasks.
+Run this in Bash to prepare five linked worktrees in a fresh temporary directory. It prints the project path and does not launch Dockyard. Keep this synthetic run separate from the field pilot.
 
-1. Commit a change to the first line of the search file in one task. Leave an edit to the last line unstaged in the other. Edit the catalog in two different worktrees. Add an unrelated file in the fifth.
+```bash
+(
+  set -eu
+  for key in ${!GIT_@}; do unset "$key"; done
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+  root=$(mktemp -d "${TMPDIR:-/tmp}/Shared files.XXXXXXXX")
+  cd "$root"
+  git init -q --template= -b main project
+  cd project
+  git config user.name "Pilot"
+  git config user.email "pilot@example.invalid"
+  search="Sources/Cerca ràpida.swift"
+  catalog=Sources/Tour/WhatsNewCatalog.swift
+  mkdir -p Sources/Tour
+  printf '// first\n// middle\n// last\n' > "$search"
+  echo '// catalog' > "$catalog"
+  git add Sources
+  git commit -qm "chore: seed pilot"
+  for task in search-index onboarding export search-ranking themes; do
+    git worktree add -q -b "$task" "../$task" main
+  done
+  printf '// index\n// middle\n// last\n' > "../search-index/$search"
+  git -C ../search-index commit -qam "feat: index search"
+  printf '// first\n// middle\n// ranking\n' > "../search-ranking/$search"
+  echo '// onboarding' >> "../onboarding/$catalog"
+  echo '// themes' >> "../themes/$catalog"
+  echo '// export' > ../export/Sources/Export.swift
+  pwd -P
+)
+```
+
+1. Add the printed project to Dockyard and open all five linked worktrees as active workstreams. Expect the search pair (committed and unstaged), a maintenance-only catalog pair and no match for the untracked export file.
 2. Open the project overview. Start timing when the tester chooses **Compare workstreams**. Stop when they name both search tasks and the shared file. Record elapsed time separately from the time to render the result. The target is under ten seconds.
 3. Use keyboard navigation to reach each task. Activate the first, return to the project, repeat with the second, and check the selected task each time. With VoiceOver, confirm the header, base, check time, task names, path and mute action in both languages.
 4. Mute the main pair. Check that the catalog-only pair remains under maintenance. Restore the muted pair, then change which paths overlap. A changed set should be visible again.
