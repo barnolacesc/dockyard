@@ -56,6 +56,7 @@ struct ProjectContainerView: View {
     let onProjectChanged: () -> Void
 
     @EnvironmentObject private var surfaceCache: TerminalSurfaceCache
+    @ObservedObject private var attentionNotifier = AgentAttentionNotifier.shared
 
     private var activeTab: ProjectTab {
         get { projectTerminals.tabs[project.id] ?? .overview }
@@ -99,6 +100,7 @@ struct ProjectContainerView: View {
         }
         .onDisappear {
             surfaceCache.updateOcclusion(visibleSurfaceIDs: [])
+            attentionNotifier.clearVisibleMainWindowSurfaces(ownerID: project.id)
         }
         .onChange(of: activeTab) { _, _ in
             updateOcclusion()
@@ -157,6 +159,7 @@ struct ProjectContainerView: View {
                     cli: terminalInfo?.detectedCLI,
                     shortcut: "2",
                     isActive: activeTab == .terminal,
+                    hasUnreadAlert: activeTab != .terminal && attentionNotifier.unreadTerminalSurfaceIDs.contains(surfaceID),
                     onSelect: { activeTab = .terminal },
                     onClose: { closeTerminal() }
                 )
@@ -191,8 +194,10 @@ struct ProjectContainerView: View {
     private func updateOcclusion() {
         if isTerminalOpen, activeTab == .terminal {
             surfaceCache.updateOcclusion(visibleSurfaceIDs: [surfaceID])
+            attentionNotifier.setVisibleMainWindowSurfaces([surfaceID], ownerID: project.id)
         } else {
             surfaceCache.updateOcclusion(visibleSurfaceIDs: [])
+            attentionNotifier.setVisibleMainWindowSurfaces([], ownerID: project.id)
         }
     }
 }
@@ -204,6 +209,7 @@ private struct ProjectTabButton: View {
     var cli: CodingCLI? = nil
     var shortcut: String? = nil
     let isActive: Bool
+    var hasUnreadAlert: Bool = false
     let onSelect: () -> Void
     var onClose: (() -> Void)?
 
@@ -229,6 +235,11 @@ private struct ProjectTabButton: View {
                 .font(.system(size: 12, weight: isActive ? .semibold : .regular))
                 .lineLimit(1)
                 .truncationMode(.tail)
+                if hasUnreadAlert {
+                    Circle()
+                        .fill(DesignColor.statusInfo)
+                        .frame(width: 6, height: 6)
+                }
                 if let shortcut {
                     (Text(Image(systemName: "command")) + Text(shortcut))
                         .font(.system(size: 9))

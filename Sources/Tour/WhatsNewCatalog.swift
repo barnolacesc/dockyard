@@ -84,6 +84,18 @@ enum WhatsNewCatalog {
                 bodyKey: "Run Pi (@earendil-works/pi-coding-agent) in the Agent tab as a first-class coding agent."
             ),
         ]),
+        WhatsNewRelease(version: "0.2.11", entries: [
+            WhatsNewEntry(
+                symbol: "bell.badge",
+                titleKey: "Go straight to the terminal that sent an alert",
+                bodyKey: "Click a notification to return to the exact tab in a workstream, project, or floating window. Terminal alerts are silent by default."
+            ),
+            WhatsNewEntry(
+                symbol: "pencil",
+                titleKey: "Rename floating terminal tabs",
+                bodyKey: "Double-click a tab or choose Rename Tab from its menu. Dockyard remembers the name after a restart and shows it in notifications."
+            ),
+        ]),
         WhatsNewRelease(version: "0.2.10", entries: [
             WhatsNewEntry(
                 symbol: "square.on.square",

@@ -117,6 +117,18 @@ struct DraggableGlobalTerminalBubble: View {
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(isActive ? Color.accentColor : (isHovering ? .primary : .secondary))
         }
+        .overlay(alignment: .topTrailing) {
+            if state.isMinimized, state.hasUnreadAlerts {
+                Circle()
+                    .fill(DesignColor.statusInfo)
+                    .frame(width: 8, height: 8)
+                    .overlay(
+                        Circle()
+                            .strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5)
+                    )
+                    .offset(x: -1, y: 1)
+            }
+        }
         .frame(width: buttonSize, height: buttonSize)
         .contentShape(Circle())
         .scaleEffect(isDragging ? 1.08 : (isHovering ? 1.04 : 1.0))
@@ -125,6 +137,7 @@ struct DraggableGlobalTerminalBubble: View {
         .onHover { isHovering = $0 }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilityLabelKey)
+        .accessibilityValue(state.isMinimized && state.hasUnreadAlerts ? Text("Needs attention") : Text(""))
         .accessibilityHint("Toggles the persistent floating global terminal")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { onToggle() }
@@ -182,11 +195,18 @@ struct WindowDragHandle: NSViewRepresentable {
 private struct GlobalTerminalTabButton: View {
     let title: String
     let isActive: Bool
+    let hasUnreadAlert: Bool
     let canClose: Bool
+    let isEditing: Bool
+    @Binding var draftName: String
     let onSelect: () -> Void
+    let onStartRename: () -> Void
+    let onCommitRename: () -> Void
+    let onCancelRename: () -> Void
     let onClose: () -> Void
 
     @State private var isHovering = false
+    @FocusState private var isTextFieldFocused: Bool
 
     var body: some View {
         HStack(spacing: DesignSpacing.xs) {
@@ -195,17 +215,57 @@ private struct GlobalTerminalTabButton: View {
                     .font(.system(size: 10, weight: isActive ? .semibold : .regular))
                     .foregroundStyle(isActive ? .primary : .secondary)
 
-                Text(title)
-                    .font(.system(size: 11, weight: isActive ? .medium : .regular))
-                    .foregroundStyle(isActive ? .primary : .secondary)
-                    .lineLimit(1)
+                if isEditing {
+                    TextField("Rename Tab", text: $draftName, prompt: Text(title))
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .frame(minWidth: 56, maxWidth: 150)
+                        .focused($isTextFieldFocused)
+                        .onSubmit {
+                            onCommitRename()
+                        }
+                        .onExitCommand {
+                            onCancelRename()
+                        }
+                        .onAppear {
+                            isTextFieldFocused = true
+                        }
+                        .onChange(of: isTextFieldFocused) { _, focused in
+                            if !focused {
+                                onCommitRename()
+                            }
+                        }
+                } else {
+                    Text(title)
+                        .font(.system(size: 11, weight: isActive ? .medium : .regular))
+                        .foregroundStyle(isActive ? .primary : .secondary)
+                        .lineLimit(1)
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityValue(hasUnreadAlert && !isActive ? Text("Needs attention") : Text(""))
+                        .accessibilityAction { onSelect() }
+                        .accessibilityAction(named: Text("Rename Tab")) { onStartRename() }
+
+                    if hasUnreadAlert, !isActive {
+                        Circle()
+                            .fill(DesignColor.statusInfo)
+                            .frame(width: 6, height: 6)
+                    }
+                }
             }
             .contentShape(Rectangle())
+            .onTapGesture(count: 2) {
+                if !isEditing {
+                    onStartRename()
+                }
+            }
             .onTapGesture {
-                onSelect()
+                if !isEditing {
+                    onSelect()
+                }
             }
 
-            if canClose {
+            if canClose, !isEditing {
                 Button(action: onClose) {
                     Image(systemName: "xmark")
                         .font(.system(size: 8, weight: .bold))
@@ -227,6 +287,17 @@ private struct GlobalTerminalTabButton: View {
         )
         .contentShape(RoundedRectangle(cornerRadius: DesignRadius.sm))
         .onHover { isHovering = $0 }
+        .contextMenu {
+            Button("Rename Tab") {
+                onStartRename()
+            }
+            if canClose {
+                Divider()
+                Button("Close Tab", role: .destructive) {
+                    onClose()
+                }
+            }
+        }
     }
 }
 
@@ -237,6 +308,8 @@ struct FloatingTerminalPanel: View {
     let onMinimize: () -> Void
 
     @EnvironmentObject var surfaceCache: TerminalSurfaceCache
+    @State private var editingTabID: UUID?
+    @State private var draftTabName: String = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -247,6 +320,7 @@ struct FloatingTerminalPanel: View {
                     surfaceID: activeID,
                     workstreamID: GlobalTerminalState.globalWorkstreamID,
                     workingDirectory: state.workingDirectory,
+                    isFocused: editingTabID == nil,
                     isSelected: { state.isOpen && state.activeTabID == activeID }
                 )
                 .id(activeID)
@@ -258,20 +332,43 @@ struct FloatingTerminalPanel: View {
         .ignoresSafeArea()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Global Terminal")
+        .onChange(of: state.tabs) { _, newTabs in
+            if let editingTabID, !newTabs.contains(editingTabID) {
+                self.editingTabID = nil
+            }
+        }
     }
 
     private var tabStrip: some View {
         HStack(spacing: DesignSpacing.xxs) {
-            ForEach(Array(state.tabs.enumerated()), id: \.element) { index, tabID in
+            ForEach(state.tabs, id: \.self) { tabID in
                 let isActive = tabID == state.activeTabID
                 GlobalTerminalTabButton(
-                    title: state.tabs.count == 1 ? NSLocalizedString("Global Terminal", comment: "") : "\(NSLocalizedString("Terminal", comment: "")) \(index + 1)",
+                    title: state.displayTitle(for: tabID),
                     isActive: isActive,
+                    hasUnreadAlert: state.alertedTabIDs.contains(tabID),
                     canClose: state.tabs.count > 1,
+                    isEditing: editingTabID == tabID,
+                    draftName: $draftTabName,
                     onSelect: {
+                        if editingTabID != nil {
+                            commitRename()
+                        }
                         state.selectTab(tabID, surfaceCache: surfaceCache)
                     },
+                    onStartRename: {
+                        startRename(for: tabID)
+                    },
+                    onCommitRename: {
+                        if editingTabID == tabID { commitRename() }
+                    },
+                    onCancelRename: {
+                        if editingTabID == tabID { editingTabID = nil }
+                    },
                     onClose: {
+                        if editingTabID == tabID {
+                            editingTabID = nil
+                        }
                         state.closeTab(tabID, surfaceCache: surfaceCache)
                     }
                 )
@@ -291,6 +388,21 @@ struct FloatingTerminalPanel: View {
             .accessibilityLabel("New Tab")
             .help(Text("New Tab") + Text(" (⌘T)"))
         }
+    }
+
+    private func startRename(for tabID: UUID) {
+        if state.activeTabID != tabID {
+            state.selectTab(tabID, surfaceCache: surfaceCache)
+        }
+        draftTabName = state.customTabNames[tabID] ?? ""
+        editingTabID = tabID
+        GlobalTerminalWindowController.shared.makePanelKeyForEditing()
+    }
+
+    private func commitRename() {
+        guard let editingTabID else { return }
+        state.renameTab(editingTabID, to: draftTabName)
+        self.editingTabID = nil
     }
 
     private var titleBar: some View {
@@ -425,6 +537,9 @@ final class GlobalTerminalPanel: NSPanel {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if firstResponder is NSTextView {
+            return super.performKeyEquivalent(with: event)
+        }
         if event.type == .keyDown {
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             let chars = event.charactersIgnoringModifiers ?? ""
@@ -475,6 +590,33 @@ final class GlobalTerminalWindowController: NSObject, NSWindowDelegate {
 
     var isPanelKeyWindow: Bool {
         panel?.isKeyWindow == true
+    }
+
+    var focusedTabID: UUID? {
+        guard let state, state.isOpen, !state.isMinimized,
+              let panel, panel.isVisible, panel.isKeyWindow
+        else { return nil }
+        return state.activeTabID
+    }
+
+    func tabDisplayTitle(for surfaceID: UUID) -> String? {
+        guard let state, state.tabs.contains(surfaceID) else { return nil }
+        return state.displayTitle(for: surfaceID)
+    }
+
+    func markTabAlerted(_ surfaceID: UUID) {
+        state?.markTabAlerted(surfaceID)
+    }
+
+    func makePanelKeyForEditing() {
+        panel?.makeKeyAndOrderFront(nil)
+    }
+
+    func focusTab(_ surfaceID: UUID) {
+        guard let state, state.revealTabForAlert(surfaceID, surfaceCache: surfaceCache) else { return }
+        AgentAttentionNotifier.shared.clearSurfaceNotifications(for: surfaceID)
+        NSApp.activate(ignoringOtherApps: true)
+        panel?.makeKeyAndOrderFront(nil)
     }
 
     func addNewTab() {
@@ -553,6 +695,10 @@ final class GlobalTerminalWindowController: NSObject, NSWindowDelegate {
 
         if isOpen, !isMinimized, activeTabID != nil {
             showPanel(state: state, surfaceCache: surfaceCache)
+            if let activeTabID, focusedTabID == activeTabID {
+                state.clearTabAlert(activeTabID)
+                AgentAttentionNotifier.shared.clearSurfaceNotifications(for: activeTabID)
+            }
         } else {
             hidePanel()
         }
@@ -744,6 +890,12 @@ final class GlobalTerminalWindowController: NSObject, NSWindowDelegate {
     }
 
     // MARK: - NSWindowDelegate
+
+    func windowDidBecomeKey(_: Notification) {
+        guard let state, let activeTabID = state.activeTabID else { return }
+        state.clearTabAlert(activeTabID)
+        AgentAttentionNotifier.shared.clearSurfaceNotifications(for: activeTabID)
+    }
 
     func windowWillResize(_: NSWindow, to frameSize: NSSize) -> NSSize {
         guard let mainWindow = findMainWindow() else { return frameSize }

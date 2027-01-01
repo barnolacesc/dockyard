@@ -86,6 +86,15 @@ final class GlobalTerminalState: ObservableObject {
     @Published var tabs: [UUID]
     /// The currently selected terminal tab surface ID.
     @Published var activeTabID: UUID?
+    /// User-defined tab names keyed by tab surface ID.
+    @Published private(set) var customTabNames: [UUID: String] = [:]
+    /// Tab surface IDs with an unread terminal alert.
+    @Published private(set) var alertedTabIDs: Set<UUID> = []
+
+    /// Whether any floating terminal tab currently has an unread alert.
+    var hasUnreadAlerts: Bool {
+        !alertedTabIDs.isEmpty
+    }
 
     /// The unique surface ID corresponding to the active terminal session.
     var surfaceID: UUID? {
@@ -98,6 +107,7 @@ final class GlobalTerminalState: ObservableObject {
     private struct TabSnapshot: Codable {
         let tabs: [UUID]
         let active: UUID
+        let names: [UUID: String]?
     }
 
     private func saveTabs() {
@@ -105,7 +115,13 @@ final class GlobalTerminalState: ObservableObject {
             userDefaults.removeObject(forKey: Self.tabsKey)
             return
         }
-        let snapshot = TabSnapshot(tabs: tabs, active: activeTabID)
+        let validIDs = Set(tabs)
+        let validNames = customTabNames.filter { validIDs.contains($0.key) && !$0.value.isEmpty }
+        let snapshot = TabSnapshot(
+            tabs: tabs,
+            active: activeTabID,
+            names: validNames.isEmpty ? nil : validNames
+        )
         userDefaults.set(try? JSONEncoder().encode(snapshot), forKey: Self.tabsKey)
     }
 
@@ -163,6 +179,17 @@ final class GlobalTerminalState: ObservableObject {
             let restored = snapshot?.tabs.filter { seen.insert($0).inserted } ?? []
             tabs = restored.isEmpty ? [UUID()] : restored
             activeTabID = snapshot.flatMap { seen.contains($0.active) ? $0.active : nil } ?? tabs.first
+            if let savedNames = snapshot?.names {
+                let validIDs = Set(tabs)
+                var restoredNames: [UUID: String] = [:]
+                for (id, rawName) in savedNames where validIDs.contains(id) {
+                    let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty {
+                        restoredNames[id] = trimmed
+                    }
+                }
+                customTabNames = restoredNames
+            }
             // Older versions saved only whether the panel was open.
             saveTabs()
         } else {
@@ -190,6 +217,7 @@ final class GlobalTerminalState: ObservableObject {
         userDefaults.set(false, forKey: "dockyard.globalTerminal.isMinimized")
         saveTabs()
         if let activeTabID {
+            clearTabAlert(activeTabID)
             surfaceCache?.setSurfaceAlwaysVisible(activeTabID, isAlwaysVisible: true)
         }
     }
@@ -251,6 +279,52 @@ final class GlobalTerminalState: ObservableObject {
         return newID
     }
 
+    /// Renames a tab, trimming whitespace. An empty name clears the custom name and restores the default title.
+    func renameTab(_ id: UUID, to rawName: String) {
+        guard tabs.contains(id) else { return }
+        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            customTabNames.removeValue(forKey: id)
+        } else {
+            customTabNames[id] = trimmed
+        }
+        saveTabs()
+    }
+
+    /// Returns the display title for a tab, preferring a custom user-defined name.
+    func displayTitle(for id: UUID) -> String {
+        if let custom = customTabNames[id], !custom.isEmpty {
+            return custom
+        }
+        if tabs.count <= 1 {
+            return NSLocalizedString("Global Terminal", comment: "")
+        }
+        if let index = tabs.firstIndex(of: id) {
+            return "\(NSLocalizedString("Terminal", comment: "")) \(index + 1)"
+        }
+        return NSLocalizedString("Global Terminal", comment: "")
+    }
+
+    /// A delayed notification must never reopen a closed shell or acknowledge a different tab.
+    @discardableResult
+    func revealTabForAlert(_ id: UUID, surfaceCache: TerminalSurfaceCache? = nil) -> Bool {
+        guard isOpen, tabs.contains(id) else { return false }
+        selectTab(id, surfaceCache: surfaceCache)
+        if isMinimized { restore(surfaceCache: surfaceCache) }
+        return true
+    }
+
+    /// Marks an open tab as having an unread terminal alert.
+    func markTabAlerted(_ id: UUID) {
+        guard tabs.contains(id), !alertedTabIDs.contains(id) else { return }
+        alertedTabIDs.insert(id)
+    }
+
+    /// Clears any unread terminal alert badge for the given tab.
+    func clearTabAlert(_ id: UUID) {
+        if alertedTabIDs.contains(id) { alertedTabIDs.remove(id) }
+    }
+
     /// Closes a specific terminal tab by ID.
     ///
     /// - Parameters:
@@ -259,6 +333,8 @@ final class GlobalTerminalState: ObservableObject {
     func closeTab(_ id: UUID, surfaceCache: TerminalSurfaceCache? = nil) {
         guard let idx = tabs.firstIndex(of: id) else { return }
         tabs.remove(at: idx)
+        customTabNames.removeValue(forKey: id)
+        clearTabAlert(id)
 
         if tabs.isEmpty {
             close(surfaceCache: surfaceCache)
@@ -290,7 +366,9 @@ final class GlobalTerminalState: ObservableObject {
     ///   - id: The surface ID of the tab to activate.
     ///   - surfaceCache: Optional cache instance to update occlusion.
     func selectTab(_ id: UUID, surfaceCache: TerminalSurfaceCache? = nil) {
-        guard tabs.contains(id), id != activeTabID else { return }
+        guard tabs.contains(id) else { return }
+        clearTabAlert(id)
+        guard id != activeTabID else { return }
         if let current = activeTabID {
             surfaceCache?.setSurfaceAlwaysVisible(current, isAlwaysVisible: false)
         }
@@ -333,6 +411,8 @@ final class GlobalTerminalState: ObservableObject {
     func close(surfaceCache: TerminalSurfaceCache? = nil) {
         let closedIDs = tabs
         tabs.removeAll()
+        customTabNames.removeAll()
+        alertedTabIDs.removeAll()
         activeTabID = nil
         saveTabs()
         isOpen = false

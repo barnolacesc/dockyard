@@ -31,6 +31,12 @@ final class AgentAttentionNotifierTests: XCTestCase {
         taskDescriptionProvider: @escaping (String) -> String? = { _ in nil },
         applicationIsActive: @escaping () -> Bool = { false },
         mainWindowIsVisible: @escaping () -> Bool = { true },
+        mainWindowIsKey: @escaping () -> Bool = { true },
+        floatingFocusedSurfaceID: @escaping () -> UUID? = { nil },
+        floatingTabTitleProvider: @escaping (UUID) -> String? = { _ in nil },
+        workstreamTabTitleProvider: @escaping (UUID, UUID) -> String? = { _, _ in nil },
+        projectTerminalTitleProvider: @escaping (UUID) -> String? = { _ in nil },
+        onTerminalAlert: @escaping @MainActor (AttentionNotificationTarget) -> Void = { _ in },
         onSound: @escaping () -> Void = {},
         onBounce: @escaping () -> Void = {},
         onDockBadge: @escaping (String?) -> Void = { _ in },
@@ -45,6 +51,12 @@ final class AgentAttentionNotifierTests: XCTestCase {
             taskDescriptionProvider: taskDescriptionProvider,
             applicationIsActive: applicationIsActive,
             mainWindowIsVisible: mainWindowIsVisible,
+            mainWindowIsKey: mainWindowIsKey,
+            floatingFocusedSurfaceID: floatingFocusedSurfaceID,
+            floatingTabTitleProvider: floatingTabTitleProvider,
+            workstreamTabTitleProvider: workstreamTabTitleProvider,
+            projectTerminalTitleProvider: projectTerminalTitleProvider,
+            onTerminalAlert: onTerminalAlert,
             defaults: defaults,
             playSound: onSound,
             requestUserAttention: onBounce,
@@ -142,8 +154,8 @@ final class AgentAttentionNotifierTests: XCTestCase {
         notifier.notifyIfNeeded(
             for: AgentActivityEvent(workstreamID: workstream.id, kind: .completed, occurredAt: Date(), previousState: .working)
         )
-        notifier.notifyTerminalBell(workstreamID: workstream.id)
-        notifier.notifyTerminalNotification(workstreamID: workstream.id, title: "Test", body: "Done")
+        notifier.notifyTerminalBell(source: .workstreamAgent(workstreamID: workstream.id))
+        notifier.notifyTerminalNotification(source: .workstreamAgent(workstreamID: workstream.id), title: "Test", body: "Done")
 
         XCTAssertTrue(center.requests.isEmpty)
         XCTAssertTrue(banner.presentedItems.isEmpty)
@@ -393,7 +405,7 @@ final class AgentAttentionNotifierTests: XCTestCase {
         let (notifier, center, _) = makeNotifier(projects: [project], nowProvider: { now })
 
         // Direct terminal OSC notification when no recent hook fired -> delivers with payload!
-        notifier.notifyTerminalNotification(workstreamID: workstream.id, title: "OpenCode", body: "Task complete")
+        notifier.notifyTerminalNotification(source: .workstreamAgent(workstreamID: workstream.id), title: "OpenCode", body: "Task complete")
         let request = try XCTUnwrap(center.requests.first)
         XCTAssertEqual(request.content.title, "OpenCode")
         XCTAssertEqual(request.content.body, "Task complete")
@@ -409,12 +421,12 @@ final class AgentAttentionNotifierTests: XCTestCase {
         XCTAssertEqual(center.requests.count, 2)
 
         now = now.addingTimeInterval(2)
-        notifier.notifyTerminalBell(workstreamID: workstream.id)
+        notifier.notifyTerminalBell(source: .workstreamAgent(workstreamID: workstream.id))
         XCTAssertEqual(center.requests.count, 2)
 
         // After 5s window passes -> bell delivers with workstream payload.
         now = now.addingTimeInterval(10)
-        notifier.notifyTerminalBell(workstreamID: workstream.id)
+        notifier.notifyTerminalBell(source: .workstreamAgent(workstreamID: workstream.id))
         XCTAssertEqual(center.requests.count, 3)
         XCTAssertEqual(
             AgentAttentionPayload(notificationUserInfo: center.requests[2].content.userInfo)?.workstreamID,
@@ -475,8 +487,8 @@ final class AgentAttentionNotifierTests: XCTestCase {
         notifier.notifyIfNeeded(
             for: AgentActivityEvent(workstreamID: mutedWS.id, kind: .completed, occurredAt: Date(), previousState: .working)
         )
-        notifier.notifyTerminalBell(workstreamID: mutedWS.id)
-        notifier.notifyTerminalNotification(workstreamID: mutedWS.id, title: "Title", body: "Body")
+        notifier.notifyTerminalBell(source: .workstreamAgent(workstreamID: mutedWS.id))
+        notifier.notifyTerminalNotification(source: .workstreamAgent(workstreamID: mutedWS.id), title: "Title", body: "Body")
 
         XCTAssertTrue(center.requests.isEmpty)
         XCTAssertNil(latestBadge)
@@ -608,7 +620,7 @@ final class AgentAttentionNotifierTests: XCTestCase {
 
         defaults.set(DesktopNotificationMode.all.rawValue, forKey: DesktopNotificationPreferences.modeKey)
         now = now.addingTimeInterval(10)
-        notifier.notifyTerminalNotification(workstreamID: ws.id, title: "private title", body: "private terminal output")
+        notifier.notifyTerminalNotification(source: .workstreamAgent(workstreamID: ws.id), title: "private title", body: "private terminal output")
         notifier.notifyIfNeeded(for: .init(workstreamID: ws.id, kind: .completed, occurredAt: now, previousState: .working))
         XCTAssertEqual(pushed.map(\.2), [.waiting, .error])
         notifier.notifyIfNeeded(for: .init(workstreamID: ws.id, kind: .completed, occurredAt: now, previousState: .waiting, reason: AgentStateReason.error))
@@ -672,6 +684,413 @@ final class AgentAttentionNotifierTests: XCTestCase {
         )
         XCTAssertEqual(pushed.count, 1)
     }
+
+    func testTerminalAlertPreferencesDefaultToEnabledWithSoundOff() {
+        XCTAssertTrue(DesktopNotificationPreferences.terminalAlertsEnabled(in: defaults))
+        XCTAssertFalse(DesktopNotificationPreferences.terminalAlertSoundEnabled(in: defaults))
+        XCTAssertTrue(DesktopNotificationPreferences.soundEnabled(in: defaults))
+    }
+
+    func testWorkstreamSubTerminalAlertsIgnoreAgentFocusAndHookDedupAndDefaultSilent() throws {
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        var soundCount = 0
+        var alertedSources: [AttentionNotificationTarget] = []
+        let ws = Workstream(name: "subterm-ws")
+        let project = Project(name: "Dockyard", directory: "/tmp/dockyard", workstreams: [ws])
+        let subTerminalID = UUID()
+        let source = AttentionNotificationTarget.workstreamTerminal(workstreamID: ws.id, surfaceID: subTerminalID)
+
+        let (notifier, center, banner) = makeNotifier(
+            projects: [project],
+            applicationIsActive: { true },
+            mainWindowIsVisible: { true },
+            workstreamTabTitleProvider: { _, sid in sid == subTerminalID ? "Logs" : nil },
+            onTerminalAlert: { alertedSources.append($0) },
+            onSound: { soundCount += 1 },
+            nowProvider: { now },
+            agentStateProvider: { _ in .waiting }
+        )
+
+        // Agent tab is visible and just emitted a hook notification, but the sub-terminal is NOT focused.
+        notifier.setAgentVisible(true, for: ws.id)
+        notifier.setVisibleMainWindowSurfaces([ws.id], ownerID: ws.id)
+        notifier.notifyIfNeeded(
+            for: AgentActivityEvent(workstreamID: ws.id, kind: .waiting, occurredAt: now, previousState: .working)
+        )
+        XCTAssertEqual(center.requests.count, 0) // agent notification suppressed because agent is focused
+
+        notifier.notifyTerminalBell(source: source)
+        let bellReq = try XCTUnwrap(center.requests.last)
+        XCTAssertEqual(center.requests.count, 1)
+        XCTAssertEqual(bellReq.content.title, "Dockyard")
+        XCTAssertEqual(bellReq.content.subtitle, "subterm-ws · Logs")
+        XCTAssertTrue(bellReq.content.body.contains("Logs"))
+        XCTAssertNil(bellReq.content.sound, "Sub-terminal bell must be silent by default")
+        XCTAssertEqual(
+            AgentAttentionPayload(notificationUserInfo: bellReq.content.userInfo)?.target,
+            .workstreamTerminal(workstreamID: ws.id, surfaceID: subTerminalID)
+        )
+        XCTAssertTrue(notifier.unreadTerminalSurfaceIDs.contains(subTerminalID))
+        XCTAssertEqual(alertedSources, [source])
+
+        // Floating banner fallback is also silent by default.
+        defaults.set(DesktopNotificationDelivery.floatingBanner.rawValue, forKey: DesktopNotificationPreferences.deliveryKey)
+        now = now.addingTimeInterval(10)
+        notifier.notifyTerminalNotification(source: source, title: "Build", body: "Finished")
+        XCTAssertEqual(banner.presentedItems.count, 1)
+        XCTAssertEqual(soundCount, 0, "Sub-terminal banner must be silent by default")
+
+        // Focusing THAT sub-terminal clears its unread alerts and suppresses new ones.
+        notifier.setVisibleMainWindowSurfaces([subTerminalID], ownerID: ws.id)
+        XCTAssertFalse(notifier.unreadTerminalSurfaceIDs.contains(subTerminalID))
+        XCTAssertTrue(banner.dismissedSurfaceIDs.contains(subTerminalID))
+        XCTAssertFalse(center.removedIdentifiers.isEmpty)
+
+        now = now.addingTimeInterval(10)
+        notifier.notifyTerminalBell(source: source)
+        XCTAssertEqual(banner.presentedItems.count, 1)
+
+        // Muted workstream suppresses sub-terminal alerts too.
+        notifier.setVisibleMainWindowSurfaces([], ownerID: ws.id)
+        notifier.setMuted(true, for: ws.id)
+        now = now.addingTimeInterval(10)
+        notifier.notifyTerminalNotification(source: source, title: "Build", body: "Should mute")
+        XCTAssertEqual(banner.presentedItems.count, 1)
+    }
+
+    func testFloatingTerminalAlertsUseCustomTabNameAndExactFocusSuppression() throws {
+        var isActive = true
+        var focusedTab: UUID?
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        var soundCount = 0
+        var alertedSources: [AttentionNotificationTarget] = []
+        let tabA = UUID()
+        let tabB = UUID()
+        let names: [UUID: String] = [tabA: "Deploy", tabB: "Server"]
+        let (notifier, center, banner) = makeNotifier(
+            projects: [],
+            applicationIsActive: { isActive },
+            floatingFocusedSurfaceID: { focusedTab },
+            floatingTabTitleProvider: { names[$0] },
+            onTerminalAlert: { alertedSources.append($0) },
+            onSound: { soundCount += 1 },
+            nowProvider: { now }
+        )
+
+        let sourceA = AttentionNotificationTarget.floatingTerminal(surfaceID: tabA)
+        let sourceB = AttentionNotificationTarget.floatingTerminal(surfaceID: tabB)
+
+        // Tab A is focused inside the floating window -> suppressed.
+        focusedTab = tabA
+        notifier.notifyTerminalBell(source: sourceA)
+        XCTAssertTrue(center.requests.isEmpty)
+
+        // Tab B is NOT focused -> delivers with custom name and silent sound.
+        notifier.notifyTerminalBell(source: sourceB)
+        let request = try XCTUnwrap(center.requests.first)
+        XCTAssertEqual(request.content.subtitle, "Server")
+        XCTAssertTrue(request.content.body.contains("Server"))
+        XCTAssertNil(request.content.sound, "Floating terminal bell must be silent by default")
+        XCTAssertEqual(
+            AgentAttentionPayload(notificationUserInfo: request.content.userInfo)?.target,
+            .floatingTerminal(surfaceID: tabB)
+        )
+        XCTAssertEqual(alertedSources, [sourceB])
+
+        // App in background -> focused tab still notifies.
+        isActive = false
+        defaults.set(DesktopNotificationDelivery.floatingBanner.rawValue, forKey: DesktopNotificationPreferences.deliveryKey)
+        notifier.notifyTerminalNotification(source: sourceA, title: "", body: "")
+        XCTAssertEqual(banner.presentedItems.count, 1)
+        XCTAssertEqual(banner.presentedItems.first?.workstreamName, "Deploy")
+        XCTAssertEqual(soundCount, 0)
+
+        // Explicit opt-in enables sound ONLY while global sound is also on.
+        now.addTimeInterval(4)
+        defaults.set(true, forKey: DesktopNotificationPreferences.terminalAlertSoundKey)
+        notifier.notifyTerminalNotification(source: sourceA, title: "Deploy", body: "Done")
+        XCTAssertEqual(soundCount, 1)
+
+        now.addTimeInterval(4)
+        defaults.set(false, forKey: DesktopNotificationPreferences.soundKey)
+        notifier.notifyTerminalNotification(source: sourceA, title: "Deploy", body: "Done again")
+        XCTAssertEqual(banner.presentedItems.count, 3)
+        XCTAssertEqual(soundCount, 1)
+    }
+
+    func testProjectTerminalAlertsDeliverWithProjectTargetAndFocusSuppression() throws {
+        var visibleSurfaces = Set<UUID>()
+        let project = Project(name: "Dockyard", directory: "/tmp/dockyard", workstreams: [])
+        let surfaceID = ProjectTerminal.surfaceID(for: project.id)
+        let source = AttentionNotificationTarget.projectTerminal(projectID: project.id, surfaceID: surfaceID)
+
+        let (notifier, center, _) = makeNotifier(
+            projects: [project],
+            applicationIsActive: { true },
+            mainWindowIsVisible: { true },
+            projectTerminalTitleProvider: { _ in "zsh" }
+        )
+
+        notifier.notifyTerminalBell(source: source)
+        let request = try XCTUnwrap(center.requests.first)
+        XCTAssertEqual(request.content.title, "Dockyard")
+        XCTAssertTrue(request.content.body.contains("Dockyard"))
+        XCTAssertNil(request.content.sound, "Project terminal bell must be silent by default")
+        XCTAssertEqual(
+            AgentAttentionPayload(notificationUserInfo: request.content.userInfo)?.target,
+            .projectTerminal(projectID: project.id, surfaceID: surfaceID)
+        )
+
+        // Focusing project terminal clears unread state and suppresses follow-up alerts.
+        visibleSurfaces.insert(surfaceID)
+        notifier.setVisibleMainWindowSurfaces(visibleSurfaces, ownerID: project.id)
+        XCTAssertFalse(notifier.unreadTerminalSurfaceIDs.contains(surfaceID))
+        notifier.notifyTerminalNotification(source: source, title: "Project", body: "Hidden")
+        XCTAssertEqual(center.requests.count, 1)
+    }
+
+    func testTerminalBellRateLimitingAndOSCToBellDeduplicationArePerSurface() {
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        let tabA = UUID()
+        let tabB = UUID()
+        let sourceA = AttentionNotificationTarget.floatingTerminal(surfaceID: tabA)
+        let sourceB = AttentionNotificationTarget.floatingTerminal(surfaceID: tabB)
+        let (notifier, center, _) = makeNotifier(projects: [], nowProvider: { now })
+
+        // First bell on A delivers.
+        notifier.notifyTerminalBell(source: sourceA)
+        XCTAssertEqual(center.requests.count, 1)
+
+        // Second bell on A 1s later is rate-limited, while bell on B delivers immediately.
+        now = now.addingTimeInterval(1)
+        notifier.notifyTerminalBell(source: sourceA)
+        XCTAssertEqual(center.requests.count, 1)
+        notifier.notifyTerminalBell(source: sourceB)
+        XCTAssertEqual(center.requests.count, 2)
+
+        // After 3s cooldown, bell on A delivers again.
+        now = now.addingTimeInterval(3)
+        notifier.notifyTerminalBell(source: sourceA)
+        XCTAssertEqual(center.requests.count, 3)
+
+        // OSC notification on A suppresses an immediate bell on A within 2s, but not on B.
+        now = now.addingTimeInterval(10)
+        notifier.notifyTerminalNotification(source: sourceA, title: "OSC", body: "Done")
+        XCTAssertEqual(center.requests.count, 4)
+        now = now.addingTimeInterval(1)
+        notifier.notifyTerminalBell(source: sourceA)
+        XCTAssertEqual(center.requests.count, 4)
+        notifier.notifyTerminalBell(source: sourceB)
+        XCTAssertEqual(center.requests.count, 5)
+    }
+
+    func testDisablingTerminalAlertsLeavesCodingAgentSoundBehaviorUnchanged() throws {
+        var soundCount = 0
+        let ws = Workstream(name: "agent-ws")
+        let project = Project(name: "Dockyard", directory: "/tmp/dockyard", workstreams: [ws])
+        let subTerminalID = UUID()
+        let projectTerminalID = ProjectTerminal.surfaceID(for: project.id)
+        let floatingTabID = UUID()
+
+        defaults.set(false, forKey: DesktopNotificationPreferences.terminalAlertsKey)
+
+        let (notifier, center, banner) = makeNotifier(
+            projects: [project],
+            onSound: { soundCount += 1 }
+        )
+
+        notifier.notifyTerminalBell(source: .workstreamTerminal(workstreamID: ws.id, surfaceID: subTerminalID))
+        notifier.notifyTerminalNotification(source: .projectTerminal(projectID: project.id, surfaceID: projectTerminalID), title: "P", body: "B")
+        notifier.notifyTerminalBell(source: .floatingTerminal(surfaceID: floatingTabID))
+        XCTAssertTrue(center.requests.isEmpty)
+
+        // Existing Coding Agent notifications remain enabled with sound ON by default.
+        notifier.notifyIfNeeded(
+            for: AgentActivityEvent(workstreamID: ws.id, kind: .waiting, occurredAt: Date(), previousState: .working)
+        )
+        let request = try XCTUnwrap(center.requests.first)
+        XCTAssertNotNil(request.content.sound, "Coding Agent notification sound must stay enabled by default")
+
+        defaults.set(DesktopNotificationDelivery.floatingBanner.rawValue, forKey: DesktopNotificationPreferences.deliveryKey)
+        notifier.notifyIfNeeded(
+            for: AgentActivityEvent(workstreamID: ws.id, kind: .completed, occurredAt: Date(), previousState: .working)
+        )
+        XCTAssertEqual(banner.presentedItems.count, 1)
+        XCTAssertEqual(soundCount, 1)
+    }
+
+    func testSurfaceIdentityUsesTheSameIDsAfterPreloadAndReattachment() {
+        let owner = UUID()
+        let tab = UUID()
+        let projectSurface = ProjectTerminal.surfaceID(for: owner)
+        XCTAssertEqual(AttentionNotificationTarget(ownerID: owner, surfaceID: owner),
+                       .workstreamAgent(workstreamID: owner))
+        XCTAssertEqual(AttentionNotificationTarget(ownerID: owner, surfaceID: tab),
+                       .workstreamTerminal(workstreamID: owner, surfaceID: tab))
+        XCTAssertEqual(AttentionNotificationTarget(ownerID: owner, surfaceID: projectSurface),
+                       .projectTerminal(projectID: owner, surfaceID: projectSurface))
+        XCTAssertEqual(AttentionNotificationTarget(ownerID: GlobalTerminalState.globalWorkstreamID, surfaceID: tab),
+                       .floatingTerminal(surfaceID: tab))
+        XCTAssertNil(AttentionNotificationTarget(ownerID: nil, surfaceID: tab))
+        XCTAssertNil(AttentionNotificationTarget(ownerID: owner, surfaceID: nil))
+    }
+
+    func testBurstOfBellAndOSCEventsDoesNotRepeatChimesOrCrossTabs() {
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        var plays = 0
+        defaults.set(DesktopNotificationDelivery.floatingBanner.rawValue, forKey: DesktopNotificationPreferences.deliveryKey)
+        defaults.set(true, forKey: DesktopNotificationPreferences.terminalAlertSoundKey)
+        let (notifier, _, banner) = makeNotifier(projects: [], onSound: { plays += 1 }, nowProvider: { now })
+        let first = AttentionNotificationTarget.floatingTerminal(surfaceID: UUID())
+        let second = AttentionNotificationTarget.floatingTerminal(surfaceID: UUID())
+        notifier.notifyTerminalBell(source: first)
+        for _ in 0 ..< 20 {
+            notifier.notifyTerminalNotification(source: first, title: "Test", body: "Finished")
+            notifier.notifyTerminalBell(source: first)
+        }
+        XCTAssertEqual(plays, 1)
+        XCTAssertEqual(banner.presentedItems.count, 1)
+        notifier.notifyTerminalNotification(source: second, title: "Test", body: "Finished")
+        notifier.notifyTerminalNotification(source: second, title: "Other", body: "Finished")
+        XCTAssertEqual(plays, 2)
+        now.addTimeInterval(3)
+        notifier.notifyTerminalNotification(source: first, title: "Test", body: "Finished")
+        XCTAssertEqual(plays, 3)
+        XCTAssertEqual(banner.presentedItems.map(\.target), [first, second, first])
+    }
+
+    func testSwitchingWindowsWithinDockyardOnlyClearsTheNewlyFocusedTerminal() {
+        var mainKey = false
+        let tab = UUID()
+        let floatingTab = UUID()
+        let ws = Workstream(name: "tabs")
+        let project = Project(name: "Dockyard", directory: "/tmp/dockyard", workstreams: [ws])
+        let (notifier, center, _) = makeNotifier(
+            projects: [project], applicationIsActive: { true },
+            mainWindowIsKey: { mainKey }, floatingFocusedSurfaceID: { mainKey ? nil : floatingTab }
+        )
+        notifier.setVisibleMainWindowSurfaces([tab], ownerID: ws.id)
+        let main = AttentionNotificationTarget.workstreamTerminal(workstreamID: ws.id, surfaceID: tab)
+        let floating = AttentionNotificationTarget.floatingTerminal(surfaceID: floatingTab)
+        notifier.notifyTerminalBell(source: main)
+        notifier.notifyTerminalBell(source: floating)
+        XCTAssertEqual(notifier.unreadTerminalSurfaceIDs, [tab])
+        mainKey = true
+        notifier.clearFocusedMainWindowAlerts()
+        XCTAssertTrue(notifier.unreadTerminalSurfaceIDs.isEmpty)
+        notifier.notifyTerminalBell(source: main)
+        notifier.notifyTerminalBell(source: floating)
+        XCTAssertEqual(notifier.unreadTerminalSurfaceIDs, [floatingTab])
+        XCTAssertEqual(center.requests.count, 2)
+    }
+
+    func testOpeningRunConsoleOnlyAcknowledgesTheLiveRunSurface() {
+        let ws = Workstream(name: "tabs")
+        let project = Project(name: "Dockyard", directory: "/tmp/dockyard", workstreams: [ws])
+        let (notifier, center, _) = makeNotifier(projects: [project], applicationIsActive: { true })
+        let run = derivedUUID(from: ws.id, salt: "env-run-1")
+        let other = UUID()
+        let source = AttentionNotificationTarget.workstreamTerminal(workstreamID: ws.id, surfaceID: run)
+        notifier.notifyTerminalBell(source: source)
+        notifier.notifyTerminalBell(source: .workstreamTerminal(workstreamID: ws.id, surfaceID: other))
+        notifier.setRunConsoleVisible(true, id: run)
+        XCTAssertEqual(notifier.unreadTerminalSurfaceIDs, [other])
+        notifier.notifyTerminalBell(source: source)
+        XCTAssertEqual(center.requests.count, 2)
+        notifier.setRunConsoleVisible(false, id: run)
+        notifier.notifyTerminalBell(source: source)
+        XCTAssertEqual(center.requests.count, 3)
+    }
+
+    func testReadingAgentKeepsOtherTabAlertsUntilReadOrMuted() throws {
+        let ws = Workstream(name: "tabs")
+        let project = Project(name: "Dockyard", directory: "/tmp/dockyard", workstreams: [ws])
+        let first = UUID()
+        let second = UUID()
+        let (notifier, center, banner) = makeNotifier(projects: [project], applicationIsActive: { true })
+        for id in [first, second] {
+            notifier.notifyTerminalBell(source: .workstreamTerminal(workstreamID: ws.id, surfaceID: id))
+        }
+        XCTAssertEqual(center.requests.count, 2)
+        notifier.setAgentVisible(true, for: ws.id)
+        XCTAssertTrue(center.removedIdentifiers.isEmpty)
+        XCTAssertTrue(banner.dismissedSurfaceIDs.isEmpty)
+        XCTAssertEqual(notifier.unreadTerminalSurfaceIDs, [first, second])
+        notifier.setVisibleMainWindowSurfaces([first], ownerID: ws.id)
+        let firstIdentifier = try XCTUnwrap(center.requests.first?.identifier)
+        XCTAssertEqual(center.removedIdentifiers, [firstIdentifier])
+        XCTAssertEqual(banner.dismissedSurfaceIDs, [first])
+        XCTAssertEqual(notifier.unreadTerminalSurfaceIDs, [second])
+        notifier.setMuted(true, for: ws.id)
+        XCTAssertEqual(center.removedIdentifiers, center.requests.map(\.identifier))
+        XCTAssertEqual(banner.dismissedSurfaceIDs, [first, second])
+        XCTAssertTrue(notifier.unreadTerminalSurfaceIDs.isEmpty)
+    }
+
+    func testSystemTerminalSoundRequiresBothSwitchesAndHonorsGlobalOff() throws {
+        let (notifier, center, _) = makeNotifier(projects: [])
+        func emit() {
+            notifier.notifyTerminalBell(source: .floatingTerminal(surfaceID: UUID()))
+        }
+        emit()
+        XCTAssertNil(try XCTUnwrap(center.requests.last).content.sound)
+        defaults.set(true, forKey: DesktopNotificationPreferences.terminalAlertSoundKey)
+        emit()
+        XCTAssertNotNil(try XCTUnwrap(center.requests.last).content.sound)
+        defaults.set(false, forKey: DesktopNotificationPreferences.soundKey)
+        emit()
+        XCTAssertNil(try XCTUnwrap(center.requests.last).content.sound)
+        defaults.set(DesktopNotificationMode.off.rawValue, forKey: DesktopNotificationPreferences.modeKey)
+        emit()
+        XCTAssertEqual(center.requests.count, 3)
+    }
+
+    func testLateSystemFailureCannotSoundAfterTabWasReadOrClosed() async {
+        let center = AgentNotificationCenterStub()
+        center.nextError = NSError(domain: UNErrorDomain, code: UNError.Code.notificationsNotAllowed.rawValue)
+        var plays = 0
+        let tab = UUID()
+        defaults.set(true, forKey: DesktopNotificationPreferences.terminalAlertSoundKey)
+        let (notifier, _, banner) = makeNotifier(center: center, projects: [], onSound: { plays += 1 })
+        notifier.notifyTerminalBell(source: .floatingTerminal(surfaceID: tab))
+        notifier.clearSurfaceNotifications(for: tab)
+        await Task.yield()
+        await Task.yield()
+        XCTAssertEqual(center.requests.count, 1)
+        XCTAssertTrue(banner.presentedItems.isEmpty)
+        XCTAssertEqual(plays, 0)
+    }
+
+    func testTerminalPayloadsRoundTripAndRejectMalformedValues() {
+        let wsID = UUID()
+        let projectID = UUID()
+        let surfaceID = UUID()
+        let eventID = UUID()
+
+        let targets: [AttentionNotificationTarget] = [
+            .workstreamAgent(workstreamID: wsID),
+            .workstreamTerminal(workstreamID: wsID, surfaceID: surfaceID),
+            .projectTerminal(projectID: projectID, surfaceID: surfaceID),
+            .floatingTerminal(surfaceID: surfaceID),
+        ]
+
+        for target in targets {
+            let payload = AgentAttentionPayload(target: target, eventID: eventID)
+            XCTAssertEqual(AgentAttentionPayload(notificationUserInfo: payload.notificationUserInfo), payload)
+        }
+
+        XCTAssertNil(AgentAttentionPayload(notificationUserInfo: [
+            "kind": AgentAttentionPayload.kind,
+            "targetKind": "unknown-kind",
+            "surfaceID": surfaceID.uuidString,
+            "eventID": eventID.uuidString,
+        ]))
+        XCTAssertNil(AgentAttentionPayload(notificationUserInfo: [
+            "kind": AgentAttentionPayload.kind,
+            "targetKind": "floating-terminal",
+            "eventID": eventID.uuidString,
+        ]))
+    }
 }
 
 @MainActor
@@ -697,6 +1116,7 @@ private final class AgentNotificationCenterStub: AgentNotificationRequestAdding 
 private final class FloatingBannerPresenterStub: DesktopNotificationBannerPresenting {
     private(set) var presentedItems: [DesktopNotificationBannerItem] = []
     private(set) var dismissedWorkstreamIDs: [UUID] = []
+    private(set) var dismissedSurfaceIDs: [UUID] = []
 
     func present(_ item: DesktopNotificationBannerItem, onActivate _: @escaping @MainActor () -> Void) {
         presentedItems.append(item)
@@ -704,5 +1124,9 @@ private final class FloatingBannerPresenterStub: DesktopNotificationBannerPresen
 
     func dismiss(workstreamID: UUID) {
         dismissedWorkstreamIDs.append(workstreamID)
+    }
+
+    func dismiss(surfaceID: UUID) {
+        dismissedSurfaceIDs.append(surfaceID)
     }
 }

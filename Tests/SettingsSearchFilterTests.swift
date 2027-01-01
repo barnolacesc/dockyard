@@ -264,6 +264,19 @@ final class SettingsSearchFilterTests: XCTestCase {
 
         let filterTest = SettingsFilter(query: "Send Test")
         XCTAssertTrue(filterTest.matches(item: .notificationsSystemStatus))
+
+        let filterTerminalAlerts = SettingsFilter(query: "floating window")
+        XCTAssertTrue(filterTerminalAlerts.matches(section: .notifications))
+        XCTAssertTrue(filterTerminalAlerts.matches(item: .notificationsTerminalAlerts))
+
+        let filterTerminalAlertsCA = SettingsFilter(query: "finestra flotant")
+        XCTAssertTrue(filterTerminalAlertsCA.matches(item: .notificationsTerminalAlerts))
+
+        let filterTerminalSound = SettingsFilter(query: "terminal sound")
+        XCTAssertTrue(filterTerminalSound.matches(item: .notificationsTerminalAlertSound))
+
+        let filterTerminalSoundCA = SettingsFilter(query: "so dels avisos de terminal")
+        XCTAssertTrue(filterTerminalSoundCA.matches(item: .notificationsTerminalAlertSound))
     }
 
     func testMobileCompanionQuickPromptsMatchesKeywords() {

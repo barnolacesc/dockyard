@@ -1249,3 +1249,19 @@
 "Allow control" = "Allow control";
 "Return to agent" = "Return to agent";
 "Agent in control" = "Agent in control";
+
+/* Terminal & Floating Window Alerts */
+"Terminal and floating window alerts" = "Terminal and floating window alerts";
+"Show alerts from background terminals in workstreams, projects, and the floating window." = "Show alerts from background terminals in workstreams, projects, and the floating window.";
+"Play sound for terminal alerts" = "Play sound for terminal alerts";
+"Terminal alerts are silent by default. To hear them, also enable “Play notification sound”." = "Terminal alerts are silent by default. To hear them, also enable “Play notification sound”.";
+"“%@” needs your attention." = "“%@” needs your attention.";
+"Project terminal alert in “%@”." = "Project terminal alert in “%@”.";
+"Project terminal needs your attention in “%@”." = "Project terminal needs your attention in “%@”.";
+"Global Terminal alert." = "Global Terminal alert.";
+"Global Terminal needs your attention." = "Global Terminal needs your attention.";
+"Rename Tab" = "Rename Tab";
+"Go straight to the terminal that sent an alert" = "Go straight to the terminal that sent an alert";
+"Click a notification to return to the exact tab in a workstream, project, or floating window. Terminal alerts are silent by default." = "Click a notification to return to the exact tab in a workstream, project, or floating window. Terminal alerts are silent by default.";
+"Rename floating terminal tabs" = "Rename floating terminal tabs";
+"Double-click a tab or choose Rename Tab from its menu. Dockyard remembers the name after a restart and shows it in notifications." = "Double-click a tab or choose Rename Tab from its menu. Dockyard remembers the name after a restart and shows it in notifications.";

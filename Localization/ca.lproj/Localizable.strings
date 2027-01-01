@@ -1249,3 +1249,19 @@
 "Allow control" = "Permet el control";
 "Return to agent" = "Retorna el control a l’agent";
 "Agent in control" = "L’agent té el control";
+
+/* Terminal & Floating Window Alerts */
+"Terminal and floating window alerts" = "Avisos dels terminals i de la finestra flotant";
+"Show alerts from background terminals in workstreams, projects, and the floating window." = "Mostra els avisos dels terminals en segon pla dels workstreams, dels projectes i de la finestra flotant.";
+"Play sound for terminal alerts" = "Reprodueix so per als avisos de terminal";
+"Terminal alerts are silent by default. To hear them, also enable “Play notification sound”." = "Els avisos dels terminals són silenciosos per defecte. Per sentir-los, activa també «Reprodueix el so de notificació».";
+"“%@” needs your attention." = "«%@» necessita la teva atenció.";
+"Project terminal alert in “%@”." = "Avís del terminal del projecte «%@».";
+"Project terminal needs your attention in “%@”." = "El terminal del projecte «%@» necessita la teva atenció.";
+"Global Terminal alert." = "Avís del terminal global.";
+"Global Terminal needs your attention." = "El terminal global necessita la teva atenció.";
+"Rename Tab" = "Reanomena la pestanya";
+"Go straight to the terminal that sent an alert" = "Ves al terminal que ha enviat un avís";
+"Click a notification to return to the exact tab in a workstream, project, or floating window. Terminal alerts are silent by default." = "Fes clic en una notificació per tornar a la pestanya que ha enviat l’avís, sigui en un workstream, un projecte o la finestra flotant. Els avisos dels terminals són silenciosos per defecte.";
+"Rename floating terminal tabs" = "Reanomena les pestanyes de la finestra flotant";
+"Double-click a tab or choose Rename Tab from its menu. Dockyard remembers the name after a restart and shows it in notifications." = "Fes doble clic en una pestanya o tria «Reanomena la pestanya» al menú contextual. Dockyard conserva el nom quan reinicies i el mostra a les notificacions.";

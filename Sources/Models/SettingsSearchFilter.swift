@@ -103,6 +103,8 @@ public enum SettingsItemID: String, CaseIterable, Sendable {
     case notificationsTriggerMode
     case notificationsDelivery
     case notificationsSound
+    case notificationsTerminalAlerts
+    case notificationsTerminalAlertSound
     case notificationsDockBounce
     case notificationsDockBadge
     case notificationsSystemStatus
@@ -232,6 +234,8 @@ public enum SettingsSearchRegistry {
             .notificationsTriggerMode,
             .notificationsDelivery,
             .notificationsSound,
+            .notificationsTerminalAlerts,
+            .notificationsTerminalAlertSound,
             .notificationsDockBounce,
             .notificationsDockBadge,
             .notificationsSystemStatus,
@@ -495,6 +499,22 @@ public enum SettingsSearchRegistry {
             description: "Play a subtle chime when a workstream sends a desktop notification.",
             options: ["Sound", "Chime", "So"],
             keywords: ["sound", "audio", "chime", "bell", "mute", "silent", "so", "timbre"]
+        ),
+        .notificationsTerminalAlerts: SettingsItemDefinition(
+            id: .notificationsTerminalAlerts,
+            section: .notifications,
+            title: "Terminal and floating window alerts",
+            description: "Show alerts from background terminals in workstreams, projects, and the floating window.",
+            options: ["Terminal", "Floating window", "Project terminal", "Finestra flotant", "Sub-terminals"],
+            keywords: ["terminal alerts", "floating window", "global terminal", "sub-terminal", "project terminal", "bell", "osc", "avisos de terminal", "finestra flotant", "terminal global", "subterminals"]
+        ),
+        .notificationsTerminalAlertSound: SettingsItemDefinition(
+            id: .notificationsTerminalAlertSound,
+            section: .notifications,
+            title: "Play sound for terminal alerts",
+            description: "Terminal alerts are silent by default. To hear them, also enable “Play notification sound”.",
+            options: ["Sound", "Chime", "Silent", "So", "Silenci"],
+            keywords: ["terminal sound", "floating window sound", "chime", "bell sound", "mute", "silent", "opt-in", "so dels avisos de terminal", "finestra flotant", "timbre"]
         ),
         .notificationsDockBounce: SettingsItemDefinition(
             id: .notificationsDockBounce,

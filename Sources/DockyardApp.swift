@@ -149,10 +149,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     nonisolated func userNotificationCenter(
         _: UNUserNotificationCenter,
-        willPresent _: UNNotification,
+        willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        completionHandler([.banner, .list, .sound])
+        var options: UNNotificationPresentationOptions = [.banner, .list]
+        if notification.request.content.sound != nil {
+            options.insert(.sound)
+        }
+        completionHandler(options)
     }
 
     nonisolated func userNotificationCenter(
@@ -171,8 +175,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
         Task { @MainActor in
             if let payload {
-                AgentAttentionNotifier.shared.clearWorkstreamNotifications(for: payload.workstreamID)
-                DockyardWindowActivator.openWorkstream(payload.workstreamID, eventID: payload.eventID)
+                switch payload.target {
+                case let .workstreamAgent(workstreamID):
+                    AgentAttentionNotifier.shared.clearWorkstreamNotifications(for: workstreamID)
+                case let .workstreamTerminal(_, surfaceID),
+                     let .projectTerminal(_, surfaceID),
+                     let .floatingTerminal(surfaceID):
+                    AgentAttentionNotifier.shared.clearSurfaceNotifications(for: surfaceID)
+                }
+                DockyardWindowActivator.open(payload)
             } else {
                 DockyardWindowActivator.activateMainWindow()
             }

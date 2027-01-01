@@ -754,18 +754,49 @@ struct ContentView: View {
                     selection = .project(project.id)
                 }
             }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { event in
+                guard let window = event.object as? NSWindow, window === DockyardWindowActivator.mainWindow() else { return }
+                AgentAttentionNotifier.shared.clearFocusedMainWindowAlerts()
+            }
             .onReceive(NotificationCenter.default.publisher(for: .openAgentAttention)) { notification in
                 guard let payload = notification.object as? AgentAttentionPayload else { return }
-                AgentAttentionNotifier.shared.clearWorkstreamNotifications(for: payload.workstreamID)
-                guard projects.contains(where: {
-                    $0.workstreams.contains(where: { $0.id == payload.workstreamID })
-                }) else {
-                    selection = .attention
-                    return
-                }
-                selection = .workstream(payload.workstreamID)
-                DispatchQueue.main.async {
-                    NotificationCenter.default.post(name: .focusAgent, object: nil)
+                switch payload.target {
+                case let .workstreamAgent(workstreamID):
+                    AgentAttentionNotifier.shared.clearWorkstreamNotifications(for: workstreamID)
+                    guard projects.contains(where: {
+                        $0.workstreams.contains(where: { $0.id == workstreamID })
+                    }) else {
+                        selection = .attention
+                        return
+                    }
+                    selection = .workstream(workstreamID)
+                    DispatchQueue.main.async {
+                        NotificationCenter.default.post(name: .focusAgent, object: nil)
+                    }
+                case let .workstreamTerminal(workstreamID, surfaceID):
+                    AgentAttentionNotifier.shared.clearSurfaceNotifications(for: surfaceID)
+                    guard projects.contains(where: {
+                        $0.workstreams.contains(where: { $0.id == workstreamID })
+                    }) else {
+                        selection = .attention
+                        return
+                    }
+                    if surfaceCache.requestTerminalAlert(surfaceID, in: workstreamID) {
+                        selection = .workstream(workstreamID)
+                    }
+                case let .projectTerminal(projectID, surfaceID):
+                    AgentAttentionNotifier.shared.clearSurfaceNotifications(for: surfaceID)
+                    guard projects.contains(where: { $0.id == projectID }) else {
+                        selection = .attention
+                        return
+                    }
+                    guard projectTerminals.openIDs.contains(projectID),
+                          ProjectTerminal.surfaceID(for: projectID) == surfaceID else { return }
+                    selection = .project(projectID)
+                    projectTerminals.select(.terminal, for: projectID)
+                case let .floatingTerminal(surfaceID):
+                    AgentAttentionNotifier.shared.clearSurfaceNotifications(for: surfaceID)
+                    GlobalTerminalWindowController.shared.focusTab(surfaceID)
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: .jumpToNextAttention)) { _ in
