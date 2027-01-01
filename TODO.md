@@ -23,6 +23,8 @@
 
 ## Bugs
 
+- [ ] Match pull requests by head repository and branch so a fork using the same branch name cannot mask a merged local PR. Cover the #289 and #318 case.
+- [ ] Keep the running app’s CLI socket and saved workstreams intact if a second copy of Dockyard starts or quits. Check that closing a workstream in one window cannot make it reappear in another.
 - [ ] Fix `dy workstream message` reporting `target_is_shell` for Dockyard’s own Codex launcher when a shell supervises a foreground Codex child. Verify the child’s session and working directory before delivery. Keep plain shells protected.
 - [ ] Investigate why removing the selected Antigravity workstream with Cmd+Shift+W can leave a newly created tmux session for the removed workstream. Confirm that sidebar removal and CLI closure both stop the agent.
 - [x] Codex workstream isolation: resume only the thread reported by the workstream's lifecycle hooks; new and legacy workstreams start fresh. Stop registered owned process trees and revoke respawn eligibility on removal.
