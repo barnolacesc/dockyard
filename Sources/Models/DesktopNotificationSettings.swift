@@ -128,11 +128,66 @@ enum DesktopNotificationDeliveryResult: Equatable, Sendable {
     case suppressed
 }
 
+/// Navigation target encoded in desktop notifications and floating banners.
+enum AttentionNotificationTarget: Equatable {
+    case workstreamAgent(workstreamID: UUID)
+    case workstreamTerminal(workstreamID: UUID, surfaceID: UUID)
+    case projectTerminal(projectID: UUID, surfaceID: UUID)
+    case floatingTerminal(surfaceID: UUID)
+
+    /// Preloaded, restored and respawned surfaces all use the same identifiers.
+    /// Ignore an unbound view instead of treating it as an audible agent event.
+    init?(ownerID: UUID?, surfaceID: UUID?) {
+        guard let ownerID, let surfaceID else { return nil }
+        if ownerID == GlobalTerminalState.globalWorkstreamID {
+            self = .floatingTerminal(surfaceID: surfaceID)
+        } else if surfaceID == ownerID {
+            self = .workstreamAgent(workstreamID: ownerID)
+        } else if surfaceID == ProjectTerminal.surfaceID(for: ownerID) {
+            self = .projectTerminal(projectID: ownerID, surfaceID: surfaceID)
+        } else {
+            self = .workstreamTerminal(workstreamID: ownerID, surfaceID: surfaceID)
+        }
+    }
+
+    var workstreamID: UUID? {
+        switch self {
+        case let .workstreamAgent(workstreamID),
+             let .workstreamTerminal(workstreamID, _):
+            workstreamID
+        case .projectTerminal, .floatingTerminal:
+            nil
+        }
+    }
+
+    var surfaceID: UUID? {
+        switch self {
+        case .workstreamAgent:
+            nil
+        case let .workstreamTerminal(_, surfaceID),
+             let .projectTerminal(_, surfaceID),
+             let .floatingTerminal(surfaceID):
+            surfaceID
+        }
+    }
+
+    var projectID: UUID? {
+        switch self {
+        case let .projectTerminal(projectID, _):
+            projectID
+        case .workstreamAgent, .workstreamTerminal, .floatingTerminal:
+            nil
+        }
+    }
+}
+
 /// Persisted UserDefaults storage for desktop notification preferences.
 enum DesktopNotificationPreferences {
     static let modeKey = "dockyard.desktopNotificationMode"
     static let deliveryKey = "dockyard.desktopNotificationDelivery"
     static let soundKey = "dockyard.desktopNotificationSound"
+    static let terminalAlertsKey = "dockyard.desktopNotificationTerminalAlerts"
+    static let terminalAlertSoundKey = "dockyard.desktopNotificationTerminalAlertSound"
     static let dockBounceKey = "dockyard.desktopNotificationDockBounce"
     static let dockBadgeKey = "dockyard.desktopNotificationDockBadge"
     static let mutedWorkstreamsKey = "dockyard.mutedWorkstreamIDs"
@@ -160,6 +215,19 @@ enum DesktopNotificationPreferences {
             return true
         }
         return defaults.bool(forKey: soundKey)
+    }
+
+    static func terminalAlertsEnabled(in defaults: UserDefaults = .standard) -> Bool {
+        if defaults.object(forKey: terminalAlertsKey) == nil {
+            return true
+        }
+        return defaults.bool(forKey: terminalAlertsKey)
+    }
+
+    /// Sound for non-agent terminal alerts (sub-terminals, project terminals, floating window tabs)
+    /// is intentionally off by default and requires explicit opt-in.
+    static func terminalAlertSoundEnabled(in defaults: UserDefaults = .standard) -> Bool {
+        soundEnabled(in: defaults) && defaults.bool(forKey: terminalAlertSoundKey)
     }
 
     static func dockBounceEnabled(in defaults: UserDefaults = .standard) -> Bool {
@@ -191,6 +259,7 @@ enum DesktopNotificationPreferences {
 struct DesktopNotificationBannerItem: Identifiable, Equatable, Sendable {
     let id: UUID
     let workstreamID: UUID?
+    let target: AttentionNotificationTarget?
     let projectName: String
     let projectColor: ProjectColor?
     let workstreamName: String
@@ -200,9 +269,14 @@ struct DesktopNotificationBannerItem: Identifiable, Equatable, Sendable {
     let codingCLI: CodingCLI?
     let createdAt: Date
 
+    var surfaceID: UUID? {
+        target?.surfaceID
+    }
+
     init(
         id: UUID = UUID(),
         workstreamID: UUID?,
+        target: AttentionNotificationTarget? = nil,
         projectName: String,
         projectColor: ProjectColor? = nil,
         workstreamName: String,
@@ -214,6 +288,7 @@ struct DesktopNotificationBannerItem: Identifiable, Equatable, Sendable {
     ) {
         self.id = id
         self.workstreamID = workstreamID
+        self.target = target
         self.projectName = projectName
         self.projectColor = projectColor
         self.workstreamName = workstreamName
@@ -229,4 +304,9 @@ struct DesktopNotificationBannerItem: Identifiable, Equatable, Sendable {
 protocol DesktopNotificationBannerPresenting: AnyObject {
     func present(_ item: DesktopNotificationBannerItem, onActivate: @escaping @MainActor () -> Void)
     func dismiss(workstreamID: UUID)
+    func dismiss(surfaceID: UUID)
+}
+
+extension DesktopNotificationBannerPresenting {
+    func dismiss(surfaceID _: UUID) {}
 }

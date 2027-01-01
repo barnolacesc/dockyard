@@ -85,6 +85,18 @@ enum DockyardWindowActivator {
         NotificationCenter.default.post(name: .openAgentAttention, object: payload)
     }
 
+    static func open(_ payload: AgentAttentionPayload) {
+        switch payload.target {
+        case let .workstreamAgent(workstreamID):
+            openWorkstream(workstreamID, eventID: payload.eventID)
+        case .workstreamTerminal, .projectTerminal:
+            activateMainWindow()
+            NotificationCenter.default.post(name: .openAgentAttention, object: payload)
+        case let .floatingTerminal(surfaceID):
+            GlobalTerminalWindowController.shared.focusTab(surfaceID)
+        }
+    }
+
     private static func isPrimaryWorkspaceWindow(_ window: NSWindow) -> Bool {
         guard !(window is NSPanel) else { return false }
         guard window.canBecomeMain else { return false }
@@ -125,30 +137,91 @@ final class DesktopNotificationSoundPlayer {
 struct AgentAttentionPayload: Equatable {
     static let kind = "agent-attention"
 
-    let workstreamID: UUID
+    let target: AttentionNotificationTarget
     let eventID: UUID
 
+    var workstreamID: UUID? {
+        target.workstreamID
+    }
+
     init(workstreamID: UUID, eventID: UUID) {
-        self.workstreamID = workstreamID
+        self.init(target: .workstreamAgent(workstreamID: workstreamID), eventID: eventID)
+    }
+
+    init(target: AttentionNotificationTarget, eventID: UUID) {
+        self.target = target
         self.eventID = eventID
     }
 
     init?(notificationUserInfo: [AnyHashable: Any]) {
         guard notificationUserInfo["kind"] as? String == Self.kind,
-              let workstreamString = notificationUserInfo["workstreamID"] as? String,
               let eventString = notificationUserInfo["eventID"] as? String,
-              let workstreamID = UUID(uuidString: workstreamString),
               let eventID = UUID(uuidString: eventString)
         else { return nil }
-        self.init(workstreamID: workstreamID, eventID: eventID)
+
+        let targetKind = notificationUserInfo["targetKind"] as? String
+        switch targetKind {
+        case nil, "workstream-agent":
+            guard let workstreamString = notificationUserInfo["workstreamID"] as? String,
+                  let workstreamID = UUID(uuidString: workstreamString)
+            else { return nil }
+            self.init(target: .workstreamAgent(workstreamID: workstreamID), eventID: eventID)
+        case "workstream-terminal":
+            guard let workstreamString = notificationUserInfo["workstreamID"] as? String,
+                  let workstreamID = UUID(uuidString: workstreamString),
+                  let surfaceString = notificationUserInfo["surfaceID"] as? String,
+                  let surfaceID = UUID(uuidString: surfaceString)
+            else { return nil }
+            self.init(target: .workstreamTerminal(workstreamID: workstreamID, surfaceID: surfaceID), eventID: eventID)
+        case "project-terminal":
+            guard let projectString = notificationUserInfo["projectID"] as? String,
+                  let projectID = UUID(uuidString: projectString),
+                  let surfaceString = notificationUserInfo["surfaceID"] as? String,
+                  let surfaceID = UUID(uuidString: surfaceString)
+            else { return nil }
+            self.init(target: .projectTerminal(projectID: projectID, surfaceID: surfaceID), eventID: eventID)
+        case "floating-terminal":
+            guard let surfaceString = notificationUserInfo["surfaceID"] as? String,
+                  let surfaceID = UUID(uuidString: surfaceString)
+            else { return nil }
+            self.init(target: .floatingTerminal(surfaceID: surfaceID), eventID: eventID)
+        default:
+            return nil
+        }
     }
 
     var notificationUserInfo: [AnyHashable: Any] {
-        [
-            "kind": Self.kind,
-            "workstreamID": workstreamID.uuidString.lowercased(),
-            "eventID": eventID.uuidString.lowercased(),
-        ]
+        switch target {
+        case let .workstreamAgent(workstreamID):
+            [
+                "kind": Self.kind,
+                "workstreamID": workstreamID.uuidString.lowercased(),
+                "eventID": eventID.uuidString.lowercased(),
+            ]
+        case let .workstreamTerminal(workstreamID, surfaceID):
+            [
+                "kind": Self.kind,
+                "targetKind": "workstream-terminal",
+                "workstreamID": workstreamID.uuidString.lowercased(),
+                "surfaceID": surfaceID.uuidString.lowercased(),
+                "eventID": eventID.uuidString.lowercased(),
+            ]
+        case let .projectTerminal(projectID, surfaceID):
+            [
+                "kind": Self.kind,
+                "targetKind": "project-terminal",
+                "projectID": projectID.uuidString.lowercased(),
+                "surfaceID": surfaceID.uuidString.lowercased(),
+                "eventID": eventID.uuidString.lowercased(),
+            ]
+        case let .floatingTerminal(surfaceID):
+            [
+                "kind": Self.kind,
+                "targetKind": "floating-terminal",
+                "surfaceID": surfaceID.uuidString.lowercased(),
+                "eventID": eventID.uuidString.lowercased(),
+            ]
+        }
     }
 }
 
@@ -158,12 +231,24 @@ final class AgentAttentionNotifier: ObservableObject {
 
     private static let idlePromptDedupWindow: TimeInterval = 120
     private static let terminalDedupWindow: TimeInterval = 5
+    private static let terminalAlertCooldown: TimeInterval = 3
     static let mobilePushIdleThresholdSeconds: TimeInterval = 45
 
     @Published private(set) var authorizationState: DesktopNotificationAuthorizationState
     @Published private(set) var lastTestResult: DesktopNotificationDeliveryResult?
     @Published private(set) var unreadCompletedWorkstreamIDs = Set<UUID>()
+    private struct PendingTerminalAlert {
+        let workstreamID: UUID?
+        let eventID: UUID
+        let sentAt: Date
+    }
+
+    @Published private var pendingTerminalAlerts: [UUID: PendingTerminalAlert] = [:]
     @Published private(set) var mutedWorkstreamIDs = Set<UUID>()
+
+    var unreadTerminalSurfaceIDs: Set<UUID> {
+        Set(pendingTerminalAlerts.keys)
+    }
 
     private let notificationCenter: AgentNotificationRequestAdding
     private let bannerPresenter: DesktopNotificationBannerPresenting
@@ -171,6 +256,12 @@ final class AgentAttentionNotifier: ObservableObject {
     private let taskDescriptionProvider: (String) -> String?
     private let applicationIsActive: () -> Bool
     private let mainWindowIsVisible: () -> Bool
+    private let mainWindowIsKey: () -> Bool
+    private let floatingFocusedSurfaceID: () -> UUID?
+    private let floatingTabTitleProvider: (UUID) -> String?
+    private let workstreamTabTitleProvider: (UUID, UUID) -> String?
+    private let projectTerminalTitleProvider: (UUID) -> String?
+    private let onTerminalAlert: @MainActor (AttentionNotificationTarget) -> Void
     private let defaults: UserDefaults
     private let playSound: () -> Void
     private let requestUserAttention: () -> Void
@@ -188,6 +279,9 @@ final class AgentAttentionNotifier: ObservableObject {
     private var stateCancellable: AnyCancellable?
 
     private var visibleAgentWorkstreamIDs = Set<UUID>()
+    private var visibleMainWindowSurfaceOwnerID: UUID?
+    private var visibleMainWindowSurfaceIDs = Set<UUID>()
+    private var visibleRunConsoleID: UUID?
     private var waitingWorkstreamIDs = Set<UUID>()
     private var deliveredIdentifiersByWorkstream: [UUID: Set<String>] = [:]
     private var lastHookNotificationAt: [UUID: Date] = [:]
@@ -202,6 +296,31 @@ final class AgentAttentionNotifier: ObservableObject {
         taskDescriptionProvider: @escaping (String) -> String? = { TaskDescriptionReader.read(for: $0) },
         applicationIsActive: @escaping () -> Bool = { NSApp.isActive },
         mainWindowIsVisible: @escaping () -> Bool = { DockyardWindowActivator.isMainWindowVisible() },
+        mainWindowIsKey: @escaping () -> Bool = { DockyardWindowActivator.mainWindow()?.isKeyWindow == true },
+        floatingFocusedSurfaceID: @escaping () -> UUID? = { GlobalTerminalWindowController.shared.focusedTabID },
+        floatingTabTitleProvider: @escaping (UUID) -> String? = { GlobalTerminalWindowController.shared.tabDisplayTitle(for: $0) },
+        workstreamTabTitleProvider: @escaping (UUID, UUID) -> String? = { wsID, surfaceID in
+            guard let cache = TerminalSurfaceCache.shared else { return nil }
+            if let tab = cache.terminalTab(for: surfaceID, in: wsID) { return tab.title }
+            return cache.hasSurface(for: surfaceID) ? NSLocalizedString("Run", comment: "") : nil
+        },
+        projectTerminalTitleProvider: @escaping (UUID) -> String? = { projectID in
+            TerminalSurfaceCache.shared?.projectTerminalInfo(for: projectID, isOpen: true)?.displayTitle
+        },
+        onTerminalAlert: @escaping @MainActor (AttentionNotificationTarget) -> Void = { source in
+            switch source {
+            case let .floatingTerminal(surfaceID):
+                GlobalTerminalWindowController.shared.markTabAlerted(surfaceID)
+            case let .workstreamTerminal(workstreamID, surfaceID):
+                NotificationCenter.default.post(
+                    name: .terminalSurfaceAlerted,
+                    object: workstreamID,
+                    userInfo: ["surfaceID": surfaceID]
+                )
+            case .workstreamAgent, .projectTerminal:
+                break
+            }
+        },
         defaults: UserDefaults = .standard,
         playSound: @escaping () -> Void = { DesktopNotificationSoundPlayer.shared.play() },
         requestUserAttention: @escaping () -> Void = {
@@ -237,6 +356,12 @@ final class AgentAttentionNotifier: ObservableObject {
         self.taskDescriptionProvider = taskDescriptionProvider
         self.applicationIsActive = applicationIsActive
         self.mainWindowIsVisible = mainWindowIsVisible
+        self.mainWindowIsKey = mainWindowIsKey
+        self.floatingFocusedSurfaceID = floatingFocusedSurfaceID
+        self.floatingTabTitleProvider = floatingTabTitleProvider
+        self.workstreamTabTitleProvider = workstreamTabTitleProvider
+        self.projectTerminalTitleProvider = projectTerminalTitleProvider
+        self.onTerminalAlert = onTerminalAlert
         self.defaults = defaults
         self.playSound = playSound
         self.requestUserAttention = requestUserAttention
@@ -304,6 +429,7 @@ final class AgentAttentionNotifier: ObservableObject {
             Task { @MainActor [weak self] in
                 self?.setReadMarker(nil, for: wsID)
                 self?.dismissNotifications(for: wsID)
+                self?.clearTerminalAlerts(in: wsID)
                 self?.syncDockBadge()
                 self?.lastMobileEventID.removeValue(forKey: wsID)
                 self?.lastCompletedNotificationAt.removeValue(forKey: wsID)
@@ -405,11 +531,63 @@ final class AgentAttentionNotifier: ObservableObject {
         }
     }
 
+    func setRunConsoleVisible(_ visible: Bool, id: UUID) {
+        if visible {
+            visibleRunConsoleID = id
+            if applicationIsActive() { clearSurfaceNotifications(for: id) }
+        } else if visibleRunConsoleID == id {
+            visibleRunConsoleID = nil
+        }
+    }
+
+    func setVisibleMainWindowSurfaces(_ surfaceIDs: Set<UUID>, ownerID: UUID) {
+        visibleMainWindowSurfaceOwnerID = ownerID
+        visibleMainWindowSurfaceIDs = surfaceIDs
+        clearFocusedMainWindowAlerts()
+    }
+
+    /// Switching from the floating panel to the workspace need not activate the app again.
+    func clearFocusedMainWindowAlerts() {
+        guard applicationIsActive(), mainWindowIsVisible(), mainWindowIsKey() else { return }
+        for surfaceID in visibleMainWindowSurfaceIDs {
+            clearSurfaceNotifications(for: surfaceID)
+        }
+    }
+
+    func clearVisibleMainWindowSurfaces(ownerID: UUID) {
+        guard visibleMainWindowSurfaceOwnerID == ownerID else { return }
+        visibleMainWindowSurfaceOwnerID = nil
+        visibleMainWindowSurfaceIDs.removeAll()
+    }
+
     func handleApplicationDidBecomeActive() {
         refreshAuthorizationState()
-        guard mainWindowIsVisible() else { return }
-        for workstreamID in visibleAgentWorkstreamIDs {
-            clearWorkstreamNotifications(for: workstreamID)
+        if mainWindowIsVisible() {
+            for workstreamID in visibleAgentWorkstreamIDs {
+                clearWorkstreamNotifications(for: workstreamID)
+            }
+        }
+        clearFocusedMainWindowAlerts()
+        if let visibleRunConsoleID { clearSurfaceNotifications(for: visibleRunConsoleID) }
+        if let floatingID = floatingFocusedSurfaceID() {
+            clearSurfaceNotifications(for: floatingID)
+        }
+    }
+
+    private static func terminalIdentifier(_ id: UUID) -> String {
+        "terminal-surface.\(id.uuidString.lowercased())"
+    }
+
+    func clearSurfaceNotifications(for surfaceID: UUID) {
+        guard pendingTerminalAlerts[surfaceID] != nil else { return }
+        pendingTerminalAlerts.removeValue(forKey: surfaceID)
+        bannerPresenter.dismiss(surfaceID: surfaceID)
+        notificationCenter.removeDeliveredNotifications(withIdentifiers: [Self.terminalIdentifier(surfaceID)])
+    }
+
+    private func clearTerminalAlerts(in workstreamID: UUID) {
+        for (id, alert) in pendingTerminalAlerts where alert.workstreamID == workstreamID {
+            clearSurfaceNotifications(for: id)
         }
     }
 
@@ -489,6 +667,7 @@ final class AgentAttentionNotifier: ObservableObject {
             mutedWorkstreamIDs.insert(workstreamID)
             // Silencing alerts does not acknowledge the current question.
             dismissNotifications(for: workstreamID)
+            clearTerminalAlerts(in: workstreamID)
         } else {
             mutedWorkstreamIDs.remove(workstreamID)
         }
@@ -681,81 +860,125 @@ final class AgentAttentionNotifier: ObservableObject {
 
     // MARK: - Terminal Notifications (OSC 9 / OSC 777 / Bell)
 
-    func notifyTerminalNotification(
-        workstreamID: UUID?,
-        title: String,
-        body: String
+    func notifyTerminalNotification(source: AttentionNotificationTarget, title: String, body: String) {
+        notifyTerminal(source, message: (title, body))
+    }
+
+    func notifyTerminalBell(source: AttentionNotificationTarget) {
+        notifyTerminal(source, message: nil)
+    }
+
+    /// One pending alert per non-agent tab. Some terminals emit both BEL and OSC
+    /// for the same event, in either order. Coalesce before touching UI or sound.
+    private func notifyTerminal(
+        _ source: AttentionNotificationTarget,
+        message: (title: String, body: String)?
     ) {
-        guard DesktopNotificationPreferences.mode(in: defaults) != .off else { return }
+        guard DesktopNotificationPreferences.mode(in: defaults) != .off,
+              !isSurfaceCurrentlyFocused(source) else { return }
+        if let wsID = source.workstreamID, isMuted(workstreamID: wsID) { return }
 
-        if let workstreamID {
-            if isMuted(workstreamID: workstreamID) { return }
-            if isAgentCurrentlyFocused(for: workstreamID) { return }
-            if hasRecentHookNotification(for: workstreamID) { return }
+        let now = nowProvider()
+        if let surfaceID = source.surfaceID {
+            guard DesktopNotificationPreferences.terminalAlertsEnabled(in: defaults) else { return }
+            if let last = pendingTerminalAlerts[surfaceID]?.sentAt,
+               (0 ..< Self.terminalAlertCooldown).contains(now.timeIntervalSince(last)) { return }
+        } else if let wsID = source.workstreamID {
+            // Preserve the Coding Agent's hook and waiting-state policy.
+            guard !hasRecentHookNotification(for: wsID) else { return }
+            if message == nil, agentStateProvider(wsID) == .waiting { return }
         }
 
-        let context = workstreamID.flatMap { workstreamContext(for: $0) }
-        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedBody = body.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        let resolvedTitle = !trimmedTitle.isEmpty
-            ? trimmedTitle
-            : (context?.projectName ?? AppConstants.appName)
-        let resolvedBody: String
-        if !trimmedBody.isEmpty {
-            resolvedBody = trimmedBody
-        } else if let context {
-            let format = NSLocalizedString(
-                "Terminal alert in “%@”.",
-                comment: "System notification shown when a terminal sends an alert without a message body"
-            )
-            resolvedBody = String(format: format, context.displayName)
-        } else {
-            resolvedBody = NSLocalizedString(
-                "Terminal alert",
-                comment: "Fallback system notification body for a terminal alert"
-            )
-        }
-
+        guard let context = terminalContext(for: source) else { return }
+        let title = nonemptyText(message?.title) ?? context.projectName
+        let body = nonemptyText(message?.body)
+            ?? terminalFallbackBody(for: source, context: context, isBell: message == nil)
         let eventID = UUID()
+        let identifier: String
+        if let surfaceID = source.surfaceID {
+            identifier = Self.terminalIdentifier(surfaceID)
+            pendingTerminalAlerts[surfaceID] = PendingTerminalAlert(
+                workstreamID: source.workstreamID, eventID: eventID, sentAt: now
+            )
+            onTerminalAlert(source)
+        } else {
+            let prefix = message == nil ? "terminal-bell" : "terminal-notification"
+            identifier = "\(prefix).\(eventID.uuidString.lowercased())"
+        }
         deliverNotification(
-            identifier: "terminal-notification.\(eventID.uuidString.lowercased())",
-            workstreamID: workstreamID,
+            identifier: identifier,
+            workstreamID: source.workstreamID,
+            target: source,
             eventID: eventID,
             context: context,
-            title: resolvedTitle,
-            body: resolvedBody,
+            title: title,
+            body: body,
             kind: .terminal
         )
     }
 
-    func notifyTerminalBell(workstreamID: UUID?) {
-        guard DesktopNotificationPreferences.mode(in: defaults) != .off else { return }
-        guard let workstreamID else { return }
-        guard !isMuted(workstreamID: workstreamID) else { return }
-        guard !isAgentCurrentlyFocused(for: workstreamID) else { return }
-        guard !hasRecentHookNotification(for: workstreamID) else { return }
-        // Avoid duplicating hook-based waiting notifications for hook-capable agents.
-        if agentStateProvider(workstreamID) == .waiting {
-            return
+    private func terminalContext(for source: AttentionNotificationTarget) -> WorkstreamNotificationContext? {
+        switch source {
+        case let .workstreamAgent(workstreamID):
+            return workstreamContext(for: workstreamID)
+        case let .workstreamTerminal(workstreamID, surfaceID):
+            guard let base = workstreamContext(for: workstreamID) else { return nil }
+            let tab = nonemptyText(workstreamTabTitleProvider(workstreamID, surfaceID))
+                ?? NSLocalizedString("Terminal", comment: "")
+            return WorkstreamNotificationContext(
+                projectName: base.projectName, projectColor: base.projectColor,
+                workstreamName: tab, displayName: "\(base.displayName) · \(tab)", codingCLI: nil
+            )
+        case let .projectTerminal(projectID, _):
+            guard let project = projectsProvider().first(where: { $0.id == projectID }) else { return nil }
+            let tab = nonemptyText(projectTerminalTitleProvider(projectID))
+                ?? NSLocalizedString("Terminal", comment: "")
+            return WorkstreamNotificationContext(
+                projectName: project.name, projectColor: project.color,
+                workstreamName: tab, displayName: tab, codingCLI: nil
+            )
+        case let .floatingTerminal(surfaceID):
+            let label = NSLocalizedString("Global Terminal", comment: "")
+            let tab = nonemptyText(floatingTabTitleProvider(surfaceID)) ?? label
+            return WorkstreamNotificationContext(
+                projectName: label, projectColor: nil,
+                workstreamName: tab, displayName: tab, codingCLI: nil
+            )
         }
+    }
 
-        guard let context = workstreamContext(for: workstreamID) else { return }
-        let format = NSLocalizedString(
-            "Terminal needs your attention in “%@”.",
-            comment: "System notification shown when a terminal bell fires in a workstream"
-        )
-        let body = String(format: format, context.displayName)
-        let eventID = UUID()
-        deliverNotification(
-            identifier: "terminal-bell.\(eventID.uuidString.lowercased())",
-            workstreamID: workstreamID,
-            eventID: eventID,
-            context: context,
-            title: context.projectName,
-            body: body,
-            kind: .terminal
-        )
+    private func terminalFallbackBody(
+        for source: AttentionNotificationTarget, context: WorkstreamNotificationContext, isBell: Bool
+    ) -> String {
+        let format: String
+        let label: String
+        switch source {
+        case .workstreamAgent:
+            format = isBell
+                ? NSLocalizedString("Terminal needs your attention in “%@”.", comment: "Coding Agent terminal bell")
+                : NSLocalizedString("Terminal alert in “%@”.", comment: "Coding Agent terminal alert")
+            label = context.displayName
+        case .projectTerminal:
+            format = isBell
+                ? NSLocalizedString("Project terminal needs your attention in “%@”.", comment: "Project terminal bell")
+                : NSLocalizedString("Project terminal alert in “%@”.", comment: "Project terminal alert")
+            label = context.projectName
+        case .floatingTerminal where context.displayName == context.projectName:
+            return isBell
+                ? NSLocalizedString("Global Terminal needs your attention.", comment: "Floating terminal bell")
+                : NSLocalizedString("Global Terminal alert.", comment: "Floating terminal alert")
+        case .floatingTerminal, .workstreamTerminal:
+            format = isBell
+                ? NSLocalizedString("“%@” needs your attention.", comment: "Named terminal tab bell")
+                : NSLocalizedString("Terminal alert in “%@”.", comment: "Named terminal tab alert")
+            label = context.workstreamName
+        }
+        return String(format: format, label)
+    }
+
+    private func nonemptyText(_ raw: String?) -> String? {
+        guard let text = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        return text
     }
 
     // MARK: - Test Notification
@@ -802,6 +1025,7 @@ final class AgentAttentionNotifier: ObservableObject {
     private func deliverNotification(
         identifier: String,
         workstreamID: UUID?,
+        target: AttentionNotificationTarget? = nil,
         eventID: UUID,
         context: WorkstreamNotificationContext?,
         title: String,
@@ -811,7 +1035,11 @@ final class AgentAttentionNotifier: ObservableObject {
         completion: (@MainActor (DesktopNotificationDeliveryResult) -> Void)? = nil
     ) {
         let delivery = DesktopNotificationPreferences.delivery(in: defaults)
-        let soundEnabled = DesktopNotificationPreferences.soundEnabled(in: defaults)
+        let resolvedTarget = target ?? workstreamID.map { .workstreamAgent(workstreamID: $0) }
+        let surfaceID = resolvedTarget?.surfaceID
+        let soundEnabled = surfaceID == nil
+            ? DesktopNotificationPreferences.soundEnabled(in: defaults)
+            : DesktopNotificationPreferences.terminalAlertSoundEnabled(in: defaults)
 
         if bounceDock,
            DesktopNotificationPreferences.dockBounceEnabled(in: defaults),
@@ -823,6 +1051,7 @@ final class AgentAttentionNotifier: ObservableObject {
         let bannerItem = DesktopNotificationBannerItem(
             id: eventID,
             workstreamID: workstreamID,
+            target: resolvedTarget,
             projectName: context?.projectName ?? title,
             projectColor: context?.projectColor,
             workstreamName: context?.displayName ?? "",
@@ -835,14 +1064,19 @@ final class AgentAttentionNotifier: ObservableObject {
 
         let presentFloatingBanner: @MainActor (String?) -> Void = { [weak self] fallbackReason in
             guard let self else { return }
+            // A failed system request can complete after the user visited or closed the tab.
+            if let surfaceID, pendingTerminalAlerts[surfaceID]?.eventID != eventID {
+                completion?(.suppressed)
+                return
+            }
             self.bannerPresenter.present(bannerItem) {
-                if let workstreamID {
-                    DockyardWindowActivator.openWorkstream(workstreamID, eventID: eventID)
+                if let resolvedTarget {
+                    DockyardWindowActivator.open(AgentAttentionPayload(target: resolvedTarget, eventID: eventID))
                 } else {
                     DockyardWindowActivator.activateMainWindow()
                 }
             }
-            if soundEnabled {
+            if soundEnabled, surfaceID == nil || DesktopNotificationPreferences.terminalAlertSoundEnabled(in: defaults) {
                 self.playSound()
             }
             completion?(.deliveredViaFloatingBanner(fallbackReason: fallbackReason))
@@ -879,15 +1113,17 @@ final class AgentAttentionNotifier: ObservableObject {
             content.subtitle = context.displayName
         }
         content.body = body
-        if let workstreamID {
-            content.threadIdentifier = workstreamID.uuidString.lowercased()
+        if let resolvedTarget {
+            content.threadIdentifier = (surfaceID ?? workstreamID ?? resolvedTarget.projectID)?.uuidString.lowercased() ?? identifier
             content.userInfo = AgentAttentionPayload(
-                workstreamID: workstreamID,
+                target: resolvedTarget,
                 eventID: eventID
             ).notificationUserInfo
         }
         if soundEnabled {
             content.sound = UNNotificationSound(named: UNNotificationSoundName("notification.wav"))
+        } else {
+            content.sound = nil
         }
         if kind == .waiting || kind == .error {
             content.interruptionLevel = .timeSensitive
@@ -901,7 +1137,8 @@ final class AgentAttentionNotifier: ObservableObject {
             trigger: nil
         )
 
-        if let workstreamID {
+        // Focusing an agent must not dismiss its sibling terminals.
+        if let workstreamID, surfaceID == nil {
             deliveredIdentifiersByWorkstream[workstreamID, default: []].insert(identifier)
         }
 
@@ -933,6 +1170,22 @@ final class AgentAttentionNotifier: ObservableObject {
 
     private func isAgentCurrentlyFocused(for workstreamID: UUID) -> Bool {
         applicationIsActive() && mainWindowIsVisible() && visibleAgentWorkstreamIDs.contains(workstreamID)
+    }
+
+    private func isSurfaceCurrentlyFocused(_ source: AttentionNotificationTarget) -> Bool {
+        switch source {
+        case let .workstreamAgent(workstreamID):
+            isAgentCurrentlyFocused(for: workstreamID)
+        case let .workstreamTerminal(_, surfaceID) where surfaceID == visibleRunConsoleID:
+            applicationIsActive()
+        case let .workstreamTerminal(_, surfaceID), let .projectTerminal(_, surfaceID):
+            applicationIsActive()
+                && mainWindowIsVisible()
+                && mainWindowIsKey()
+                && visibleMainWindowSurfaceIDs.contains(surfaceID)
+        case let .floatingTerminal(surfaceID):
+            applicationIsActive() && floatingFocusedSurfaceID() == surfaceID
+        }
     }
 
     private func hasRecentHookNotification(for workstreamID: UUID) -> Bool {

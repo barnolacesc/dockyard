@@ -200,6 +200,24 @@ tmux -L dockyard attach-session -t <session-name>
 
 Note that because keybindings are removed, you will need to detach with `tmux -L dockyard detach-client` from another terminal, or use the standard `kill-session` command.
 
+### Terminal alerts and floating tab names
+
+In **Settings → Notifications**, turn on **Terminal and floating window alerts** to see alerts from background terminals. Click a notification or banner to return to the tab that sent it. A dot marks tabs with unread alerts, including on the minimized floating window. Dockyard groups bursts of alerts from the same tab for three seconds.
+
+Terminal alerts are silent by default. To hear them, enable both **Play notification sound** and **Play sound for terminal alerts**. Coding Agent notifications keep their existing sound settings.
+
+Double-click a floating tab or choose **Rename Tab** from its context menu. Press Return to save, Escape to cancel, or clear the name to restore the default. Dockyard remembers custom names across restarts and uses them in notifications.
+
+A shell can send a terminal bell or an OSC 9 or OSC 777 notification. Tmux forwards the bell directly. For a message, use tmux passthrough inside a tmux pane. This example sends a single message from a background tab.
+
+```sh
+if [ -n "${TMUX:-}" ]; then
+  printf '\033Ptmux;\033\033]777;notify;Build;Finished\033\033\\\033\\'
+else
+  printf '\033]777;notify;Build;Finished\033\\'
+fi
+```
+
 ### Script Configuration
 
 Add a `.dockyard.json` to your project root to automate your workstream lifecycle. All fields are optional.

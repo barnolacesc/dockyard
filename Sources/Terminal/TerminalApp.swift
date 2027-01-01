@@ -111,20 +111,17 @@ private func handleTerminalAction(
         let notification = action.action.desktop_notification
         let title = notification.title.map { String(cString: $0) } ?? ""
         let body = notification.body.map { String(cString: $0) } ?? ""
-        let wsID = TerminalView.view(for: target.target.surface)?.workstreamID
-        Task { @MainActor in
-            AgentAttentionNotifier.shared.notifyTerminalNotification(
-                workstreamID: wsID,
-                title: title,
-                body: body
-            )
+        guard let view = TerminalView.view(for: target.target.surface) else { return false }
+        scheduleTerminalSurfaceAction(for: view) { live in
+            guard let source = AttentionNotificationTarget(ownerID: live.workstreamID, surfaceID: live.surfaceID) else { return }
+            AgentAttentionNotifier.shared.notifyTerminalNotification(source: source, title: title, body: body)
         }
         return true
     case GHOSTTY_ACTION_RING_BELL:
-        guard let view = TerminalView.view(for: target.target.surface),
-              let wsID = view.workstreamID else { return false }
-        Task { @MainActor in
-            AgentAttentionNotifier.shared.notifyTerminalBell(workstreamID: wsID)
+        guard let view = TerminalView.view(for: target.target.surface) else { return false }
+        scheduleTerminalSurfaceAction(for: view) { live in
+            guard let source = AttentionNotificationTarget(ownerID: live.workstreamID, surfaceID: live.surfaceID) else { return }
+            AgentAttentionNotifier.shared.notifyTerminalBell(source: source)
         }
         return true
     case GHOSTTY_ACTION_SHOW_CHILD_EXITED:

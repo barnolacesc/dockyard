@@ -44,6 +44,8 @@ struct SettingsView: View {
     @AppStorage(DesktopNotificationPreferences.modeKey) private var desktopNotificationMode: String = DesktopNotificationMode.all.rawValue
     @AppStorage(DesktopNotificationPreferences.deliveryKey) private var desktopNotificationDelivery: String = DesktopNotificationDelivery.automatic.rawValue
     @AppStorage(DesktopNotificationPreferences.soundKey) private var desktopNotificationSound: Bool = true
+    @AppStorage(DesktopNotificationPreferences.terminalAlertsKey) private var desktopNotificationTerminalAlerts: Bool = true
+    @AppStorage(DesktopNotificationPreferences.terminalAlertSoundKey) private var desktopNotificationTerminalAlertSound: Bool = false
     @AppStorage(DesktopNotificationPreferences.dockBounceKey) private var desktopNotificationDockBounce: Bool = true
     @AppStorage(DesktopNotificationPreferences.dockBadgeKey) private var desktopNotificationDockBadge: Bool = true
     @AppStorage(CaffeinateMode.storageKey) private var caffeinateMode: String = CaffeinateMode.off.rawValue
@@ -505,6 +507,24 @@ struct SettingsView: View {
                             description: "Play a subtle chime when a workstream sends a desktop notification."
                         )
                         .disabled(selectedNotificationMode == .off)
+                    }
+
+                    if filter.matches(item: .notificationsTerminalAlerts) {
+                        SettingToggle(
+                            "Terminal and floating window alerts",
+                            isOn: $desktopNotificationTerminalAlerts,
+                            description: "Show alerts from background terminals in workstreams, projects, and the floating window."
+                        )
+                        .disabled(selectedNotificationMode == .off)
+                    }
+
+                    if filter.matches(item: .notificationsTerminalAlertSound) {
+                        SettingToggle(
+                            "Play sound for terminal alerts",
+                            isOn: $desktopNotificationTerminalAlertSound,
+                            description: "Terminal alerts are silent by default. To hear them, also enable “Play notification sound”."
+                        )
+                        .disabled(selectedNotificationMode == .off || !desktopNotificationTerminalAlerts || !desktopNotificationSound)
                     }
 
                     if filter.matches(item: .notificationsDockBounce) {

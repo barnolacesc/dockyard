@@ -33,11 +33,12 @@ struct EnvironmentTabView: View {
     @EnvironmentObject var surfaceCache: TerminalSurfaceCache
     @EnvironmentObject var appEnv: AppEnvironment
     @State private var runGeneration = 0
+    @State private var revealedConsoleID: UUID?
     @State private var runRestarting = false
     @State private var showScriptApproval = false
 
     private var runID: UUID {
-        derivedUUID(from: workstreamID, salt: "env-run-\(runGeneration)")
+        revealedConsoleID ?? derivedUUID(from: workstreamID, salt: "env-run-\(runGeneration)")
     }
 
     var body: some View {
@@ -70,6 +71,12 @@ struct EnvironmentTabView: View {
             }
             .onAppear {
                 restoreRunState()
+            }
+            .onChange(of: surfaceCache.requestedRunConsole[workstreamID], initial: true) { _, requested in
+                guard requested != nil, let id = surfaceCache.consumeRunConsoleRequest(for: workstreamID),
+                      surfaceCache.existingRunConsole(id, in: workstreamID) != nil else { return }
+                revealedConsoleID = id
+                isExpanded = true
             }
             .sheet(isPresented: $showScriptApproval) {
                 ScriptApprovalSheet(
@@ -167,15 +174,27 @@ struct EnvironmentTabView: View {
 
                 if let script = scriptConfig.run {
                     if runStarted && !runRestarting {
-                        SingleTerminalView(
-                            surfaceID: runID,
-                            workstreamID: workstreamID,
-                            workingDirectory: workingDirectory,
-                            command: envCommand(script: script, role: "run"),
-                            isFocused: false,
-                            environmentVars: environmentVars
-                        )
+                        Group {
+                            if let revealedConsoleID {
+                                GeometryReader { proxy in
+                                    TerminalSurfaceHost(size: proxy.size, focus: .onAttach) {
+                                        surfaceCache.existingRunConsole(revealedConsoleID, in: workstreamID)
+                                    }
+                                }
+                            } else {
+                                SingleTerminalView(
+                                    surfaceID: runID,
+                                    workstreamID: workstreamID,
+                                    workingDirectory: workingDirectory,
+                                    command: envCommand(script: script, role: "run"),
+                                    isFocused: false,
+                                    environmentVars: environmentVars
+                                )
+                            }
+                        }
                         .id(runID)
+                        .onAppear { [runID] in AgentAttentionNotifier.shared.setRunConsoleVisible(true, id: runID) }
+                        .onDisappear { [runID] in AgentAttentionNotifier.shared.setRunConsoleVisible(false, id: runID) }
                     } else if !runStarted {
                         VStack(spacing: 12) {
                             Button(action: {
@@ -341,6 +360,7 @@ struct EnvironmentTabView: View {
     private func stopRun() {
         killTmuxSession(role: "run")
         surfaceCache.removeSurface(for: runID)
+        revealedConsoleID = nil
         runStoppedManually = true
         runStarted = false
         runGeneration += 1
@@ -349,6 +369,7 @@ struct EnvironmentTabView: View {
     private func restartRun() {
         killTmuxSession(role: "run")
         surfaceCache.removeSurface(for: runID)
+        revealedConsoleID = nil
         runStoppedManually = false
         runRestarting = true
         runStarted = false

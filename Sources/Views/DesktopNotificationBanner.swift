@@ -54,8 +54,13 @@ final class DesktopNotificationBannerController: ObservableObject, DesktopNotifi
     func present(_ item: DesktopNotificationBannerItem, onActivate: @escaping @MainActor () -> Void) {
         guard !isRunningXCTest() else { return }
 
-        if let workstreamID = item.workstreamID {
-            let duplicateIDs = entries.filter { $0.item.workstreamID == workstreamID }.map(\.id)
+        if let surfaceID = item.surfaceID {
+            let duplicateIDs = entries.filter { $0.item.surfaceID == surfaceID }.map(\.id)
+            for duplicateID in duplicateIDs {
+                removeState(for: duplicateID)
+            }
+        } else if let workstreamID = item.workstreamID {
+            let duplicateIDs = entries.filter { $0.item.surfaceID == nil && $0.item.workstreamID == workstreamID }.map(\.id)
             for duplicateID in duplicateIDs {
                 removeState(for: duplicateID)
             }
@@ -82,7 +87,22 @@ final class DesktopNotificationBannerController: ObservableObject, DesktopNotifi
     }
 
     func dismiss(workstreamID: UUID) {
-        let matchingIDs = entries.filter { $0.item.workstreamID == workstreamID }.map(\.id)
+        let matchingIDs = entries.filter {
+            $0.item.workstreamID == workstreamID && $0.item.surfaceID == nil
+        }.map(\.id)
+        guard !matchingIDs.isEmpty else { return }
+        for id in matchingIDs {
+            removeState(for: id)
+        }
+        if entries.isEmpty {
+            panel?.orderOut(nil)
+        } else {
+            ensurePanelAndPosition()
+        }
+    }
+
+    func dismiss(surfaceID: UUID) {
+        let matchingIDs = entries.filter { $0.item.surfaceID == surfaceID }.map(\.id)
         guard !matchingIDs.isEmpty else { return }
         for id in matchingIDs {
             removeState(for: id)
@@ -230,7 +250,7 @@ private struct DesktopNotificationCardView: View {
     }
 
     private var actionLabel: LocalizedStringKey {
-        item.workstreamID != nil ? "Open" : "Show"
+        (item.workstreamID != nil || item.target != nil) ? "Open" : "Show"
     }
 
     var body: some View {

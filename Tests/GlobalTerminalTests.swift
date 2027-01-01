@@ -972,4 +972,129 @@ final class GlobalTerminalTests: XCTestCase {
         panel.isFloatingPanel = true
         XCTAssertFalse(panel.hidesOnDeactivate, "isFloatingPanel mutation must not re-enable hidesOnDeactivate")
     }
+
+    // MARK: - Tab Rename & Alert Badge Tests
+
+    @MainActor
+    func testClickOnMinimizedAlertOnlyAcknowledgesTheTargetAndNeverReopensClosedShells() throws {
+        let state = GlobalTerminalState(userDefaults: testDefaults)
+        state.open()
+        let first = try XCTUnwrap(state.activeTabID)
+        let second = state.addNewTab()
+        state.minimize()
+        state.markTabAlerted(first)
+        state.markTabAlerted(second)
+        XCTAssertTrue(state.revealTabForAlert(first))
+        XCTAssertFalse(state.isMinimized)
+        XCTAssertEqual(state.activeTabID, first)
+        XCTAssertEqual(state.alertedTabIDs, [second])
+        state.closeTab(first)
+        state.minimize()
+        XCTAssertFalse(state.revealTabForAlert(first))
+        XCTAssertTrue(state.isMinimized)
+        XCTAssertEqual(state.activeTabID, second)
+        state.close()
+        XCTAssertFalse(state.revealTabForAlert(second))
+        XCTAssertTrue(state.tabs.isEmpty)
+        XCTAssertFalse(state.isOpen)
+    }
+
+    @MainActor
+    func testTerminalAlertNavigationUsesTheSavedTabAndNeverTargetsANativeBrowser() {
+        let cache = TerminalSurfaceCache()
+        let owner = UUID()
+        let terminal = UUID()
+        let agentBrowser = UUID()
+        let browser = UUID()
+        let snapshot = WorkspaceTabSnapshot(
+            tabs: [.agent, .terminal(terminal), .agentBrowser(agentBrowser), .browser(browser)],
+            terminalCount: 1, browserCount: 2, activeTab: .agent, browserTitles: [:],
+            terminalTitles: [terminal: "Logs"], runStarted: false, runStoppedManually: false
+        )
+        cache.saveTabSnapshot(for: owner, snapshot: snapshot)
+        XCTAssertEqual(cache.terminalTab(for: terminal, in: owner)?.title, "Logs")
+        XCTAssertEqual(cache.terminalTab(for: terminal, in: owner)?.tab, .terminal(terminal))
+        XCTAssertEqual(cache.terminalTab(for: agentBrowser, in: owner)?.tab, .agentBrowser(agentBrowser))
+        XCTAssertNil(cache.terminalTab(for: browser, in: owner))
+        XCTAssertNil(cache.terminalTab(for: terminal, in: UUID()))
+
+        // A saved layout alone must never recreate a terminal or run a command.
+        XCTAssertFalse(cache.requestTerminalAlert(terminal, in: owner))
+        XCTAssertFalse(cache.requestTerminalAlert(derivedUUID(from: owner, salt: "env-run-0"), in: owner))
+        XCTAssertNil(cache.pendingActiveTab(for: owner))
+        XCTAssertNil(cache.consumeRunConsoleRequest(for: owner))
+    }
+
+    @MainActor
+    func testRenameTabTrimsPersistsAndResetsWhenEmpty() {
+        let state = GlobalTerminalState(userDefaults: testDefaults)
+        state.open()
+        let firstID = state.tabs[0]
+        XCTAssertEqual(state.displayTitle(for: firstID), NSLocalizedString("Global Terminal", comment: ""))
+
+        state.renameTab(firstID, to: "  Deploy  ")
+        XCTAssertEqual(state.customTabNames[firstID], "Deploy")
+        XCTAssertEqual(state.displayTitle(for: firstID), "Deploy")
+
+        let secondID = state.addNewTab()
+        XCTAssertEqual(state.displayTitle(for: secondID), "\(NSLocalizedString("Terminal", comment: "")) 2")
+
+        // Reloading from UserDefaults restores custom tab names.
+        let reloaded = GlobalTerminalState(userDefaults: testDefaults)
+        XCTAssertEqual(reloaded.customTabNames[firstID], "Deploy")
+        XCTAssertEqual(reloaded.displayTitle(for: firstID), "Deploy")
+        XCTAssertNil(reloaded.customTabNames[secondID])
+
+        // Whitespace-only rename clears the custom name and restores the default title.
+        reloaded.renameTab(firstID, to: "   ")
+        XCTAssertNil(reloaded.customTabNames[firstID])
+        XCTAssertEqual(reloaded.displayTitle(for: firstID), "\(NSLocalizedString("Terminal", comment: "")) 1")
+
+        // Renaming an unknown tab ID is ignored.
+        let unknownID = UUID()
+        reloaded.renameTab(unknownID, to: "Ignored")
+        XCTAssertNil(reloaded.customTabNames[unknownID])
+    }
+
+    @MainActor
+    func testAlertedTabsAndCustomNamesClearOnSelectCloseAndReset() {
+        let state = GlobalTerminalState(userDefaults: testDefaults)
+        state.open()
+        let firstID = state.tabs[0]
+        let secondID = state.addNewTab()
+        state.renameTab(firstID, to: "Logs")
+        state.renameTab(secondID, to: "Server")
+
+        state.markTabAlerted(firstID)
+        XCTAssertTrue(state.hasUnreadAlerts)
+        XCTAssertEqual(state.alertedTabIDs, [firstID])
+
+        // Unknown tab ID cannot be marked alerted.
+        state.markTabAlerted(UUID())
+        XCTAssertEqual(state.alertedTabIDs, [firstID])
+
+        // Selecting a tab clears its alert.
+        state.selectTab(firstID)
+        XCTAssertFalse(state.hasUnreadAlerts)
+
+        // Closing a tab clears its custom name and alert state.
+        state.markTabAlerted(secondID)
+        state.closeTab(secondID)
+        XCTAssertNil(state.customTabNames[secondID])
+        XCTAssertFalse(state.alertedTabIDs.contains(secondID))
+
+        // Restoring a minimized panel clears the active tab's alert.
+        state.minimize()
+        state.markTabAlerted(firstID)
+        XCTAssertTrue(state.hasUnreadAlerts)
+        state.restore()
+        XCTAssertFalse(state.hasUnreadAlerts)
+
+        // Closing all tabs clears everything.
+        state.markTabAlerted(firstID)
+        state.close()
+        XCTAssertTrue(state.customTabNames.isEmpty)
+        XCTAssertTrue(state.alertedTabIDs.isEmpty)
+        XCTAssertFalse(state.hasUnreadAlerts)
+    }
 }

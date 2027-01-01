@@ -23,6 +23,7 @@ extension Notification.Name {
     static let terminalTitleChanged = Notification.Name("dockyard.terminalTitleChanged")
     static let toggleEditor = Notification.Name("dockyard.toggleEditor")
     static let selectWorkspaceTab = Notification.Name("dockyard.selectWorkspaceTab")
+    static let terminalSurfaceAlerted = Notification.Name("dockyard.terminalSurfaceAlerted")
 }
 
 enum SetupStateStore {
@@ -1248,6 +1249,7 @@ struct TerminalContainerView: View {
             .onAppear { updateAgentNotificationVisibility() }
             .onDisappear {
                 AgentAttentionNotifier.shared.setAgentVisible(false, for: workstreamID)
+                AgentAttentionNotifier.shared.clearVisibleMainWindowSurfaces(ownerID: workstreamID)
             }
             .onChange(of: isActive) { updateAgentNotificationVisibility() }
             .onChange(of: activeTab) { updateAgentNotificationVisibility() }
@@ -1337,6 +1339,11 @@ struct TerminalContainerView: View {
             isActive && (activeTab == .agent || splitTab == .agent),
             for: workstreamID
         )
+        if isActive {
+            AgentAttentionNotifier.shared.setVisibleMainWindowSurfaces(visibleSurfaceIDs ?? [], ownerID: workstreamID)
+        } else {
+            AgentAttentionNotifier.shared.clearVisibleMainWindowSurfaces(ownerID: workstreamID)
+        }
     }
 
     private var mainLayout: some View {
@@ -1369,12 +1376,26 @@ struct TerminalContainerView: View {
                 applyTabSnapshot(snapshot)
             }
             splitTab = surfaceCache.splitTabs[workstreamID]
+            let alertedIDs = AgentAttentionNotifier.shared.unreadTerminalSurfaceIDs
+            for tab in tabs {
+                switch tab {
+                case let .terminal(id), let .agentBrowser(id):
+                    if alertedIDs.contains(id), tab != activeTab, tab != splitTab {
+                        unreadTabs.insert(tab)
+                    }
+                case .info, .agent, .browser:
+                    break
+                }
+            }
             while let pendingURL = LinkOpener.consumePendingURL(for: workstreamID) {
                 addBrowser(url: pendingURL.absoluteString)
             }
         }
         .onChange(of: splitTab) { _, newValue in
             surfaceCache.splitTabs[workstreamID] = newValue
+            if let newValue {
+                unreadTabs.remove(newValue)
+            }
             updateAgentNotificationVisibility()
             guard isActive else { return }
             surfaceCache.updateOcclusion(visibleSurfaceIDs: visibleSurfaceIDs)
@@ -1390,6 +1411,19 @@ struct TerminalContainerView: View {
             surfaceCache.updateOcclusion(visibleSurfaceIDs: visibleSurfaceIDs)
             saveTabSnapshot()
             appEnv.refreshWorktreeState(for: workingDirectory, projectDirectory: projectDirectory)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .terminalSurfaceAlerted)) { notification in
+            guard let wsID = notification.object as? UUID, wsID == workstreamID,
+                  let surfaceID = notification.userInfo?["surfaceID"] as? UUID
+            else { return }
+            if let tab = surfaceCache.terminalTab(for: surfaceID, in: workstreamID)?.tab,
+               tab != activeTab, tab != splitTab
+            {
+                unreadTabs.insert(tab)
+            }
+        }
+        .onChange(of: isActive ? surfaceCache.requestedRunConsole[workstreamID] : nil, initial: true) { _, surfaceID in
+            if surfaceID != nil { showWorkstreamInfo = true }
         }
         .onReceive(NotificationCenter.default.publisher(for: .terminalActivity)) { notification in
             guard let wsID = notification.object as? UUID, wsID == workstreamID else { return }
@@ -3079,6 +3113,7 @@ struct PersistentTerminalView: View {
     let surfaceID: UUID
     let workstreamID: UUID
     let workingDirectory: String
+    var isFocused: Bool = true
     let isSelected: () -> Bool
     @EnvironmentObject private var surfaceCache: TerminalSurfaceCache
     @AppStorage("dockyard.tmuxMode") private var tmuxMode = false
@@ -3091,6 +3126,7 @@ struct PersistentTerminalView: View {
         } else {
             SingleTerminalView(
                 surfaceID: surfaceID, workstreamID: workstreamID, workingDirectory: workingDirectory,
+                isFocused: isFocused,
                 environmentVars: [ProjectTerminal.surfaceIDEnvVar: surfaceID.uuidString],
                 terminalTmuxPath: tmuxMode ? surfaceCache.terminalTmux?.path : nil,
                 canMount: { isSelected() && !surfaceCache.closingTerminals.contains(surfaceID) }
@@ -3318,6 +3354,7 @@ final class TerminalSurfaceCache: ObservableObject {
     @Published private(set) var projectTerminalAgents: [UUID: CodingCLI] = [:]
     /// Desired tab when the user clicks a sidebar sub-row for an unvisited or background workstream.
     private var pendingActiveTabs: [UUID: WorkspaceTab] = [:]
+    @Published private(set) var requestedRunConsole: [UUID: UUID] = [:]
     private var trackedProjectTerminals: [UUID: UUID] = [:]
     @Published var terminalTmux: BinaryStatus?
     @Published private(set) var closingTerminals = Set<UUID>()
@@ -3674,6 +3711,9 @@ final class TerminalSurfaceCache: ObservableObject {
 
     /// Removes and destroys the terminal surface view for the given ID, cleaning up parameters and visibility tracking.
     func removeSurface(for id: UUID) {
+        if let owner = surfaceParams[id]?.workstreamID, requestedRunConsole[owner] == id {
+            requestedRunConsole.removeValue(forKey: owner)
+        }
         backgroundAttachments.remove(id)
         if let projectID = trackedProjectTerminals.first(where: { $0.value == id })?.key {
             clearProjectTerminalTracking(for: projectID)
@@ -3692,6 +3732,7 @@ final class TerminalSurfaceCache: ObservableObject {
         surfaceParams.removeValue(forKey: id)
         failedSurfaces.removeValue(forKey: id)
         creationTimes.removeValue(forKey: id)
+        AgentAttentionNotifier.shared.clearSurfaceNotifications(for: id)
     }
 
     func removeWorkstreamSurfaces(for workstreamID: UUID) {
@@ -4015,6 +4056,35 @@ final class TerminalSurfaceCache: ObservableObject {
 
     func openTabs(for workstreamID: UUID) -> [SidebarWorkstreamTab] {
         openTabsByWorkstream[workstreamID] ?? []
+    }
+
+    /// Use the same tab identity and label that the sidebar presents, including
+    /// snapshots seeded before a workstream's first visit.
+    func terminalTab(for surfaceID: UUID, in workstreamID: UUID) -> SidebarWorkstreamTab? {
+        openTabs(for: workstreamID).first { $0.id == surfaceID && $0.kind != .browser }
+    }
+
+    /// Only reveal a live console. A click must never start a script or shell.
+    func requestTerminalAlert(_ id: UUID, in workstreamID: UUID) -> Bool {
+        guard id != workstreamID, surfaces[id]?.workstreamID == workstreamID, hasSurface(for: id) else { return false }
+        if let tab = terminalTab(for: id, in: workstreamID) {
+            requestActiveTab(tab.tab, for: workstreamID)
+        } else {
+            guard existingRunConsole(id, in: workstreamID) != nil else { return false }
+            requestedRunConsole[workstreamID] = id
+        }
+        return true
+    }
+
+    func existingRunConsole(_ id: UUID, in workstreamID: UUID) -> TerminalView? {
+        guard id != workstreamID, terminalTab(for: id, in: workstreamID) == nil,
+              let params = surfaceParams[id], params.workstreamID == workstreamID, params.command != nil,
+              let view = surfaces[id], view.hasLiveSurface else { return nil }
+        return view
+    }
+
+    func consumeRunConsoleRequest(for workstreamID: UUID) -> UUID? {
+        requestedRunConsole.removeValue(forKey: workstreamID)
     }
 
     func seedPersistedTabSnapshots(for workstreamIDs: Set<UUID>, defaults: UserDefaults = .standard) {
