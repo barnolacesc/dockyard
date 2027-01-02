@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.11](https://github.com/barnolacesc/dockyard/compare/v0.2.10...v0.2.11) (2027-01-02)
+
+
+### Features
+
+* **browser:** let agents open and reuse their workstream’s Agent Browser ([#362](https://github.com/barnolacesc/dockyard/issues/362)) ([9fda6c7](https://github.com/barnolacesc/dockyard/commit/9fda6c7ccbf556b4d8e46f89c4f28ce17a990968)), closes [#359](https://github.com/barnolacesc/dockyard/issues/359)
+* **terminal:** open quiet alerts in the tab that sent them ([#360](https://github.com/barnolacesc/dockyard/issues/360)) ([2fc702d](https://github.com/barnolacesc/dockyard/commit/2fc702dbec958a96aabf1aec4eecc217635e533f))
+
+
+### Bug Fixes
+
+* **worktrees:** show prune progress and refresh confirmed Git results ([#363](https://github.com/barnolacesc/dockyard/issues/363)) ([e11efba](https://github.com/barnolacesc/dockyard/commit/e11efbad30c59fc65a79a9b7079b58909b828472))
+
 ## [0.2.10](https://github.com/barnolacesc/dockyard/compare/v0.2.9...v0.2.10) (2026-12-29)
 
 
