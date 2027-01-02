@@ -181,6 +181,23 @@
 "URL" = "URL";
 
 /* Worktrees */
+"Pruning %d of %d" = "S’està netejant l’arbre %d de %d";
+"Pruning worktrees" = "S’estan netejant els arbres de treball";
+"%d removed · %d skipped · %d failed" = "Eliminats %d · Omesos %d · Errors %d";
+"Removed worktrees" = "Arbres de treball eliminats";
+"Worktree removed" = "Arbre de treball eliminat";
+"Worktree removed. Git kept the local branch." = "S’ha eliminat l’arbre de treball. Git ha conservat la branca local.";
+"Kept to protect uncommitted changes" = "Es conserva per protegir els canvis sense confirmar";
+"Kept because Git has locked this worktree" = "Es conserva perquè Git ha bloquejat aquest arbre de treball";
+"Kept because the branch or revision changed" = "Es conserva perquè ha canviat la branca o la revisió";
+"Kept because a workstream now uses it" = "Es conserva perquè ara el fa servir un flux de treball";
+"Kept because the revision or working tree could not be verified" = "Es conserva perquè no s’ha pogut verificar la revisió o l’arbre de treball";
+"Git could not remove this worktree. Check its permissions and try again." = "Git no ha pogut eliminar aquest arbre de treball. Revisa els permisos i torna-ho a provar.";
+"Refresh worktrees" = "Actualitza els arbres de treball";
+"Could not refresh worktrees. Try refreshing again." = "No s’han pogut actualitzar els arbres de treball. Torna-ho a provar.";
+"No worktrees match this filter." = "Cap arbre de treball coincideix amb aquest filtre.";
+"Follow worktree cleanup" = "Segueix la neteja dels arbres de treball";
+"See which worktree Dockyard is pruning. The list updates as it goes and explains any worktrees or branches Git keeps." = "Consulta quin arbre de treball està netejant Dockyard. La llista s’actualitza al moment i explica per què Git conserva un arbre o una branca.";
 "Git Worktrees" = "Arbres de treball Git";
 "Prune Worktrees" = "Neteja arbres de treball";
 "Prune Merged Worktrees" = "Neteja arbres de treball fusionats";

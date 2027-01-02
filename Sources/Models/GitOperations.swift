@@ -3,6 +3,7 @@
 
 import Darwin
 import Foundation
+import os
 import OSLog
 
 private let logger = Logger(subsystem: "dockyard", category: "git")
@@ -33,6 +34,9 @@ struct WorktreeInfo: Identifiable {
     let isMain: Bool
     let hasUnpushedCommits: Bool
     let hasBranchCommits: Bool
+    var headRevision: String?
+    var isLocked = false
+    var statusUnavailable = false
     var isMergedIntoBase: Bool = false
     var uncommittedCount: Int = 0
     var untrackedCount: Int = 0
@@ -418,36 +422,13 @@ enum GitOperations {
     /// Persisted paths are untrusted because stale or malformed state must never turn
     /// purge into a recursive deletion of an unrelated directory.
     static func registeredWorktreePath(projectPath: String, candidatePath: String) -> String? {
-        guard let output = run(args: ["worktree", "list", "--porcelain"], in: projectPath) else {
-            return nil
-        }
-
-        let records = output.components(separatedBy: "\n\n")
-        guard let mainPathLine = records.first?
-            .components(separatedBy: .newlines)
-            .first(where: { $0.hasPrefix("worktree ") })
-        else { return nil }
-        let mainURL = URL(fileURLWithPath: String(mainPathLine.dropFirst("worktree ".count)))
-            .standardizedFileURL
-            .resolvingSymlinksInPath()
-        let candidateURL = URL(fileURLWithPath: candidatePath)
-            .standardizedFileURL
-            .resolvingSymlinksInPath()
-        guard candidateURL.path != mainURL.path else { return nil }
-
-        for record in records {
-            let lines = record.components(separatedBy: .newlines)
-            guard !lines.contains(where: { $0.hasPrefix("locked") || $0.hasPrefix("prunable") }),
-                  let pathLine = lines.first(where: { $0.hasPrefix("worktree ") })
-            else { continue }
-            let listedPath = String(pathLine.dropFirst("worktree ".count))
-            let listedURL = URL(fileURLWithPath: listedPath)
-                .standardizedFileURL
-                .resolvingSymlinksInPath()
-            guard listedURL.path != mainURL.path else { continue }
-            if listedURL.path == candidateURL.path {
-                return listedURL.path
-            }
+        guard let entries = readWorktreeInventory(using: { run(args: $0, in: projectPath) }),
+              let main = entries.first else { return nil }
+        let candidate = URL(fileURLWithPath: candidatePath).standardizedFileURL.resolvingSymlinksInPath().path
+        guard candidate != URL(fileURLWithPath: main.path).standardizedFileURL.resolvingSymlinksInPath().path else { return nil }
+        for entry in entries.dropFirst() where !entry.locked && !entry.prunable {
+            let path = URL(fileURLWithPath: entry.path).standardizedFileURL.resolvingSymlinksInPath().path
+            if path == candidate { return path }
         }
         return nil
     }
@@ -464,7 +445,12 @@ enum GitOperations {
             return false
         }
 
-        guard run(args: ["worktree", "remove", "--force", registeredPath], in: projectPath) != nil else {
+        return removeRegisteredWorktree(at: registeredPath, in: projectPath, force: true)
+    }
+
+    private static func removeRegisteredWorktree(at registeredPath: String, in projectPath: String, force: Bool) -> Bool {
+        let flags = force ? ["--force"] : []
+        guard run(args: ["worktree", "remove"] + flags + ["--", registeredPath], in: projectPath) != nil else {
             return false
         }
 
@@ -496,7 +482,7 @@ enum GitOperations {
 
     /// Check if the current branch has commits not yet pushed to its upstream.
     static func hasUnpushedCommits(at path: String) -> Bool {
-        guard let output = run(args: ["log", "@{upstream}..HEAD", "--oneline"], in: path) else {
+        guard let output = run(args: ["log", "@{upstream}..HEAD", "-1", "--oneline"], in: path) else {
             // No upstream set means everything is unpushed (if there are commits)
             guard let commits = run(args: ["log", "--oneline", "-1"], in: path) else { return false }
             return !commits.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -511,7 +497,7 @@ enum GitOperations {
 
     /// Check if the current branch has commits ahead of the given base ref.
     static func hasBranchCommits(at path: String, base: String) -> Bool {
-        guard let output = run(args: ["log", "\(base)..HEAD", "--oneline"], in: path) else { return false }
+        guard let output = run(args: ["log", "\(base)..HEAD", "-1", "--oneline"], in: path) else { return false }
         return !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -616,24 +602,34 @@ enum GitOperations {
         return entries?.map { ($0.path, $0.branch) } ?? []
     }
 
+    struct WorktreeEntry {
+        let path: String
+        let branch: String?
+        let head: String?
+        let locked: Bool
+        let prunable: Bool
+    }
+
     /// NUL-delimited records preserve spaces, Unicode and newlines in registered paths.
     static func readWorktreeInventory(
         using git: ([String]) throws -> String?
-    ) rethrows -> [(path: String, branch: String?, head: String?)]? {
+    ) rethrows -> [WorktreeEntry]? {
         guard let output = try git(["worktree", "list", "--porcelain", "-z"]),
               output.hasSuffix("\0\0")
         else { return nil }
-        var entries: [(path: String, branch: String?, head: String?)] = []
+        var entries: [WorktreeEntry] = []
         for record in output.components(separatedBy: "\0\0").dropLast() {
             let fields = record.split(separator: "\0")
             guard let first = fields.first, first.hasPrefix("worktree /") else { return nil }
             let branch = fields.first { $0.hasPrefix("branch refs/heads/") }
             let head = fields.first { $0.hasPrefix("HEAD ") }
             guard head != nil || fields.contains("bare") else { return nil }
-            entries.append((
-                String(first.dropFirst("worktree ".count)),
-                branch.map { String($0.dropFirst("branch refs/heads/".count)) },
-                head.map { String($0.dropFirst("HEAD ".count)) }
+            entries.append(WorktreeEntry(
+                path: String(first.dropFirst("worktree ".count)),
+                branch: branch.map { String($0.dropFirst("branch refs/heads/".count)) },
+                head: head.map { String($0.dropFirst("HEAD ".count)) },
+                locked: fields.contains { $0 == "locked" || $0.hasPrefix("locked ") },
+                prunable: fields.contains { $0 == "prunable" || $0.hasPrefix("prunable ") }
             ))
         }
         return entries
@@ -641,23 +637,23 @@ enum GitOperations {
 
     /// List existing worktrees for a project with branch and dirty status.
     static func listWorktreesWithInfo(at projectPath: String) -> [WorktreeInfo] {
-        let entries = listWorktreeEntries(at: projectPath)
-        guard !entries.isEmpty else { return [] }
+        guard let entries = readWorktreeInventory(using: { run(args: $0, in: projectPath) }),
+              !entries.isEmpty else { return [] }
         let mainPath = URL(fileURLWithPath: projectPath).standardizedFileURL.path
 
         // Resolve the base ref once; the per-worktree status checks spawn several
         // git processes each, so run them concurrently to keep large repos fast.
         let base = defaultBranch(at: projectPath)
-        var results = [WorktreeInfo?](repeating: nil, count: entries.count)
-        let lock = NSLock()
+        let results = OSAllocatedUnfairLock(initialState: [WorktreeInfo?](repeating: nil, count: entries.count))
         DispatchQueue.concurrentPerform(iterations: entries.count) { index in
             let entry = entries[index]
-            let isMain = URL(fileURLWithPath: entry.path).standardizedFileURL.path == mainPath
+            let isMain = index == 0 || URL(fileURLWithPath: entry.path).standardizedFileURL.path == mainPath
+            var unavailable = entry.prunable
             var dirty = false
             var untracked = 0
             var modified = 0
             if !isMain {
-                if let status = run(args: ["status", "--porcelain", "--ignore-submodules=dirty"], in: entry.path) {
+                if let status = run(args: ["status", "--porcelain", "--ignore-submodules=none"], in: entry.path) {
                     for line in status.components(separatedBy: .newlines) {
                         let trimmed = line.trimmingCharacters(in: .whitespaces)
                         guard !trimmed.isEmpty else { continue }
@@ -667,12 +663,16 @@ enum GitOperations {
                             modified += 1
                         }
                     }
+                } else {
+                    unavailable = true
                 }
                 dirty = (untracked + modified) > 0
             }
             let unpushed = !isMain && hasUnpushedCommits(at: entry.path)
             let branchCommits = !isMain && hasBranchCommits(at: entry.path, base: base)
-            let isMerged = !isMain && (run(args: ["merge-base", "--is-ancestor", "HEAD", base], in: entry.path) != nil)
+            let isMerged = !isMain && entry.head.map { head in
+                run(args: ["merge-base", "--is-ancestor", head, base], in: projectPath) != nil
+            } == true
             let info = WorktreeInfo(
                 path: entry.path,
                 branch: entry.branch,
@@ -680,17 +680,18 @@ enum GitOperations {
                 isMain: isMain,
                 hasUnpushedCommits: unpushed,
                 hasBranchCommits: branchCommits,
+                headRevision: entry.head,
+                isLocked: entry.locked,
+                statusUnavailable: unavailable,
                 isMergedIntoBase: isMerged,
                 uncommittedCount: untracked + modified,
                 untrackedCount: untracked,
                 modifiedCount: modified
             )
-            lock.lock()
-            results[index] = info
-            lock.unlock()
+            results.withLock { $0[index] = info }
         }
 
-        return results.compactMap { $0 }
+        return results.withLock { $0.compactMap(\.self) }
     }
 
     /// Get the detailed list of uncommitted changes (modified, added, deleted, untracked).
@@ -744,71 +745,53 @@ enum GitOperations {
         return true
     }
 
-    /// Remove clean worktrees (no uncommitted changes and no unmerged branch commits)
-    /// along with their now-orphaned local branches.
-    /// When `onlyPaths` is provided, only those worktree paths are considered.
-    @discardableResult
-    static func pruneCleanWorktrees(at projectPath: String, onlyPaths: Set<String>? = nil) -> Int {
-        let worktrees = listWorktreesWithInfo(at: projectPath)
-        let allowedPaths = onlyPaths.map { paths in
-            Set(paths.map { path in
-                URL(fileURLWithPath: path).standardizedFileURL.path
-            })
-        }
-        var pruned = 0
-        for wt in worktrees where !wt.isMain && !wt.isDirty && !wt.hasBranchCommits {
-            let standardizedPath = URL(fileURLWithPath: wt.path).standardizedFileURL.path
-            if let allowedPaths, !allowedPaths.contains(standardizedPath) {
-                continue
-            }
-            // --force is needed because plain remove refuses worktrees with
-            // populated submodules; cleanliness was already verified above.
-            let result = run(args: ["worktree", "remove", "--force", wt.path], in: projectPath)
-            if result != nil {
-                pruned += 1
-                // The branch has no commits beyond the base, so nothing is lost
-                if let branch = wt.branch {
-                    deleteLocalBranch(at: projectPath, branchName: branch)
-                }
+    /// Recheck each confirmed checkout immediately before touching it. The CLI and
+    /// the user can create workstreams or change HEAD while a batch is running.
+    static func pruneWorktree(_ target: WorktreePruneTarget, at projectPath: String) -> WorktreePruneOutcome {
+        guard let entries = readWorktreeInventory(using: { run(args: $0, in: projectPath) }) else { return .unverified }
+        guard let entry = entries.dropFirst().first(where: { $0.path == target.path }),
+              entry.path != entries.first?.path, entry.path != projectPath,
+              !entry.prunable, entry.head == target.revision, entry.branch == target.branch else { return .changed }
+        guard !entry.locked else { return .locked }
+        // A squash merge may not be an ancestor. In that case the confirmed PR
+        // must have merged exactly this commit, even if its branch name was reused.
+        if !target.matchesMergedPR {
+            let base = defaultBranch(at: projectPath)
+            guard run(args: ["merge-base", "--is-ancestor", target.revision, base], in: projectPath) != nil else {
+                return .changed
             }
         }
-        // Clean up stale entries
-        _ = run(args: ["worktree", "prune"], in: projectPath)
-        return pruned
+        guard let status = run(
+            args: ["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"], in: entry.path
+        ) else { return .unverified }
+        guard status.isEmpty else { return .dirty }
+        guard let current = readWorktreeInventory(using: { run(args: $0, in: projectPath) })?
+            .dropFirst().first(where: { $0.path == entry.path }),
+            current.head == target.revision, current.branch == target.branch,
+            !current.prunable else { return .changed }
+        guard !current.locked else { return .locked }
+        // Ordinary checkouts retain Git's final dirty check. Populated submodules
+        // require --force even when clean, so inspect their changes above too.
+        let hasSubmodules = FileManager.default.fileExists(atPath: entry.path + "/.gitmodules")
+        guard removeRegisteredWorktree(at: entry.path, in: projectPath, force: hasSubmodules) else { return .failed }
+        if let branch = entry.branch {
+            let branchHead = run(args: ["rev-parse", "--verify", "refs/heads/\(branch)"], in: projectPath)
+            guard branchHead?.trimmingCharacters(in: .whitespacesAndNewlines) == target.revision,
+                  run(args: ["branch", "-D", "--", branch], in: projectPath) != nil else { return .branchRetained }
+        }
+        return .removed
     }
 
-    /// Remove merged worktrees along with their local branches.
-    /// Validates that the worktree is not dirty and (if an expected revision is provided)
-    /// that its current HEAD revision matches the confirmed revision.
     @discardableResult
-    static func pruneMergedWorktrees(
-        at projectPath: String,
-        onlyPaths: Set<String>,
-        confirmedRevisions: [String: String] = [:]
-    ) -> Int {
-        let worktrees = listWorktreesWithInfo(at: projectPath)
-        let allowedPaths = Set(onlyPaths.map { URL(fileURLWithPath: $0).standardizedFileURL.path })
-        var pruned = 0
-        for wt in worktrees where !wt.isMain {
-            let standardizedPath = URL(fileURLWithPath: wt.path).standardizedFileURL.path
-            guard allowedPaths.contains(standardizedPath) else { continue }
-            // Skip pruning if worktree has uncommitted changes
-            if wt.isDirty { continue }
-            // Skip pruning if current HEAD has changed from what was confirmed
-            if let expectedRevision = confirmedRevisions[standardizedPath] {
-                guard let currentRevision = headRevision(at: wt.path), currentRevision == expectedRevision else {
-                    continue
-                }
-            }
-            if removeWorktree(projectPath: projectPath, worktreePath: wt.path) {
-                pruned += 1
-                if let branch = wt.branch {
-                    deleteLocalBranch(at: projectPath, branchName: branch)
-                }
-            }
+    static func pruneCleanWorktrees(at projectPath: String, onlyPaths: Set<String>? = nil) -> Int {
+        let paths = onlyPaths.map { Set($0.map { URL(fileURLWithPath: $0).standardizedFileURL.path }) }
+        var removed = 0
+        for worktree in listWorktreesWithInfo(at: projectPath) where !worktree.hasBranchCommits {
+            guard paths?.contains(URL(fileURLWithPath: worktree.path).standardizedFileURL.path) != false,
+                  let target = WorktreePruneTarget(worktree: worktree, pullRequest: nil) else { continue }
+            if pruneWorktree(target, at: projectPath).removedWorktree { removed += 1 }
         }
-        _ = run(args: ["worktree", "prune"], in: projectPath)
-        return pruned
+        return removed
     }
 
     /// If the given path is a git worktree (not the main repository), return the main
@@ -1020,14 +1003,26 @@ enum GitOperations {
         process.standardError = errPipe
         do {
             try process.run()
+            // Large worktree inventories or status output can fill either pipe
+            // and block Git forever if the parent waits before draining them.
+            let errors = GitPushOutputCollector(maximumOutputBytes: maximumPushOutputBytes)
+            let reader = DispatchGroup()
+            reader.enter()
+            DispatchQueue.global(qos: .utility).async {
+                defer { reader.leave() }
+                let handle = errPipe.fileHandleForReading
+                while let chunk = try? handle.read(upToCount: 16384), !chunk.isEmpty {
+                    errors.ingest(chunk)
+                }
+            }
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
-            let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-            let errStr = String(data: errData, encoding: .utf8) ?? ""
+            reader.wait()
+            let errStr = String(data: errors.snapshot, encoding: .utf8) ?? ""
             guard process.terminationStatus == 0 else {
                 logger.warning("[Dockyard] git \(args.joined(separator: " "), privacy: .public) failed (exit \(process.terminationStatus, privacy: .public)): \(errStr, privacy: .public)")
                 return nil
             }
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
             return String(data: data, encoding: .utf8)
         } catch {
             logger.warning("[Dockyard] git \(args.joined(separator: " "), privacy: .public) threw: \(error, privacy: .public)")

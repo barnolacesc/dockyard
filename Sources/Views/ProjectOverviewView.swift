@@ -14,11 +14,11 @@ struct ProjectOverviewView: View {
     @AppStorage("dockyard.workstreamSortOrder") private var workstreamSortOrder: ProjectSortOrder = .recent
     @State private var worktrees: [WorktreeInfo] = []
     @State private var isLoadingWorktrees = false
-    @State private var showingPruneConfirm = false
-    @State private var showingPruneMergedConfirm = false
-    @State private var isPruning = false
-    @State private var isPruningMerged = false
-    @State private var confirmedMergedRevisions: [String: String] = [:]
+    @EnvironmentObject private var projectList: ProjectList
+    @EnvironmentObject private var pruner: WorktreePruner
+    @State private var pendingPrune: WorktreePruneRequest?
+    @State private var worktreeLoadID = UUID()
+    @State private var worktreeLoadFailed = false
     @State private var worktreeFilter: WorktreeFilter = .all
     @State private var showingRepoChanges = false
     @State private var worktreeToDelete: WorktreeInfo?
@@ -308,9 +308,14 @@ struct ProjectOverviewView: View {
 
                 // MARK: - Worktrees
 
-                if !worktrees.isEmpty || isLoadingWorktrees {
+                if !worktrees.isEmpty || isLoadingWorktrees || worktreeLoadFailed || pruneRun != nil {
+                    let choices = pruneChoices
                     Section {
-                        if worktrees.isEmpty {
+                        if worktreeLoadFailed {
+                            Label("Could not refresh worktrees. Try refreshing again.", systemImage: "exclamationmark.triangle")
+                                .foregroundStyle(DesignColor.statusWarning)
+                        }
+                        if worktrees.isEmpty, isLoadingWorktrees {
                             HStack {
                                 Spacer()
                                 ProgressView()
@@ -318,7 +323,7 @@ struct ProjectOverviewView: View {
                                 Spacer()
                             }
                             .padding(.vertical, 8)
-                        } else if worktrees.count > 1 {
+                        } else if worktrees.count > 1 || worktreeFilter != .all {
                             Picker("", selection: $worktreeFilter) {
                                 ForEach(WorktreeFilter.allCases) { filter in
                                     Text(filterLabel(filter)).tag(filter)
@@ -328,13 +333,19 @@ struct ProjectOverviewView: View {
                             .padding(.vertical, 4)
                         }
 
-                        ForEach(filteredWorktrees) { wt in
+                        let visible = filteredWorktrees
+                        if visible.isEmpty, !isLoadingWorktrees, !worktreeLoadFailed {
+                            Text("No worktrees match this filter.")
+                                .foregroundStyle(.secondary)
+                        }
+                        ForEach(visible) { wt in
                             let matchingWorkstream = project.workstreams.first { ws in
                                 guard let path = ws.worktreePath else { return false }
                                 return Self.standardizedPath(path) == Self.standardizedPath(wt.path)
                             }
                             WorktreeInfoRow(
                                 worktree: wt,
+                                protection: choices.protected[wt.path],
                                 projectDirectory: project.directory,
                                 workstreamID: matchingWorkstream?.id,
                                 isPullRequestLookupComplete: wt.branch.map {
@@ -353,43 +364,29 @@ struct ProjectOverviewView: View {
                                 },
                                 onChangesDiscarded: { reloadProjectOverview() }
                             )
+                            .disabled(isPruning && pruneRun?.targets.contains(where: { $0.path == wt.path }) == true)
                         }
 
-                        if prunableMergedCount > 0 {
-                            Button(action: {
-                                confirmedMergedRevisions = Dictionary(
-                                    uniqueKeysWithValues: prunableMergedWorktrees.compactMap { wt in
-                                        GitOperations.headRevision(at: wt.path).map { (Self.standardizedPath(wt.path), $0) }
-                                    }
-                                )
-                                showingPruneMergedConfirm = true
-                            }) {
-                                HStack {
-                                    Image(systemName: "arrow.triangle.merge")
-                                        .font(.system(size: 12))
-                                    Text(String(format: NSLocalizedString(prunableMergedCount == 1 ? "Prune %d merged worktree" : "Prune %d merged worktrees", comment: ""), prunableMergedCount))
-                                }
-                            }
-                            .foregroundStyle(DesignColor.statusMerged)
-                            .pressable()
-                            .disabled(isPruningMerged)
+                        if let run = pruneRun {
+                            WorktreePruneFeedback(run: run) { pruner.dismiss(project.directory) }
+                                .id(run.id)
                         }
-
-                        if prunableCleanCount > 0 {
-                            Button(action: { showingPruneConfirm = true }) {
-                                HStack {
-                                    Image(systemName: "trash")
-                                        .font(.system(size: 12))
-                                    Text(String(format: NSLocalizedString(prunableCleanCount == 1 ? "Prune %d clean worktree" : "Prune %d clean worktrees", comment: ""), prunableCleanCount))
-                                }
+                        if !isPruning {
+                            if !choices.merged.isEmpty {
+                                pruneButton(choices.merged, merged: true)
                             }
-                            .foregroundStyle(DesignColor.statusError)
-                            .pressable()
-                            .disabled(isPruning)
+                            if !choices.clean.isEmpty {
+                                pruneButton(choices.clean, merged: false)
+                            }
                         }
                     } header: {
                         HStack(spacing: 10) {
                             Text("Git Worktrees")
+                            Button("Refresh worktrees", systemImage: "arrow.clockwise", action: refreshWorktrees)
+                                .labelStyle(.iconOnly)
+                                .buttonStyle(.borderless)
+                                .help("Refresh worktrees")
+                                .disabled(isPruning || isLoadingWorktrees)
                             if isLoadingWorktrees, !worktrees.isEmpty {
                                 ProgressView()
                                     .controlSize(.mini)
@@ -465,7 +462,17 @@ struct ProjectOverviewView: View {
         .onAppear {
             reloadProjectOverview()
         }
+        .onChange(of: pruneRun) { _, run in
+            guard let run, !run.outcomes.isEmpty else { return }
+            let removed = run.removedPaths
+            worktrees.removeAll { removed.contains($0.path) }
+            if run.next == nil { refreshWorktrees() }
+        }
         .onChange(of: project.directory) { _, _ in
+            pendingPrune = nil
+            worktreeToDelete = nil
+            showingDeleteConfirm = false
+            worktreeFilter = .all
             worktrees = []
             docFiles = []
             selectedDoc = nil
@@ -490,17 +497,18 @@ struct ProjectOverviewView: View {
         .onReceive(NotificationCenter.default.publisher(for: .configGenerated)) { _ in
             loadScriptConfig()
         }
-        .alert("Prune Worktrees", isPresented: $showingPruneConfirm) {
+        .alert(
+            pendingPrune?.merged == true ? "Prune Merged Worktrees" : "Prune Worktrees",
+            isPresented: Binding(get: { pendingPrune != nil }, set: { if !$0 { pendingPrune = nil } }),
+            presenting: pendingPrune
+        ) { request in
             Button("Cancel", role: .cancel) {}
-            Button("Prune", role: .destructive) { pruneCleanWorktrees() }
-        } message: {
-            Text(String(format: NSLocalizedString(prunableCleanCount == 1 ? "Remove %d clean worktree with no uncommitted changes?" : "Remove %d clean worktrees with no uncommitted changes?", comment: ""), prunableCleanCount))
-        }
-        .alert("Prune Merged Worktrees", isPresented: $showingPruneMergedConfirm) {
-            Button("Cancel", role: .cancel) {}
-            Button("Prune Merged", role: .destructive) { pruneMergedWorktrees() }
-        } message: {
-            Text(String(format: NSLocalizedString(prunableMergedCount == 1 ? "Remove %d merged worktree and delete its local branch?" : "Remove %d merged worktrees and delete their local branches?", comment: ""), prunableMergedCount))
+            Button(request.merged ? "Prune Merged" : "Prune", role: .destructive) {
+                guard request.projectID == project.id, request.directory == project.directory else { return }
+                pruner.start(request, projects: projectList)
+            }
+        } message: { request in
+            Text(confirmationMessage(request))
         }
         .alert(isDeleteWarning ? "Delete Worktree with Changes?" : "Delete Worktree", isPresented: $showingDeleteConfirm) {
             Button("Cancel", role: .cancel) { worktreeToDelete = nil }
@@ -558,35 +566,52 @@ struct ProjectOverviewView: View {
         worktrees.filter { !$0.isMain && !isWorktreeMerged($0) && !$0.isDirty && !$0.hasBranchCommits }.count
     }
 
-    private var prunableCleanWorktrees: [WorktreeInfo] {
-        worktrees.filter { worktree in
-            guard !worktree.isMain, !worktree.isDirty, !worktree.hasBranchCommits else { return false }
-            guard !isWorktreeMerged(worktree) else { return false }
-            return !workstreamPaths.contains(Self.standardizedPath(worktree.path))
+    private var pruneRun: WorktreePruneRun? {
+        guard let run = pruner.runs[project.directory], run.projectID == project.id else { return nil }
+        return run
+    }
+
+    private var isPruning: Bool {
+        pruneRun?.next != nil
+    }
+
+    private var pruneChoices: WorktreePruneChoices {
+        WorktreePruneChoices(worktrees: worktrees, inUse: workstreamPaths) { branch in
+            appEnv.githubPR(for: project.directory, branch: branch)
         }
     }
 
-    private var prunableCleanPaths: Set<String> {
-        Set(prunableCleanWorktrees.map(\.path).map(Self.standardizedPath))
-    }
-
-    private var prunableCleanCount: Int {
-        prunableCleanWorktrees.count
-    }
-
-    private var prunableMergedWorktrees: [WorktreeInfo] {
-        worktrees.filter { wt in
-            guard !wt.isMain, isWorktreeMerged(wt) else { return false }
-            return !workstreamPaths.contains(Self.standardizedPath(wt.path))
+    private func pruneButton(_ targets: [WorktreePruneTarget], merged: Bool) -> some View {
+        let key = if merged {
+            targets.count == 1 ? "Prune %d merged worktree" : "Prune %d merged worktrees"
+        } else {
+            targets.count == 1 ? "Prune %d clean worktree" : "Prune %d clean worktrees"
         }
+        return Button {
+            pendingPrune = WorktreePruneRequest(
+                projectID: project.id, directory: project.directory, merged: merged, targets: targets
+            )
+        } label: {
+            Label {
+                Text(String(format: NSLocalizedString(key, comment: ""), targets.count))
+            } icon: {
+                Image(systemName: merged ? "arrow.triangle.merge" : "trash")
+                    .font(.system(size: 12))
+            }
+        }
+        .foregroundStyle(merged ? DesignColor.statusMerged : DesignColor.statusError)
+        .pressable()
+        .disabled(isLoadingWorktrees || worktreeLoadFailed)
     }
 
-    private var prunableMergedPaths: Set<String> {
-        Set(prunableMergedWorktrees.map(\.path).map(Self.standardizedPath))
-    }
-
-    private var prunableMergedCount: Int {
-        prunableMergedWorktrees.count
+    private func confirmationMessage(_ request: WorktreePruneRequest) -> String {
+        let count = request.targets.count
+        let key = if request.merged {
+            count == 1 ? "Remove %d merged worktree and delete its local branch?" : "Remove %d merged worktrees and delete their local branches?"
+        } else {
+            count == 1 ? "Remove %d clean worktree with no uncommitted changes?" : "Remove %d clean worktrees with no uncommitted changes?"
+        }
+        return String(format: NSLocalizedString(key, comment: ""), count)
     }
 
     private var filteredWorktrees: [WorktreeInfo] {
@@ -636,27 +661,6 @@ struct ProjectOverviewView: View {
         }
     }
 
-    private func pruneCleanWorktrees() {
-        isPruning = true
-        let dir = project.directory
-        let pathsToPrune = prunableCleanPaths
-        Task.detached {
-            GitOperations.pruneCleanWorktrees(at: dir, onlyPaths: pathsToPrune)
-            await applyPrunedWorktrees(pathsToPrune, loadedFor: dir)
-        }
-    }
-
-    private func pruneMergedWorktrees() {
-        isPruningMerged = true
-        let dir = project.directory
-        let pathsToPrune = prunableMergedPaths
-        let revisions = confirmedMergedRevisions
-        Task.detached {
-            GitOperations.pruneMergedWorktrees(at: dir, onlyPaths: pathsToPrune, confirmedRevisions: revisions)
-            await applyPrunedWorktrees(pathsToPrune, loadedFor: dir)
-        }
-    }
-
     private func adoptWorktree(_ worktree: WorktreeInfo) {
         let name = worktree.branch ?? worktree.path.components(separatedBy: "/").last ?? "workstream"
         let workstream = Workstream(name: name, worktreePath: worktree.path)
@@ -681,15 +685,26 @@ struct ProjectOverviewView: View {
 
     private func refreshWorktrees() {
         let dir = project.directory
+        let loadID = UUID()
+        worktreeLoadID = loadID
+        worktreeLoadFailed = false
         isLoadingWorktrees = true
-        Task.detached {
-            let wts = GitOperations.listWorktreesWithInfo(at: dir)
-            await updateWorktrees(wts, loadedFor: dir)
-            // Populate PR cache for worktree branches
-            let branches = Set(wts.compactMap(\.branch))
-            await MainActor.run {
-                appEnv.refreshBranchPRs(for: dir, branches: branches)
-            }
+        Task {
+            let result = await Task.detached {
+                GitOperations.listWorktreesWithInfo(at: dir)
+            }.value
+            guard worktreeLoadID == loadID,
+                  let worktrees = ProjectOverviewState.worktreesToApply(
+                      result, loadedFor: dir, currentDirectory: project.directory
+                  ) else { return }
+            isLoadingWorktrees = false
+            // A Git repository always lists at least its main checkout. Preserve
+            // the last verified rows if the refresh failed and offer a retry.
+            worktreeLoadFailed = worktrees.isEmpty && (!self.worktrees.isEmpty || appEnv.repoInfo(for: dir)?.isRepo == true)
+            guard !worktreeLoadFailed else { return }
+            let removed = isPruning ? pruneRun?.removedPaths ?? [] : []
+            self.worktrees = worktrees.filter { !removed.contains($0.path) }
+            appEnv.refreshBranchPRs(for: dir, branches: Set(self.worktrees.compactMap(\.branch)))
         }
     }
 
@@ -711,37 +726,9 @@ struct ProjectOverviewView: View {
     }
 
     @MainActor
-    private func updateWorktrees(_ worktrees: [WorktreeInfo], loadedFor directory: String) {
-        guard let worktrees = ProjectOverviewState.worktreesToApply(
-            worktrees,
-            loadedFor: directory,
-            currentDirectory: project.directory
-        ) else { return }
-        self.worktrees = worktrees
-        isLoadingWorktrees = false
-    }
-
-    @MainActor
     private func updateDocFiles(_ docFiles: [DocFile], loadedFor directory: String) {
         guard ProjectOverviewState.matchesProject(loadedFor: directory, currentDirectory: project.directory) else { return }
         self.docFiles = docFiles
-    }
-
-    @MainActor
-    private func applyPrunedWorktrees(_ prunablePaths: Set<String>, loadedFor directory: String) {
-        guard ProjectOverviewState.matchesProject(loadedFor: directory, currentDirectory: project.directory) else {
-            isPruning = false
-            isPruningMerged = false
-            return
-        }
-        project.workstreams.removeAll { ws in
-            guard let path = ws.worktreePath else { return false }
-            return prunablePaths.contains(Self.standardizedPath(path))
-        }
-        onProjectChanged()
-        isPruning = false
-        isPruningMerged = false
-        refreshWorktrees()
     }
 
     // MARK: - Scripts
@@ -1061,6 +1048,7 @@ private struct WorktreeStatusCount: View {
 
 private struct WorktreeInfoRow: View {
     let worktree: WorktreeInfo
+    let protection: WorktreePruneOutcome?
     let projectDirectory: String
     let workstreamID: UUID?
     let isPullRequestLookupComplete: Bool
@@ -1224,6 +1212,12 @@ private struct WorktreeInfoRow: View {
                             .foregroundStyle(.secondary)
                         }
                     }
+                }
+                if let protection {
+                    Label(protection.explanation, systemImage: "shield")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .frame(minHeight: 36, alignment: .leading)

@@ -156,6 +156,7 @@ func commandKeyNotification(event: NSEvent) -> Notification.Name? {
 
 struct ContentView: View {
     @StateObject private var projectList = ProjectList()
+    @StateObject private var worktreePruner = WorktreePruner()
     @StateObject private var appUpdater = AppUpdater()
     @State private var selection: SidebarSelection? = SidebarSelection.loadSaved() ?? ContentView.initialSelection()
     @State private var selectionBeforeSettings: SidebarSelection?
@@ -362,6 +363,8 @@ struct ContentView: View {
                 onPurgeWorkstream: { wsID in confirmPurge(wsID) },
                 onProjectChanged: { ProjectStore.save(projects) }
             )
+            .environmentObject(projectList)
+            .environmentObject(worktreePruner)
             .navigationTitle(project.name)
             .navigationSubtitle(AppConstants.appName)
         } else {
