@@ -329,7 +329,7 @@ struct SettingsView: View {
                                 }
                             }
                         }
-                        Text("Control whether local `dy` commands can inspect only or also close idle sessions, pause, and message workstreams over the private Unix socket.")
+                        Text("Full control lets local `dy` commands open the caller’s Agent Browser, close idle sessions, pause workstreams and send messages.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }

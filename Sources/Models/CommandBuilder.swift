@@ -307,7 +307,6 @@ enum CodingCLICommandBuilder {
         supportsSessionName: Bool,
         hookInvocation: AgentHookInvocation? = nil,
         terminalBrowserPath: String? = nil,
-        browserURL: String? = nil,
         initialPrompt: String? = nil,
         model: String? = nil
     ) -> AgentLaunchCommand {
@@ -326,7 +325,6 @@ enum CodingCLICommandBuilder {
                 supportsSessionName: supportsSessionName,
                 settingsPath: hookInvocation?.generatedConfigURL,
                 terminalBrowserPath: terminalBrowserPath,
-                browserURL: browserURL,
                 initialPrompt: initialPrompt,
                 model: model
             )
@@ -340,7 +338,6 @@ enum CodingCLICommandBuilder {
                 autoRenameBranch: autoRenameBranch,
                 hookInvocation: hookInvocation,
                 terminalBrowserPath: terminalBrowserPath,
-                browserURL: browserURL,
                 initialPrompt: initialPrompt,
                 model: model
             )
@@ -382,7 +379,6 @@ enum CodingCLICommandBuilder {
                 supportsSessionName: supportsSessionName,
                 hookInvocation: hookInvocation,
                 terminalBrowserPath: terminalBrowserPath,
-                browserURL: browserURL,
                 model: model
             )
             command = AgentLaunchCommand(
@@ -427,7 +423,6 @@ enum CodingCLICommandBuilder {
         supportsSessionName: Bool,
         settingsPath: URL?,
         terminalBrowserPath: String?,
-        browserURL: String?,
         initialPrompt: String? = nil,
         model: String? = nil
     ) -> AgentLaunchCommand {
@@ -440,11 +435,8 @@ enum CodingCLICommandBuilder {
         if autoRenameBranch {
             systemPromptParts.append(SystemPrompts.autoRenameBranchPrompt)
         }
-        if let terminalBrowserPath, let browserURL {
-            systemPromptParts.append(SystemPrompts.terminalBrowserPrompt(
-                executablePath: terminalBrowserPath,
-                previewURL: browserURL
-            ))
+        if let terminalBrowserPath {
+            systemPromptParts.append(SystemPrompts.terminalBrowserPrompt(executablePath: terminalBrowserPath))
         }
         let combinedSystemPrompt = systemPromptParts.isEmpty ? nil : systemPromptParts.joined(separator: "\n\n")
 
@@ -510,7 +502,6 @@ enum CodingCLICommandBuilder {
         autoRenameBranch: Bool,
         hookInvocation: AgentHookInvocation?,
         terminalBrowserPath: String?,
-        browserURL: String?,
         initialPrompt: String? = nil,
         model: String? = nil
     ) -> AgentLaunchCommand {
@@ -528,8 +519,7 @@ enum CodingCLICommandBuilder {
         applyCodexInstructions(
             to: &resume,
             autoRenameBranch: autoRenameBranch,
-            terminalBrowserPath: terminalBrowserPath,
-            browserURL: browserURL
+            terminalBrowserPath: terminalBrowserPath
         )
         applyCodexHookOptions(to: &resume, hookInvocation: hookInvocation)
 
@@ -545,8 +535,7 @@ enum CodingCLICommandBuilder {
         applyCodexInstructions(
             to: &fresh,
             autoRenameBranch: autoRenameBranch,
-            terminalBrowserPath: terminalBrowserPath,
-            browserURL: browserURL
+            terminalBrowserPath: terminalBrowserPath
         )
         applyCodexHookOptions(to: &fresh, hookInvocation: hookInvocation)
 
@@ -741,18 +730,14 @@ enum CodingCLICommandBuilder {
     private static func applyCodexInstructions(
         to command: inout CommandBuilder,
         autoRenameBranch: Bool,
-        terminalBrowserPath: String?,
-        browserURL: String?
+        terminalBrowserPath: String?
     ) {
         var instructions: [String] = []
         if autoRenameBranch {
             instructions.append(SystemPrompts.autoRenameBranchPrompt)
         }
-        if let terminalBrowserPath, let browserURL {
-            instructions.append(SystemPrompts.terminalBrowserPrompt(
-                executablePath: terminalBrowserPath,
-                previewURL: browserURL
-            ))
+        if let terminalBrowserPath {
+            instructions.append(SystemPrompts.terminalBrowserPrompt(executablePath: terminalBrowserPath))
         }
         guard !instructions.isEmpty else { return }
         command.option(

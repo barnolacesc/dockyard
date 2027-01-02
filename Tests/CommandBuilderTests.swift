@@ -338,17 +338,34 @@ final class CommandBuilderTests: XCTestCase {
         )
     }
 
-    func testTerminalBrowserPromptScopesAgentToWorkstreamURL() {
+    func testTerminalBrowserPromptUsesOnlyVerifiedSelectors() {
         let prompt = SystemPrompts.terminalBrowserPrompt(
-            executablePath: "/opt/homebrew/bin/terminal-browser",
-            previewURL: "http://localhost:43210/"
+            executablePath: "/opt/homebrew/bin/terminal-browser", cliPath: nil
         )
 
-        XCTAssertTrue(prompt.contains("ls --all --json"))
+        XCTAssertTrue(prompt.contains("dy agent-browser open --json"))
+        XCTAssertFalse(prompt.contains("ls --all"))
+        XCTAssertTrue(prompt.contains("data.browserKey"))
+        XCTAssertTrue(prompt.contains("data.tabId"))
         XCTAssertTrue(prompt.contains("--browser <key> --tab <id>"))
-        XCTAssertTrue(prompt.contains("http://localhost:43210/"))
-        XCTAssertTrue(prompt.contains("never operate on an unrelated browser instance"))
-        XCTAssertTrue(prompt.contains("action --browser <key> --tab <id> done"))
+        XCTAssertFalse(prompt.contains("localhost:"))
+        XCTAssertTrue(prompt.contains("phone"))
+        XCTAssertTrue(prompt.contains("request approval for just that command or stop"))
+        XCTAssertTrue(prompt.contains("manually"))
+        let action = "/usr/bin/env -u GHOSTTY_RESOURCES_DIR -u TERM_PROGRAM TERM=xterm-256color /opt/homebrew/bin/terminal-browser action --browser <key> --tab <id>"
+        XCTAssertTrue(prompt.contains("\(action) -- <command>"))
+        XCTAssertTrue(prompt.contains("\(action) done"))
+    }
+
+    func testTerminalBrowserUsesTheBundledCLIWithoutAnInstalledLauncher() {
+        let helper = "/Applications/Dockyard Debug.app/Contents/Helpers/dy-cli"
+        let prompt = SystemPrompts.terminalBrowserPrompt(
+            executablePath: "/opt/homebrew/bin/terminal-browser", cliPath: helper
+        )
+
+        XCTAssertTrue(prompt.contains("'\(helper)' agent-browser open --json"))
+        XCTAssertFalse(prompt.contains("dy agent-browser open --json"))
+        XCTAssertEqual(prompt.components(separatedBy: "agent-browser open --json").count - 1, 1)
     }
 
     func testClaudeAgentCommandIncludesTerminalBrowserContextOnce() {
@@ -366,12 +383,13 @@ final class CommandBuilderTests: XCTestCase {
             autoRenameBranch: true,
             envVars: [:],
             supportsSessionName: false,
-            terminalBrowserPath: "/opt/homebrew/bin/terminal-browser",
-            browserURL: "http://localhost:43210/"
+            terminalBrowserPath: "/opt/homebrew/bin/terminal-browser"
         )
 
         XCTAssertEqual(command.intermediateCommands.count, 3)
         for candidate in command.intermediateCommands.prefix(2) {
+            XCTAssertEqual(candidate.components(separatedBy: "agent-browser open --json").count - 1, 1)
+            XCTAssertFalse(candidate.contains("ls --all"))
             XCTAssertEqual(candidate.components(separatedBy: "DOCKYARD AGENT BROWSER").count - 1, 1)
             XCTAssertEqual(candidate.components(separatedBy: "--append-system-prompt").count - 1, 1)
         }
@@ -392,12 +410,13 @@ final class CommandBuilderTests: XCTestCase {
             autoRenameBranch: true,
             envVars: [:],
             supportsSessionName: false,
-            terminalBrowserPath: "/opt/homebrew/bin/terminal-browser",
-            browserURL: "http://localhost:43210/"
+            terminalBrowserPath: "/opt/homebrew/bin/terminal-browser"
         )
 
         for candidate in command.intermediateCommands.prefix(2) {
             XCTAssertEqual(candidate.components(separatedBy: "developer_instructions=").count - 1, 1)
+            XCTAssertEqual(candidate.components(separatedBy: "agent-browser open --json").count - 1, 1)
+            XCTAssertFalse(candidate.contains("ls --all"))
             XCTAssertEqual(candidate.components(separatedBy: "DOCKYARD AGENT BROWSER").count - 1, 1)
             XCTAssertEqual(candidate.components(separatedBy: "AUTO_RENAME").count - 1, 0)
             XCTAssertTrue(candidate.contains("git branch -m"))

@@ -14,9 +14,9 @@
 
 ### Permissions: Separating Read vs Control
 
-Dockyard separates **read** operations (`doctor`, `project list`, `workstream list/status`, `resources`, `sessions list`, `watch`, `close --dry-run`, `operation status`) from **control** operations (`workstream close`, `sessions close`, `workstream message`, `workstream pause`, `workstream resume`).
+Dockyard separates **read** operations (`doctor`, `project list`, `workstream list/status`, `resources`, `sessions list`, `watch`, `close --dry-run`, `operation status`) from **control** operations (`agent-browser open`, `workstream close`, `sessions close`, `workstream message`, `workstream pause`, `workstream resume`).
 
-| Mode | Read & Dry-Run | Control (Close / Message / Pause / Resume) |
+| Mode | Read & Dry-Run | Control (Agent Browser / Close / Message / Pause / Resume) |
 |---|---|---|
 | `full` (default) | Allowed | Allowed (subject to self-protection and policy filters) |
 | `read_only` | Allowed | Denied (`permission_denied`, exit `7`) |
@@ -83,6 +83,53 @@ dy sessions list --project trailtrace-next --orphans --json
 - `--include-orphans` separates `workstreams`, `orphanSessions` (live tmux sessions on Dockyard's own socket not attached to a visible workstream), and `orphanWorktrees` (git worktrees on disk with neither a UI row nor a tmux session).
 
 For isolated timings of `dy resources --sample-ms 100` and simultaneous `dy watch` clients, see [Profiling resource queries](resource-profile.md).
+
+### Open the Agent Browser
+
+Start the local preview, then run this command inside the workstream that
+owns it. Claude Code and Codex receive these instructions when Dockyard
+detects Terminal Browser. They use the bundled CLI directly, even when the
+`dy` launcher is missing. Antigravity, OpenCode and Pi can use the same
+command through the launcher.
+
+```sh
+dy agent-browser open --json
+```
+
+This requires **Full control** and an allowed project and workstream.
+Dockyard checks which live terminal or agent pane the caller belongs to.
+The command accepts no workstream, URL or tab selector. It uses the current
+preview port or the workstream’s assigned port. The tab opens in the
+background and stays visible in the workstream’s tab list.
+
+| Result | Next step |
+|---|---|
+| `ok=true`, `data.status=created` or `reused` | Read `data.browserKey` and `data.tabId` for the verified original tab. |
+| `ok=true`, `data.status=starting` | Wait briefly and retry the same command a few times. Stop if the browser stays unavailable. |
+| `permission_denied` | Check the calling terminal and local CLI policy. |
+| `blocked`, `ambiguous_target` or `state_changed` | Stop. Wait for the phone to return control or ask the user to check the original preview. |
+| `unsupported` or `app_unavailable` | Check Terminal Browser availability and the Dockyard connection. The user can also open an Agent Browser with the globe button. |
+
+Use the returned values as `$key` and `$tab`. Start with a snapshot.
+Before each further action, repeat the check and stop if either value
+changes or verification fails. Clear the automation indicator when done.
+The prefix applies only to these commands. It keeps Terminal Browser from
+looking for a standalone Ghostty window when Dockyard embeds the terminal.
+
+```sh
+/usr/bin/env -u GHOSTTY_RESOURCES_DIR -u TERM_PROGRAM TERM=xterm-256color \
+  terminal-browser action --browser "$key" --tab "$tab" -- snapshot
+/usr/bin/env -u GHOSTTY_RESOURCES_DIR -u TERM_PROGRAM TERM=xterm-256color \
+  terminal-browser action --browser "$key" --tab "$tab" done
+```
+
+The agent’s sandbox may restrict the local socket or Terminal Browser’s
+pane checks. Request approval for the specific command or stop. Leave the
+sandbox and project permissions unchanged.
+
+Never pick a target from a global list or a port match. Another workstream
+can have the same URL. Keep the regular `Cmd+B` preview and other browser
+windows under the user’s control.
 
 ### Safe Closing (Preview → Verify → Apply)
 

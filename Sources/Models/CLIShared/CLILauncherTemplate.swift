@@ -162,7 +162,7 @@ public enum CLILauncherTemplate {
           open|--)
             shift
             ;;
-          doctor|project|workstream|resources|sessions|watch|operation)
+          doctor|project|workstream|agent-browser|resources|sessions|watch|operation)
             echo "Error: Dockyard CLI helper (dy-cli) not found. Install or move ${DY_APP_NAME}.app to /Applications." >&2
             exit 9
             ;;

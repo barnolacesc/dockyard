@@ -1300,7 +1300,18 @@ public struct CLIWatchEvent: Codable, Equatable, Sendable {
 
 // MARK: - RPC Wire Request / Response
 
+public struct CLIAgentBrowserData: Codable, Equatable, Sendable {
+    public enum Status: String, Codable, Sendable {
+        case created, reused, starting
+    }
+
+    public let status: Status
+    public let browserKey: String?
+    public let tabId: Int?
+}
+
 public enum CLIRPCMethod: String, Codable, Sendable {
+    case agentBrowserOpen = "agent-browser.open"
     case doctor
     case projectList = "project.list"
     case workstreamList = "workstream.list"
@@ -1380,6 +1391,7 @@ public struct CLIRPCResponse: Codable, Sendable {
     public let exitCode: Int32
     public let warnings: [CLIWarning]
     public let error: CLIErrorPayload?
+    public let agentBrowser: CLIAgentBrowserData?
     public let doctor: CLIDoctorData?
     public let projectList: CLIProjectListData?
     public let workstreamList: CLIWorkstreamListData?
@@ -1397,6 +1409,7 @@ public struct CLIRPCResponse: Codable, Sendable {
         exitCode: CLIExitCode,
         warnings: [CLIWarning] = [],
         error: CLIErrorPayload? = nil,
+        agentBrowser: CLIAgentBrowserData? = nil,
         doctor: CLIDoctorData? = nil,
         projectList: CLIProjectListData? = nil,
         workstreamList: CLIWorkstreamListData? = nil,
@@ -1413,6 +1426,7 @@ public struct CLIRPCResponse: Codable, Sendable {
         self.exitCode = exitCode.rawValue
         self.warnings = warnings
         self.error = error
+        self.agentBrowser = agentBrowser
         self.doctor = doctor
         self.projectList = projectList
         self.workstreamList = workstreamList

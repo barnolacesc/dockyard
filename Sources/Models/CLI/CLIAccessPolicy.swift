@@ -151,13 +151,16 @@ final class CLIAccessPolicy: @unchecked Sendable {
         )
     }
 
-    func evaluateControl(
-        caller: CLICallerContext,
-        targetWorkstreamID: UUID?,
-        targetSessionName: String?,
-        targetProjectID: UUID?,
-        projects: [Project],
-        callerOwnedSessionNames: Set<String> = []
+    /// Only the server-resolved owner can open its own browser. This operation
+    /// has no workstream or session target and never grants cross-worktree control.
+    func evaluateAgentBrowser(ownerID: UUID, projectID: UUID) -> CLIAccessDecision {
+        evaluateControlScope(
+            callerWSIDNormalized: ownerID.uuidString.lowercased(), targetProjectID: projectID, fileConfig: loadFileConfig()
+        )
+    }
+
+    private func evaluateControlScope(
+        callerWSIDNormalized: String?, targetProjectID: UUID?, fileConfig: CLIPolicyConfigFile?
     ) -> CLIAccessDecision {
         let mode = effectiveMode
         switch mode {
@@ -187,9 +190,6 @@ final class CLIAccessPolicy: @unchecked Sendable {
             }
         }
 
-        let fileConfig = loadFileConfig()
-        let callerWSIDNormalized = caller.workstreamId?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-
         if let callerWSIDNormalized, !callerWSIDNormalized.isEmpty {
             if let blocked = fileConfig?.blockedControllerWorkstreamIds?.map({ $0.lowercased() }),
                blocked.contains(callerWSIDNormalized)
@@ -210,7 +210,26 @@ final class CLIAccessPolicy: @unchecked Sendable {
                     hint: "Add \(callerWSIDNormalized) to allowedControllerWorkstreamIds in \(policyFileURL.path)."
                 )
             }
+        }
+        return .allowed
+    }
 
+    func evaluateControl(
+        caller: CLICallerContext,
+        targetWorkstreamID: UUID?,
+        targetSessionName: String?,
+        targetProjectID: UUID?,
+        projects: [Project],
+        callerOwnedSessionNames: Set<String> = []
+    ) -> CLIAccessDecision {
+        let callerWSIDNormalized = caller.workstreamId?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let fileConfig = loadFileConfig()
+        let scope = evaluateControlScope(
+            callerWSIDNormalized: callerWSIDNormalized, targetProjectID: targetProjectID, fileConfig: fileConfig
+        )
+        guard scope == .allowed else { return scope }
+
+        if let callerWSIDNormalized, !callerWSIDNormalized.isEmpty {
             // Respect worktree write restriction when configured: a restricted workstream
             // cannot mutate other workstreams unless explicitly allowlisted or bypassPermissions is on.
             if respectWorktreeRestriction,
