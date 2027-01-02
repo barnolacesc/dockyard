@@ -86,6 +86,11 @@ enum WhatsNewCatalog {
         ]),
         WhatsNewRelease(version: "0.2.11", entries: [
             WhatsNewEntry(
+                symbol: "checklist",
+                titleKey: "Follow worktree cleanup",
+                bodyKey: "See which worktree Dockyard is pruning. The list updates as it goes and explains any worktrees or branches Git keeps."
+            ),
+            WhatsNewEntry(
                 symbol: "bell.badge",
                 titleKey: "Go straight to the terminal that sent an alert",
                 bodyKey: "Click a notification to return to the exact tab in a workstream, project, or floating window. Terminal alerts are silent by default."

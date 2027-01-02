@@ -409,9 +409,13 @@ enum GitHubOperations {
     static func mergedPRLookupForBranch(
         ghPath: String,
         at path: String,
-        branch: String
+        branch: String,
+        processFactory: GitHubReadProcessFactory = defaultGitHubReadProcessFactory
     ) -> GitHubPRLookupResult {
-        guard let json = runCommand(ghPath, args: ["pr", "list", "--head", branch, "--state", "merged", "--json", "number,title,state,headRefName,url", "--limit", "1"], in: path) else {
+        guard let json = runCommand(
+            ghPath, args: ["pr", "list", "--head", branch, "--state", "merged", "--json", "number,title,state,headRefName,url,headRefOid", "--limit", "1"],
+            in: path, processFactory: processFactory
+        ) else {
             return .unavailable
         }
         guard let data = json.data(using: .utf8),
@@ -425,7 +429,10 @@ enum GitHubOperations {
               let state = dict["state"] as? String,
               let branch = dict["headRefName"] as? String,
               let url = dict["url"] as? String else { return .unavailable }
-        return .found(GitHubPR(number: number, title: title, state: state, branch: branch, url: url))
+        return .found(GitHubPR(
+            number: number, title: title, state: state, branch: branch, url: url,
+            headOID: dict["headRefOid"] as? String ?? ""
+        ))
     }
 
     static func runCommand(

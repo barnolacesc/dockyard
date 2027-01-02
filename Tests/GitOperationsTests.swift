@@ -778,6 +778,78 @@ final class GitOperationsTests: XCTestCase {
         XCTAssertEqual(statuses["new.txt"], .modified)
     }
 
+    // MARK: - Confirmed worktree cleanup
+
+    private func checkoutForPruning(_ name: String, in repo: URL) throws -> WorktreePruneTarget {
+        let path = tempDir.appendingPathComponent(name).path
+        XCTAssertTrue(git(["worktree", "add", "-b", "test/\(name)", path], in: repo))
+        let worktree = try XCTUnwrap(GitOperations.listWorktreesWithInfo(at: repo.path).first { $0.branch == "test/\(name)" })
+        return try XCTUnwrap(WorktreePruneTarget(worktree: worktree, pullRequest: nil))
+    }
+
+    func testPruneRechecksEachTargetAndNeverPrunesUnrelatedRegistrations() throws {
+        let repo = makeRepository(named: "mixed-main")
+        let clean = try checkoutForPruning("ready", in: repo)
+        let dirty = try checkoutForPruning("dirty", in: repo)
+        let locked = try checkoutForPruning("locked", in: repo)
+        let stale = try checkoutForPruning("unrelated", in: repo)
+        try FileManager.default.removeItem(atPath: stale.path)
+        let sentinel = URL(fileURLWithPath: dirty.path).appendingPathComponent("keep.txt")
+        try "keep".write(to: sentinel, atomically: true, encoding: .utf8)
+        XCTAssertTrue(git(["worktree", "lock", "--reason", "busy", locked.path], in: repo))
+
+        XCTAssertEqual(GitOperations.pruneWorktree(dirty, at: repo.path), .dirty)
+        XCTAssertEqual(GitOperations.pruneWorktree(locked, at: repo.path), .locked)
+        XCTAssertEqual(GitOperations.pruneWorktree(clean, at: repo.path), .removed)
+        let refreshed = GitOperations.listWorktreesWithInfo(at: repo.path)
+        XCTAssertTrue(refreshed.contains { $0.path == dirty.path && $0.isDirty })
+        XCTAssertTrue(refreshed.contains { $0.path == locked.path && $0.isLocked })
+        XCTAssertTrue(refreshed.contains { $0.path == stale.path && $0.statusUnavailable })
+        XCTAssertFalse(refreshed.contains { $0.path == clean.path })
+        XCTAssertEqual(try String(contentsOf: sentinel, encoding: .utf8), "keep")
+        XCTAssertFalse(git(["show-ref", "--verify", "refs/heads/test/ready"], in: repo))
+        XCTAssertTrue(git(["show-ref", "--verify", "refs/heads/test/dirty"], in: repo))
+        XCTAssertTrue(git(["show-ref", "--verify", "refs/heads/test/locked"], in: repo))
+    }
+
+    func testPruneRejectsNewCommitAndNewBranchAtTheSamePath() throws {
+        let repo = makeRepository(named: "changed-main")
+        let moved = try checkoutForPruning("moved", in: repo)
+        let renamed = try checkoutForPruning("renamed", in: repo)
+        XCTAssertTrue(git([
+            "-c", "user.email=test@test.com", "-c", "user.name=Test", "commit", "--allow-empty", "-m", "New work",
+        ], in: URL(fileURLWithPath: moved.path)))
+        XCTAssertTrue(git(["branch", "-m", "new-name"], in: URL(fileURLWithPath: renamed.path)))
+        for target in [moved, renamed] {
+            XCTAssertEqual(GitOperations.pruneWorktree(target, at: repo.path), .changed)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: target.path))
+        }
+    }
+
+    func testPruneReportsCheckoutRemovedWhenBranchDeletionFails() throws {
+        let repo = makeRepository(named: "held-ref-main")
+        let target = try checkoutForPruning("held", in: repo)
+        let lock = repo.appendingPathComponent(".git/refs/heads/test/held.lock")
+        try Data().write(to: lock)
+        XCTAssertEqual(GitOperations.pruneWorktree(target, at: repo.path), .branchRetained)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: target.path))
+        XCTAssertTrue(git(["show-ref", "--verify", "refs/heads/test/held"], in: repo))
+    }
+
+    func testPruneInspectsStatusLargerThanAPipeBufferWithoutLosingFiles() throws {
+        let repo = makeRepository(named: "large-main")
+        let target = try checkoutForPruning("large", in: repo)
+        let directory = URL(fileURLWithPath: target.path)
+        let suffix = String(repeating: "a", count: 185)
+        for index in 0 ..< 760 {
+            try Data().write(to: directory.appendingPathComponent("\(index)-\(suffix)"))
+        }
+        let info = try XCTUnwrap(GitOperations.listWorktreesWithInfo(at: repo.path).first { $0.path == target.path })
+        XCTAssertEqual(info.untrackedCount, 760)
+        XCTAssertEqual(GitOperations.pruneWorktree(target, at: repo.path), .dirty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: target.path))
+    }
+
     // MARK: - pruneCleanWorktrees
 
     func testPruneCleanWorktreesPrunesOnlyRequestedPaths() throws {
@@ -846,8 +918,15 @@ final class GitOperationsTests: XCTestCase {
         XCTAssertTrue(git(["worktree", "add", "-b", "feature/sub", worktree.path], in: repoDir))
         XCTAssertTrue(git(["-c", "protocol.file.allow=always", "submodule", "update", "--init"], in: worktree))
 
-        let pruned = GitOperations.pruneCleanWorktrees(at: repoDir.path)
+        let checkout = try XCTUnwrap(GitOperations.listWorktreesWithInfo(at: repoDir.path).first { $0.branch == "feature/sub" })
+        let target = try XCTUnwrap(WorktreePruneTarget(worktree: checkout, pullRequest: nil))
+        let file = worktree.appendingPathComponent("sub/unsaved.txt")
+        try "keep".write(to: file, atomically: true, encoding: .utf8)
+        XCTAssertEqual(GitOperations.pruneWorktree(target, at: repoDir.path), .dirty)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "keep")
+        try FileManager.default.removeItem(at: file)
 
+        let pruned = GitOperations.pruneCleanWorktrees(at: repoDir.path)
         XCTAssertEqual(pruned, 1)
         XCTAssertFalse(FileManager.default.fileExists(atPath: worktree.path))
     }

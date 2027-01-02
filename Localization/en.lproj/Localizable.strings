@@ -181,6 +181,23 @@
 "URL" = "URL";
 
 /* Worktrees */
+"Pruning %d of %d" = "Pruning %d of %d";
+"Pruning worktrees" = "Pruning worktrees";
+"%d removed · %d skipped · %d failed" = "%d removed · %d skipped · %d failed";
+"Removed worktrees" = "Removed worktrees";
+"Worktree removed" = "Worktree removed";
+"Worktree removed. Git kept the local branch." = "Worktree removed. Git kept the local branch.";
+"Kept to protect uncommitted changes" = "Kept to protect uncommitted changes";
+"Kept because Git has locked this worktree" = "Kept because Git has locked this worktree";
+"Kept because the branch or revision changed" = "Kept because the branch or revision changed";
+"Kept because a workstream now uses it" = "Kept because a workstream now uses it";
+"Kept because the revision or working tree could not be verified" = "Kept because the revision or working tree could not be verified";
+"Git could not remove this worktree. Check its permissions and try again." = "Git could not remove this worktree. Check its permissions and try again.";
+"Refresh worktrees" = "Refresh worktrees";
+"Could not refresh worktrees. Try refreshing again." = "Could not refresh worktrees. Try refreshing again.";
+"No worktrees match this filter." = "No worktrees match this filter.";
+"Follow worktree cleanup" = "Follow worktree cleanup";
+"See which worktree Dockyard is pruning. The list updates as it goes and explains any worktrees or branches Git keeps." = "See which worktree Dockyard is pruning. The list updates as it goes and explains any worktrees or branches Git keeps.";
 "Git Worktrees" = "Git Worktrees";
 "Prune Worktrees" = "Prune Worktrees";
 "Prune Merged Worktrees" = "Prune Merged Worktrees";

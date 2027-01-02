@@ -63,6 +63,19 @@ final class GitHubOperationsTests: XCTestCase {
         XCTAssertNil(GitHubOperations.openPRSnapshot(ghPath: "/tmp/gh", at: "/tmp") { _, _, _, _ in malformed })
     }
 
+    func testMergedBranchLookupPreservesHeadForSquashMergeVerification() {
+        let json = """
+        [{"number":42,"title":"Fix","state":"MERGED","headRefName":"fix/task","url":"https://example.test/42","headRefOid":"a1b2c3"}]
+        """
+        let probe = GitHubReadProcessDouble(output: Data(json.utf8))
+        let lookup = GitHubOperations.mergedPRLookupForBranch(ghPath: "/tmp/gh", at: "/tmp", branch: "fix/task") { _, args, _, _ in
+            XCTAssertTrue(args.contains { $0.split(separator: ",").contains("headRefOid") })
+            return probe
+        }
+        guard case let .found(pr) = lookup else { return XCTFail("Missing merged pull request") }
+        XCTAssertEqual(pr.headOID, "a1b2c3")
+    }
+
     func testOpenIssuesParsesOutput() {
         let json = """
         [

@@ -23,6 +23,8 @@
 
 ## Bugs
 
+- [x] Show progress and actual Git results for bulk worktree pruning, refresh the project in place and explain skipped or failed removals.
+
 - [ ] Match pull requests by head repository and branch so a fork using the same branch name cannot mask a merged local PR. Cover the #289 and #318 case.
 - [ ] Keep the running app’s CLI socket and saved workstreams intact if a second copy of Dockyard starts or quits. Check that closing a workstream in one window cannot make it reappear in another.
 - [ ] Fix `dy workstream message` reporting `target_is_shell` for Dockyard’s own Codex launcher when a shell supervises a foreground Codex child. Verify the child’s session and working directory before delivery. Keep plain shells protected.
