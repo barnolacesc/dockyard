@@ -113,11 +113,19 @@ background and stays visible in the workstream’s tab list.
 Use the returned values as `$key` and `$tab`. Start with a snapshot.
 Before each further action, repeat the check and stop if either value
 changes or verification fails. Clear the automation indicator when done.
+The prefix applies only to these commands. It keeps Terminal Browser from
+looking for a standalone Ghostty window when Dockyard embeds the terminal.
 
 ```sh
-terminal-browser action --browser "$key" --tab "$tab" -- snapshot
-terminal-browser action --browser "$key" --tab "$tab" done
+/usr/bin/env -u GHOSTTY_RESOURCES_DIR -u TERM_PROGRAM TERM=xterm-256color \
+  terminal-browser action --browser "$key" --tab "$tab" -- snapshot
+/usr/bin/env -u GHOSTTY_RESOURCES_DIR -u TERM_PROGRAM TERM=xterm-256color \
+  terminal-browser action --browser "$key" --tab "$tab" done
 ```
+
+The agent’s sandbox may restrict the local socket or Terminal Browser’s
+pane checks. Request approval for the specific command or stop. Leave the
+sandbox and project permissions unchanged.
 
 Never pick a target from a global list or a port match. Another workstream
 can have the same URL. Keep the regular `Cmd+B` preview and other browser

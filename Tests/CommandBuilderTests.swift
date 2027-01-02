@@ -350,8 +350,11 @@ final class CommandBuilderTests: XCTestCase {
         XCTAssertTrue(prompt.contains("--browser <key> --tab <id>"))
         XCTAssertFalse(prompt.contains("localhost:"))
         XCTAssertTrue(prompt.contains("phone"))
+        XCTAssertTrue(prompt.contains("request approval for just that command or stop"))
         XCTAssertTrue(prompt.contains("manually"))
-        XCTAssertTrue(prompt.contains("action --browser <key> --tab <id> done"))
+        let action = "/usr/bin/env -u GHOSTTY_RESOURCES_DIR -u TERM_PROGRAM TERM=xterm-256color /opt/homebrew/bin/terminal-browser action --browser <key> --tab <id>"
+        XCTAssertTrue(prompt.contains("\(action) -- <command>"))
+        XCTAssertTrue(prompt.contains("\(action) done"))
     }
 
     func testTerminalBrowserUsesTheBundledCLIWithoutAnInstalledLauncher() {

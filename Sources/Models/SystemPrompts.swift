@@ -46,7 +46,9 @@ enum SystemPrompts {
 
     static func terminalBrowserPrompt(executablePath: String, cliPath: String? = bundledBrowserCLI) -> String {
         let cli = cliPath.map { CommandBuilder.shellQuote($0) } ?? "dy"
-        let executable = CommandBuilder.shellQuote(executablePath)
+        // A libghostty surface has no standalone Ghostty window for Terminal Browser to script.
+        // Scope terminal identification to actions on the already verified target.
+        let executable = "/usr/bin/env -u GHOSTTY_RESOURCES_DIR -u TERM_PROGRAM TERM=xterm-256color \(CommandBuilder.shellQuote(executablePath))"
         return """
         DOCKYARD AGENT BROWSER: When checking the local UI would help, run `\(cli) agent-browser open --json` in this \
         workstream. Retry a starting result briefly. Only on ok=true and data.status created or reused, use \
@@ -54,7 +56,8 @@ enum SystemPrompts {
         Take a snapshot first. Before further actions, repeat the open command and stop if the target changes, the phone \
         has control, or verification fails. Stay on that tab and run `\(executable) action --browser <key> --tab <id> done` \
         when finished. Never list browsers, guess by URL or port, use --follow, open a standalone browser, install, \
-        configure, upgrade or shut down Terminal Browser. Leave regular Browser tabs to the user. If the local CLI is unavailable, \
+        configure, upgrade or shut down Terminal Browser. Leave regular Browser tabs to the user. If the sandbox blocks a \
+        command, request approval for just that command or stop. Never change permissions. If the local CLI is unavailable, \
         ask the user to open Agent Browser manually and confirm the exact selectors before acting.
         """
     }
