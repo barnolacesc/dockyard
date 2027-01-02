@@ -95,6 +95,11 @@ enum WhatsNewCatalog {
                 titleKey: "Rename floating terminal tabs",
                 bodyKey: "Double-click a tab or choose Rename Tab from its menu. Dockyard remembers the name after a restart and shows it in notifications."
             ),
+            WhatsNewEntry(
+                symbol: "globe.badge.chevron.backward",
+                titleKey: "Let agents open their own browser",
+                bodyKey: "Ask your agent to check a local page. Dockyard opens or reuses the workstream’s Agent Browser in the background so you can keep typing."
+            ),
         ]),
         WhatsNewRelease(version: "0.2.10", entries: [
             WhatsNewEntry(

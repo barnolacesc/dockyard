@@ -32,6 +32,8 @@
 "Check the base branch and shared paths. Choose either task to open it. Edits to different lines can share a path without conflicting." = "Comprova la branca base i els camins en comú. Tria una de les tasques per obrir-la. Es poden modificar línies diferents d’un fitxer sense provocar cap conflicte.";
 "Set a pair aside" = "Deixa una parella per a més tard";
 "Choose Mute pair to move it below the other matches. It returns when the shared paths or base change, or when Dockyard restarts." = "Tria «Silencia la parella» per moure-la al final de la llista. Tornarà a aparèixer quan canviïn els fitxers en comú o la base, o quan reiniciïs Dockyard.";
+"Let agents open their own browser" = "Deixa que els agents obrin el seu navegador";
+"Ask your agent to check a local page. Dockyard opens or reuses the workstream’s Agent Browser in the background so you can keep typing." = "Demana a l’agent que comprovi una pàgina local. Dockyard obre o reutilitza el navegador de l’agent del flux de treball en segon pla perquè puguis continuar escrivint.";
 "Find shared files before review" = "Troba fitxers en comú abans de la revisió";
 "Compare active workstreams in the project overview. See which files they both changed, open either task or mute a pair." = "Compara els fluxos de treball actius des de la vista general del projecte. Consulta quins fitxers han modificat tots dos, obre una de les tasques o silencia la parella.";
 "Smoother floating terminal" = "Una terminal flotant més fluida";
@@ -1206,7 +1208,19 @@
 "Read-only" = "Només lectura";
 "Disabled" = "Desactivat";
 "Revoke Control" = "Revoca el control";
-"Control whether local `dy` commands can inspect only or also close idle sessions, pause, and message workstreams over the private Unix socket." = "Controla si les comandes locals de `dy` només poden consultar l'estat o també tancar sessions inactives, pausar i enviar missatges als workstreams mitjançant el socket Unix privat.";
+"Open or reuse this workstream’s Agent Browser in the background" = "Obre o reutilitza el navegador de l’agent d’aquest flux de treball en segon pla.";
+"Requires Full Control. Retry if status is starting." = "Cal el control complet. Torna-ho a provar si l’estat és starting.";
+"Only created and reused return browserKey and tabId." = "Només els estats created i reused retornen browserKey i tabId.";
+"Usage: dy agent-browser open --json" = "Ús: dy agent-browser open --json";
+"Missing Agent Browser result." = "Falta la resposta del navegador de l’agent.";
+"Agent Browser accepts no target or options." = "El navegador de l’agent no admet cap destinació ni cap opció.";
+"Run this command inside an authorized Dockyard workstream with Full Control enabled." = "Executa aquesta ordre des d’un flux de treball autoritzat de Dockyard amb el control complet activat.";
+"The phone controls this Agent Browser. Wait for the user to hand it back." = "El telèfon controla aquest navegador de l’agent. Espera que l’usuari et torni el control.";
+"The Agent Browser or preview changed. Check the original tab and retry." = "Ha canviat el navegador de l’agent o la previsualització. Comprova la pestanya original i torna-ho a provar.";
+"Terminal Browser is unavailable. Check its installation in Dockyard Settings." = "Terminal Browser no està disponible. Comprova la instal·lació a la configuració de Dockyard.";
+"Keep just one Agent Browser open in this workstream and retry." = "Deixa obert un sol navegador de l’agent en aquest flux de treball i torna-ho a provar.";
+"Return the original Agent Browser tab to this workstream’s local preview." = "Torna a obrir la previsualització local d’aquest flux de treball a la pestanya original del navegador de l’agent.";
+"Full control lets local `dy` commands open the caller’s Agent Browser, close idle sessions, pause workstreams and send messages." = "El control complet permet que les ordres locals de `dy` obrin el navegador de l’agent del flux de treball des d’on s’executen, tanquin sessions inactives, posin fluxos de treball en pausa i enviïn missatges.";
 "Local Agent Coordination CLI (`dy`)" = "CLI local per coordinar agents (`dy`)";
 "Inspect projects, workstreams, resources, and orphan tmux sessions from the terminal, safely preview and close idle workstreams while keeping files intact, message agents, and coordinate cooperative pauses over a private local socket." = "Inspecciona projectes, workstreams, recursos i sessions residuals de tmux des del terminal, previsualitza i tanca de manera segura els workstreams inactius conservant els fitxers, envia missatges i coordina pauses cooperatives per un socket local privat.";
 

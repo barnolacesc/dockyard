@@ -135,17 +135,24 @@ bar or leaving Attention does not close any browser windows.
 
 ### Agent Browser
 
-The regular Browser button (`Cmd+B`) remains a native WKWebView preview for
-you. The globe-with-chevron button opens Terminal Browser in its own Ghostty
-surface for the Coding Agent. When the optional `terminal-browser` executable
-is detected, Dockyard tells Claude Code and Codex how to discover the browser
-for the current workstream URL and control it through the agent-browser
-compatible `terminal-browser action` CLI.
+Start your local preview and ask the Coding Agent to check a page. With
+Terminal Browser installed and [Full control](docs/cli.md#enabling-or-revoking-control)
+enabled, the agent can open its workstream’s **Agent Browser** in
+the background. You can keep typing in the current tab. Repeat requests
+reuse the same verified browser.
 
-Dockyard does not install, configure, upgrade, or shut down Terminal Browser.
-Install it explicitly with `brew install terminal-browser`. The agent is
-instructed to avoid unrelated browser instances and to clear Terminal Browser's
-visible automation indicator when it finishes.
+Dockyard supplies instructions to Claude Code and Codex. Other agents can
+use the same [local command](docs/cli.md#open-the-agent-browser) from
+their own workstream.
+
+```sh
+dy agent-browser open --json
+```
+
+You can still click the globe with a chevron to open the tab yourself.
+The regular Browser button (`Cmd+B`) opens your separate WKWebView preview.
+Install the optional tool with `brew install terminal-browser`. Dockyard
+leaves installation, updates and shutdown to you.
 
 On a paired phone, open a task and tap **Browser** to preview the agent’s original
 local tab. For [limited control](docs/companion-browser-preview.md#temporary-phone-control),

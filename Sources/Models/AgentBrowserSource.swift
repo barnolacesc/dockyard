@@ -21,6 +21,14 @@ extension BrowserBridge {
     }
 }
 
+/// A surface can be replaced under the same saved tab UUID. Pin the launch
+/// and expected preview as well as the tab while waiting for Chromium.
+struct AgentBrowserSurface: Equatable {
+    let source: AgentBrowserSource
+    let createdAt: Date
+    let previewPort: Int
+}
+
 struct AgentBrowserSource: Equatable {
     let workstreamID: UUID
     let surfaceID: UUID

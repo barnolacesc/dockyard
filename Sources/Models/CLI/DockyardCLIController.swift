@@ -19,6 +19,7 @@ protocol DockyardRuntimeBridge: AnyObject {
     func cachedTaskDescription(worktreePath: String?) -> String?
     func companionIsRunning() -> Bool
     func defaultCodingCLIRaw() -> String
+    func openAgentBrowser(peerPID: pid_t, claimedID: String?, policy: CLIAccessPolicy, socket: String) async -> CLIRPCResponse
 }
 
 @MainActor
@@ -46,6 +47,30 @@ final class LiveDockyardRuntimeBridge: DockyardRuntimeBridge {
             return projectList.items
         }
         return ProjectStore.load()
+    }
+
+    func openAgentBrowser(peerPID: pid_t, claimedID: String?, policy: CLIAccessPolicy, socket: String) async -> CLIRPCResponse {
+        guard let cache = surfaceCache, let appEnvironment, let projectList else { return CLIAgentBrowser.denied }
+        let tmux = appEnvironment.toolStatus.tmux.path
+        return await CLIAgentBrowser.perform(
+            identify: { await AgentBrowserPeer.identify(pid: peerPID, tmux: tmux, socket: socket) },
+            authorize: { peer in
+                guard let owner = peer.owner(
+                    in: projectList.items, claimedID: claimedID, terminal: cache.browserCallerWorkstream
+                ), policy.evaluateAgentBrowser(ownerID: owner.workstreamID, projectID: owner.projectID) == .allowed
+                else { return nil }
+                return owner
+            },
+            phoneControls: { BrowserBridge.browserControl.owner(in: $0) == .user },
+            surface: { owner, create in
+                let port = RunStateStore.loadValidated(for: owner.workstreamID)?.selectedPort
+                    ?? PortAllocator.port(for: owner.directory)
+                return try cache.agentBrowserSurface(
+                    for: owner.workstreamID, directory: owner.directory, executable: appEnvironment.toolStatus.terminalBrowser.path,
+                    port: port, allowCreation: create
+                )
+            }
+        )
     }
 
     func removeWorkstream(_ workstreamID: UUID, tmuxPath: String?) -> Bool {
@@ -251,7 +276,7 @@ final class DockyardCLIController: @unchecked Sendable {
 
     // MARK: - RPC Dispatch
 
-    func handle(_ request: CLIRPCRequest) async -> CLIRPCResponse {
+    func handle(_ request: CLIRPCRequest, peerPID: pid_t? = nil) async -> CLIRPCResponse {
         if request.caller.protocolVersion != CLISchema.protocolVersion {
             return CLIRPCResponse(
                 ok: false,
@@ -278,6 +303,22 @@ final class DockyardCLIController: @unchecked Sendable {
         }
 
         switch request.method {
+        case .agentBrowserOpen:
+            guard request.target == nil, request.projectFilter == nil, request.messageText == nil,
+                  request.dryRun == nil, request.requestId == nil, request.reason == nil,
+                  request.includeOrphans == nil, request.orphansOnly == nil, request.ifIdle == nil,
+                  request.keepWorktree == nil, request.expectRevision == nil, request.allowUntracked == nil,
+                  request.pauseMode == nil, request.sampleMs == nil, request.sinceSequence == nil
+            else {
+                return CLIRPCResponse(ok: false, exitCode: .invalidArguments, error: CLIErrorPayload(
+                    code: .invalidArguments,
+                    message: NSLocalizedString("Agent Browser accepts no target or options.", comment: "Agent Browser CLI error")
+                ))
+            }
+            guard let peerPID, peerPID > 1, policy.effectiveMode == .full else {
+                return CLIAgentBrowser.denied
+            }
+            return await openAgentBrowser(peerPID: peerPID, claimedID: request.caller.workstreamId)
         case .doctor:
             return await handleDoctor(request)
         case .projectList:
@@ -309,6 +350,13 @@ final class DockyardCLIController: @unchecked Sendable {
                 error: CLIErrorPayload(code: .invalidArguments, message: "watch must use streaming mode.")
             )
         }
+    }
+
+    @MainActor
+    private func openAgentBrowser(peerPID: pid_t, claimedID: String?) async -> CLIRPCResponse {
+        await bridgeProvider().openAgentBrowser(
+            peerPID: peerPID, claimedID: claimedID, policy: policy, socket: configuration.tmuxSocket
+        )
     }
 
     // MARK: - Doctor
@@ -356,6 +404,7 @@ final class DockyardCLIController: @unchecked Sendable {
             controlMode: policy.effectiveMode,
             permissions: permissions,
             capabilities: [
+                "agent-browser.open",
                 "project.list",
                 "workstream.list",
                 "workstream.status",

@@ -212,7 +212,9 @@ final class CLIControlServer: @unchecked Sendable {
         Task { [weak self] in
             defer { Darwin.close(fd) }
             guard let self else { return }
-            let response = await self.controller.handle(verifiedRequest)
+            // The browser must fail closed if LOCAL_PEERPID is unavailable. The
+            // legacy caller context above can contain a self-reported PID.
+            let response = await controller.handle(verifiedRequest, peerPID: creds.pid)
             if let encoded = try? CLIJSONCoding.makeEncoder().encode(response) {
                 try? CLIUnixSocketIO.writeLine(encoded, to: fd)
             }

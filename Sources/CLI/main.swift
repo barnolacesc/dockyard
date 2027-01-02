@@ -383,6 +383,14 @@ private func printWorkstreamTable(_ data: CLIWorkstreamListData) {
     }
 }
 
+/// A helper executable does not always get its enclosing app's main bundle.
+private func cliResources() -> Bundle {
+    guard let helpers = Bundle.main.executableURL?.deletingLastPathComponent(), helpers.lastPathComponent == "Helpers" else {
+        return .main
+    }
+    return Bundle(url: helpers.deletingLastPathComponent().deletingLastPathComponent()) ?? .main
+}
+
 private func printHelp() {
     let text = """
     Usage:
@@ -395,6 +403,9 @@ private func printHelp() {
 
     Management commands:
       dy doctor [--json]
+      dy agent-browser open --json       \(NSLocalizedString("Open or reuse this workstream’s Agent Browser in the background", bundle: cliResources(), comment: "Agent Browser CLI help"))
+                                         \(NSLocalizedString("Requires Full Control. Retry if status is starting.", bundle: cliResources(), comment: "Agent Browser CLI help"))
+                                         \(NSLocalizedString("Only created and reused return browserKey and tabId.", bundle: cliResources(), comment: "Agent Browser CLI help"))
       dy project list [--json]
       dy workstream list [--project <id|name|path>] [--include-orphans] [--sample-ms <ms>] [--json]
       dy workstream status <id|name|path> [--project <filter>] [--json]
@@ -618,6 +629,31 @@ case "open", "--":
         emitError(CLIErrorPayload(code: .invalidArguments, message: "Usage: dy \(first) <directory>"), json: wantsJSONEarly)
     }
     openDirectory(dir)
+
+case "agent-browser":
+    if rest == ["--help"] || rest == ["open", "--help"] {
+        printHelp()
+        exit(0)
+    }
+    guard rest == ["open", "--json"] else {
+        emitError(CLIErrorPayload(
+            code: .invalidArguments,
+            message: NSLocalizedString("Usage: dy agent-browser open --json", bundle: cliResources(), comment: "Agent Browser CLI error")
+        ), json: wantsJSONEarly)
+    }
+    // No target, URL or client-side tmux lookup. Dockyard identifies the socket peer.
+    let caller = CLICallerContext(
+        clientVersion: AppConstants.version, pid: getpid(),
+        workstreamId: ProcessInfo.processInfo.environment["DY_WORKSTREAM_ID"]
+    )
+    let response = sendRPC(CLIRPCRequest(method: .agentBrowserOpen, caller: caller), json: true)
+    guard response.ok, let data = response.agentBrowser else {
+        emitError(response.error ?? CLIErrorPayload(
+            code: .internalError,
+            message: NSLocalizedString("Missing Agent Browser result.", bundle: cliResources(), comment: "Agent Browser CLI error")
+        ), json: true)
+    }
+    emitJSON(CLIEnvelope(ok: true, data: data), exitCode: .ok)
 
 case "doctor":
     let flags = parseFlags(rest, jsonOnError: wantsJSONEarly)

@@ -175,6 +175,18 @@ final class CLILauncherAndInstallTests: XCTestCase {
         let help = try runExecutable(dyCLI, args: ["--help"], environment: ["DY_CONTROL_SOCKET": missingSocket])
         XCTAssertEqual(help.exitCode, 0)
         XCTAssertTrue(help.stdout.contains("dy workstream list"))
+        XCTAssertTrue(help.stdout.contains("dy agent-browser open --json"))
+
+        for extra in [[], ["--project", "test"], ["--target", "other"], ["http://localhost:9000"], ["--dry-run"]] {
+            let browser = try runExecutable(
+                dyCLI, args: ["agent-browser", "open"] + extra + ["--json"], environment: ["DY_CONTROL_SOCKET": missingSocket]
+            )
+            let result = try CLIJSONCoding.makeDecoder().decode(CLIEnvelope<CLIEmptyData>.self, from: Data(browser.stdout.utf8))
+            XCTAssertEqual(browser.exitCode, extra.isEmpty ? CLIExitCode.appUnavailable.rawValue : CLIExitCode.invalidArguments.rawValue)
+            XCTAssertFalse(result.ok)
+            XCTAssertNil(result.data)
+            XCTAssertEqual(result.error?.code, extra.isEmpty ? .appUnavailable : .invalidArguments)
+        }
 
         // Invalid option emits valid JSON + exit code 2
         let bad = try runExecutable(dyCLI, args: ["workstream", "list", "--unknown-flag", "--json"], environment: ["DY_CONTROL_SOCKET": missingSocket])

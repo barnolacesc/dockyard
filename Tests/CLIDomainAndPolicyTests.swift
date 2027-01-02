@@ -14,6 +14,12 @@ final class MockRuntimeBridge: DockyardRuntimeBridge {
     var companionRunning: Bool = false
     var defaultCLI: String = "claude"
     var removedWorkstreamIDs: [UUID] = []
+    private(set) var browserPeerPID: pid_t?
+
+    func openAgentBrowser(peerPID: pid_t, claimedID _: String?, policy _: CLIAccessPolicy, socket _: String) async -> CLIRPCResponse {
+        browserPeerPID = peerPID
+        return CLIAgentBrowser.denied
+    }
 
     init(projects: [Project] = []) {
         self.projects = projects
@@ -423,6 +429,72 @@ final class CLIDomainAndPolicyTests: XCTestCase {
         )
         XCTAssertEqual(noHookEval.decision, .unknown)
         XCTAssertTrue(noHookEval.reasons.contains("provider_no_hooks"))
+    }
+
+    func testAgentBrowserSocketUsesKernelPIDInsteadOfRPCPID() async throws {
+        let directory = URL(fileURLWithPath: "/tmp/dy-browser-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("control.sock").path
+        let bridge = await MockRuntimeBridge()
+        let policy = CLIAccessPolicy(defaults: defaults, configDirectory: root)
+        policy.setMode(.full)
+        let controller = DockyardCLIController(policy: policy, bridgeProvider: { bridge })
+        let server = CLIControlServer(socketPath: path, controller: controller)
+        try server.start()
+        defer { server.stop() }
+        let request = CLIRPCRequest(method: .agentBrowserOpen, caller: CLICallerContext(clientVersion: "test", pid: -1))
+        let response = try await Task.detached {
+            try CLIUnixSocketClient(socketPath: path, timeoutSeconds: 2).send(request)
+        }.value
+        XCTAssertEqual(response.error?.code, .permissionDenied)
+        let observed = await bridge.browserPeerPID
+        XCTAssertEqual(observed, getpid())
+    }
+
+    func testAgentBrowserRequiresKernelPeerAndRejectsExplicitTargets() async {
+        let policy = CLIAccessPolicy(defaults: defaults, configDirectory: root)
+        policy.setMode(.full)
+        let controller = DockyardCLIController(policy: policy)
+        let untrusted = caller(workstreamId: UUID().uuidString, tmuxSession: "forged")
+        let denied = await controller.handle(CLIRPCRequest(method: .agentBrowserOpen, caller: untrusted))
+        XCTAssertEqual(denied.error?.code, .permissionDenied)
+        XCTAssertNil(denied.agentBrowser)
+        let invalid = await controller.handle(CLIRPCRequest(method: .agentBrowserOpen, caller: untrusted, target: "other"))
+        XCTAssertEqual(invalid.error?.code, .invalidArguments)
+        XCTAssertNil(invalid.agentBrowser)
+    }
+
+    func testAgentBrowserChecksVerifiedProjectAndControllerWithoutRelaxingSelfProtection() throws {
+        let policy = CLIAccessPolicy(defaults: defaults, configDirectory: root)
+        let workstream = Workstream(name: "own")
+        let project = Project(name: "example", directory: root.path, workstreams: [workstream])
+        let id = workstream.id
+        func allowed() -> Bool {
+            policy.evaluateAgentBrowser(ownerID: id, projectID: project.id) == .allowed
+        }
+        for mode in [CLIControlMode.disabled, .readOnly] {
+            policy.setMode(mode)
+            XCTAssertFalse(allowed())
+        }
+        policy.setMode(.full)
+        for config in [
+            CLIPolicyConfigFile(allowedProjectIds: [UUID().uuidString]),
+            CLIPolicyConfigFile(allowedControllerWorkstreamIds: [UUID().uuidString]),
+            CLIPolicyConfigFile(blockedControllerWorkstreamIds: [id.uuidString]),
+        ] {
+            try JSONEncoder().encode(config).write(to: policy.policyFileURL)
+            XCTAssertFalse(allowed())
+        }
+        defaults.set(false, forKey: "dockyard.allowOutsideWorktree")
+        let restricted = CLIPolicyConfigFile(allowedProjectIds: [project.id.uuidString], respectWorktreeRestriction: true)
+        try JSONEncoder().encode(restricted).write(to: policy.policyFileURL)
+        XCTAssertTrue(allowed())
+        for target in [id, UUID()] {
+            XCTAssertNotEqual(policy.evaluateControl(
+                caller: caller(workstreamId: id.uuidString), targetWorkstreamID: target,
+                targetSessionName: nil, targetProjectID: project.id, projects: [project]
+            ), .allowed)
+        }
     }
 
     func testPermissionsSeparationSelfProtectionAndAmbiguousNames() async throws {

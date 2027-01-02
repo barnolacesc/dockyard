@@ -22,6 +22,7 @@ extension Notification.Name {
     static let prevTab = Notification.Name("dockyard.prevTab")
     static let terminalTitleChanged = Notification.Name("dockyard.terminalTitleChanged")
     static let toggleEditor = Notification.Name("dockyard.toggleEditor")
+    static let agentBrowserAdded = Notification.Name("dockyard.agentBrowserAdded")
     static let selectWorkspaceTab = Notification.Name("dockyard.selectWorkspaceTab")
     static let terminalSurfaceAlerted = Notification.Name("dockyard.terminalSurfaceAlerted")
 }
@@ -329,6 +330,19 @@ struct WorkspaceTabSnapshot: Codable {
         )
     }
 
+    /// Keep a restored tab in place. Only the interactive button selects a new tab.
+    mutating func agentBrowserTab() throws -> UUID {
+        let ids = tabs.compactMap { tab -> UUID? in
+            if case let .agentBrowser(id) = tab { return id }
+            return nil
+        }
+        guard ids.count < 2 else { throw BrowserPreviewError.ambiguous }
+        if let id = ids.first { return id }
+        let id = UUID()
+        tabs.append(.agentBrowser(id))
+        return id
+    }
+
     /// Returns a copy with the specified exited terminal/agent-browser surface removed, or nil if absent.
     func removingTerminalSurface(_ surfaceID: UUID) -> WorkspaceTabSnapshot? {
         let filteredTabs = tabs.filter { tab in
@@ -591,6 +605,14 @@ func terminalEditorLaunchCommand(_ raw: String, shell: String = CommandBuilder.u
 
 func terminalBrowserLaunchCommand(path: String, url: String) -> String {
     "\(CommandBuilder.shellQuote(path)) open \(CommandBuilder.shellQuote(url))"
+}
+
+func terminalBrowserEnvironment(surfaceID: UUID, base: [String: String] = [:]) -> [String: String] {
+    base.merging([
+        "TMUX": "", "TMUX_PANE": "",
+        ProjectTerminal.surfaceIDEnvVar: surfaceID.uuidString,
+        "TERMINAL_BROWSER_NO_MERGE": "1",
+    ]) { _, marker in marker }
 }
 
 func terminalBackedSurfaceIDs(in snapshot: WorkspaceTabSnapshot?) -> Set<UUID> {
@@ -892,7 +914,6 @@ struct TerminalContainerView: View {
             supportsSessionName: appEnv.toolStatus.supportsSessionName(for: selectedCodingCLI),
             hookInvocation: hookInvocation,
             terminalBrowserPath: terminalBrowserPath,
-            browserURL: terminalBrowserPath == nil ? nil : browserDefaultURL,
             initialPrompt: initialPrompt,
             model: agentModel
         )
@@ -1105,7 +1126,7 @@ struct TerminalContainerView: View {
             } else if selectedCodingCLIPath == nil, surfaceCache.existingAgentView(for: agentID) != nil {
                 // A live session is usable even if an update moved the provider binary.
                 GeometryReader { geo in
-                    TerminalSurfaceHost(size: geo.size, focus: .always) {
+                    TerminalSurfaceHost(size: geo.size, focus: .onAttach) {
                         surfaceCache.existingAgentView(for: agentID)
                     }
                 }
@@ -1165,10 +1186,7 @@ struct TerminalContainerView: View {
                     workingDirectory: workingDirectory,
                     command: terminalBrowserLaunchCommand(path: terminalBrowserPath, url: browserDefaultURL),
                     isFocused: true,
-                    environmentVars: terminalEnvVars.merging([
-                        ProjectTerminal.surfaceIDEnvVar: id.uuidString,
-                        "TERMINAL_BROWSER_NO_MERGE": "1",
-                    ]) { _, marker in marker }
+                    environmentVars: terminalBrowserEnvironment(surfaceID: id, base: terminalEnvVars)
                 )
                 .safeAreaInset(edge: .top, spacing: 0) {
                     AgentBrowserOwnerLabel(workstreamID: workstreamID)
@@ -1262,7 +1280,6 @@ struct TerminalContainerView: View {
             .onChange(of: allowOutsideWorktree) { rebuildAgentCommand() }
             .onChange(of: workstreamName) { rebuildAgentCommand() }
             .onChange(of: agentSessionName) { rebuildAgentCommand() }
-            .onChange(of: portDetector.selectedPort) { rebuildAgentCommand() }
             .onChange(of: initialAgentPrompt) { rebuildAgentCommand() }
             .onChange(of: agentModel) { rebuildAgentCommand() }
             .onChange(of: effectiveCodingCLIStoredValue) {
@@ -1513,6 +1530,12 @@ struct TerminalContainerView: View {
                     terminalTitles[surfaceID] = newTitle
                     syncTabSnapshotInMemory()
                 }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .agentBrowserAdded)) { notification in
+                guard notification.object as? UUID == workstreamID,
+                      let id = notification.userInfo?["surfaceID"] as? UUID,
+                      !tabs.contains(.agentBrowser(id)) else { return }
+                tabs.append(.agentBrowser(id))
             }
             .onReceive(NotificationCenter.default.publisher(for: .selectWorkspaceTab)) { notification in
                 guard let targetWorkstreamID = notification.object as? UUID,
@@ -3159,7 +3182,8 @@ struct SingleTerminalView: View {
             }
         } else {
             GeometryReader { geo in
-                TerminalSurfaceHost(size: geo.size, focus: isFocused ? .always : .never) {
+                // Background tab and title updates must leave the current responder alone.
+                TerminalSurfaceHost(size: geo.size, focus: isFocused ? .onAttach : .never) {
                     // A departing SwiftUI view can still update after its cache entry was removed.
                     guard canMount(), let app = TerminalApp.shared.app else { return nil }
                     return surfaceCache.surface(
@@ -3207,7 +3231,7 @@ private struct SurfaceErrorView: View {
 
 /// Mounts a cached terminal without deciding whether a new session should be started.
 struct TerminalSurfaceHost: NSViewRepresentable {
-    enum Focus { case always, onAttach, never }
+    enum Focus { case onAttach, never }
 
     let size: CGSize
     let focus: Focus
@@ -3247,7 +3271,7 @@ struct TerminalSurfaceHost: NSViewRepresentable {
             terminalView.notifySizeChanged(size)
         }
 
-        if focus == .always || (focus == .onAttach && attaching) {
+        if focus == .onAttach, attaching {
             DispatchQueue.main.async {
                 if terminalView.superview === container, let window = terminalView.window, window.firstResponder !== terminalView {
                     window.makeFirstResponder(terminalView)
@@ -3347,6 +3371,8 @@ final class TerminalSurfaceCache: ObservableObject {
     private var surfaces: [UUID: TerminalView] = [:]
     private var surfaceParams: [UUID: SurfaceParams] = [:]
     private var tabSnapshots: [UUID: WorkspaceTabSnapshot] = [:]
+    /// Background opening before the first visit must preserve saved, unmounted terminal tabs.
+    private var awaitingWorkspaceMount = Set<UUID>()
     /// Published per-workstream list of non-agent open tabs for sidebar sub-rows.
     @Published private(set) var openTabsByWorkstream: [UUID: [SidebarWorkstreamTab]] = [:]
     /// Published per-project terminal titles and detected running Coding Agent CLIs.
@@ -3595,6 +3621,14 @@ final class TerminalSurfaceCache: ObservableObject {
         }
         var command = command
         var environmentVars = environmentVars
+        // Bind a direct shell to this live launch. Never use a caller-provided
+        // DY_WORKSTREAM_ID or a marker inherited by a shared tmux server as proof.
+        if !isTmuxAgent, terminalTmuxPath == nil,
+           environmentVars["DY_WORKSTREAM_ID"] == workstreamID.uuidString.lowercased(),
+           environmentVars[ProjectTerminal.surfaceIDEnvVar] == nil
+        {
+            environmentVars[ProjectTerminal.surfaceIDEnvVar] = UUID().uuidString
+        }
         let waitAfterCommand = terminalTmuxPath == nil && waitAfterCommand
         if let terminalTmuxPath {
             command = command ?? TerminalSession.startCommand(for: id, directory: workingDirectory, tmuxPath: terminalTmuxPath)
@@ -3745,6 +3779,7 @@ final class TerminalSurfaceCache: ObservableObject {
         }
         let snapshot = tabSnapshots[workstreamID] ?? WorkspaceTabSnapshotStore.load(for: workstreamID)
         let recordedSurfaceIDs = terminalBackedSurfaceIDs(in: snapshot)
+        awaitingWorkspaceMount.remove(workstreamID)
         tabSnapshots.removeValue(forKey: workstreamID)
         pendingActiveTabs.removeValue(forKey: workstreamID)
         openTabsByWorkstream.removeValue(forKey: workstreamID)
@@ -4025,6 +4060,66 @@ final class TerminalSurfaceCache: ObservableObject {
         }
     #endif
 
+    func browserCallerWorkstream(marker: UUID) -> UUID? {
+        let matches = surfaceParams.filter { id, params in
+            let owner = params.workstreamID
+            guard !params.isTmuxAgent, params.environmentVars[ProjectTerminal.surfaceIDEnvVar] == marker.uuidString,
+                  params.environmentVars["DY_WORKSTREAM_ID"] == owner.uuidString.lowercased(),
+                  id == owner || tabSnapshots[owner]?.tabs.contains(.terminal(id)) == true,
+                  surfaces[id]?.workstreamID == owner, let surface = surfaces[id]?.surface else { return false }
+            return !ghostty_surface_process_exited(surface)
+        }
+        return matches.count == 1 ? matches.first?.value.workstreamID : nil
+    }
+
+    /// Start a real PTY even when no SwiftUI workspace is mounted. A second request
+    /// sees the same surface synchronously, before either caller waits for Chromium.
+    func agentBrowserSurface(
+        for workstreamID: UUID, directory: String, executable: String?, port: Int, allowCreation: Bool
+    ) throws -> (AgentBrowserSurface, created: Bool) {
+        guard let executable, FileManager.default.isExecutableFile(atPath: executable) else {
+            throw BrowserPreviewError.notInstalled
+        }
+        guard (1 ... 65535).contains(port) else { throw BrowserPreviewError.outsidePreview }
+        var snapshot = tabSnapshots[workstreamID] ?? startupWorkspaceTabState(
+            snapshot: nil, persistedSnapshot: WorkspaceTabSnapshotStore.load(for: workstreamID)
+        )
+        let id = try snapshot.agentBrowserTab()
+        guard id != workstreamID, !snapshot.tabs.contains(.terminal(id)) else { throw BrowserPreviewError.changed }
+        guard !surfaceParams.contains(where: { key, params in
+            key != id && params.workstreamID == workstreamID && params.environmentVars["TERMINAL_BROWSER_NO_MERGE"] == "1"
+        }) else { throw BrowserPreviewError.ambiguous }
+        let created = surfaces[id] == nil
+        if created {
+            var isDirectory: ObjCBool = false
+            guard allowCreation, let app = TerminalApp.shared.app,
+                  FileManager.default.fileExists(atPath: directory, isDirectory: &isDirectory), isDirectory.boolValue
+            else { throw BrowserPreviewError.changed }
+            let view = surface(
+                for: id, workstreamID: workstreamID, app: app, workingDirectory: directory,
+                command: terminalBrowserLaunchCommand(path: executable, url: "http://localhost:\(port)/"),
+                environmentVars: terminalBrowserEnvironment(surfaceID: id), waitAfterCommand: false
+            )
+            guard view.surface != nil else {
+                removeSurface(for: id)
+                throw BrowserPreviewError.notOpen
+            }
+            view.notifySizeChanged(view.bounds.size)
+            view.setFocused(false)
+            view.setVisible(false)
+            if tabSnapshots[workstreamID] == nil { awaitingWorkspaceMount.insert(workstreamID) }
+            tabSnapshots[workstreamID] = snapshot
+            updateOpenTabs(for: workstreamID, from: snapshot)
+            WorkspaceTabSnapshotStore.save(snapshot, for: workstreamID)
+            NotificationCenter.default.post(name: .agentBrowserAdded, object: workstreamID, userInfo: ["surfaceID": id])
+        }
+        let source = try AgentBrowserSource.selectSurface(for: workstreamID, executable: executable, tabs: snapshot.tabs) {
+            isLiveBrowserSurface($0, in: workstreamID)
+        }
+        guard let createdAt = creationTimes[id] else { throw BrowserPreviewError.changed }
+        return (.init(source: source, createdAt: createdAt, previewPort: port), created)
+    }
+
     func isLiveBrowserSurface(_ id: UUID, in workstreamID: UUID) -> Bool {
         guard let view = surfaces[id], view.workstreamID == workstreamID,
               let params = surfaceParams[id], params.workstreamID == workstreamID,
@@ -4133,12 +4228,14 @@ final class TerminalSurfaceCache: ObservableObject {
     }
 
     func saveTabSnapshot(for workstreamID: UUID, snapshot: WorkspaceTabSnapshot) {
+        awaitingWorkspaceMount.remove(workstreamID)
         tabSnapshots[workstreamID] = snapshot
         updateOpenTabs(for: workstreamID, from: snapshot)
     }
 
     func restoreTabSnapshot(for workstreamID: UUID) -> WorkspaceTabSnapshot? {
         guard let snapshot = tabSnapshots[workstreamID] else { return nil }
+        if awaitingWorkspaceMount.contains(workstreamID) { return snapshot }
         var liveSurfaceIDs = Set(surfaces.keys)
         if let pendingTab = pendingActiveTabs[workstreamID] {
             switch pendingTab {
@@ -4176,6 +4273,7 @@ final class TerminalSurfaceCache: ObservableObject {
     }
 
     func removeTabSnapshot(for workstreamID: UUID) {
+        awaitingWorkspaceMount.remove(workstreamID)
         tabSnapshots.removeValue(forKey: workstreamID)
         pendingActiveTabs.removeValue(forKey: workstreamID)
         openTabsByWorkstream.removeValue(forKey: workstreamID)
